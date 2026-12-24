@@ -1,5 +1,12 @@
 <p align="center"><img src="assets/title.svg" alt="K2XPC: Killzone 2 on PC" width="760"></p>
 
+> **This is a fork of [dodoflump/K2XPC](https://github.com/dodoflump/K2XPC)** that works on online multiplayer. It is an experiment for developers: two copies
+> of the game have played in one Warzone match, on one PC, against a modified test server. There is no public server to join and no
+> download here. What works, what doesn't and how it was tried: [docs/ONLINE.md](docs/ONLINE.md).
+>
+> **To play the campaign or Skirmish, get the original [K2XPC](https://github.com/dodoflump/K2XPC/releases/latest).** Everything below is its README, and all of that
+> work is dodoflump's.
+
 **K2XPC runs Killzone 2 natively on Windows, built from your own copy of the game.** It is not an emulator: the game's original
 PS3 code (the main processor and all of its SPU programs) is translated into native x86-64 code on your PC, and its graphics run
 on a Vulkan renderer of our own. You get the original game, at the original engine's pace, at the frame rates and resolutions
@@ -12,7 +19,7 @@ The whole campaign has been played through on K2XPC, from the first mission to t
 > K2XPC contains nothing of the game: no code, no data, no pictures, no sound. You need your own copy of Killzone 2 and its
 > updates. K2XPC never decrypts anything.
 
-**[Download K2XPC 1.0.9](../../releases/latest)** · **[How to set it up (video)](https://youtu.be/cZdSGMUft-o)** · **[Showcase (video)](https://www.youtube.com/watch?v=HRAVSuuN7tU)**
+**[Download K2XPC 1.0.9](https://github.com/dodoflump/K2XPC/releases/latest)** · **[How to set it up (video)](https://youtu.be/cZdSGMUft-o)** · **[Showcase (video)](https://www.youtube.com/watch?v=HRAVSuuN7tU)**
 
 ---
 
@@ -31,7 +38,7 @@ copy on a modern PC.
 **What it doesn't do**
 
 - It is not a remaster: no new textures, models or lighting.
-- It has no online multiplayer.
+- It has no online multiplayer you can join. This fork has an [experimental start](docs/ONLINE.md).
 - It doesn't come with the game, and it can't decrypt your files for you.
 - It can't promise smooth performance on every PC.
 
@@ -182,7 +189,7 @@ What K2XPC can't do, or hasn't been tested with. Some of this may change, but no
   official servers are gone, and playing on fan servers would need a sign-in system and the cooperation of the people who run them.
   As of now, that's beyond me. If you have experience with this, **I'd be more than happy to see a forked version with working
   multiplayer.** Everything else works so well that it would be great to have this too. Until then, Skirmish against bots works, with
-  all maps.
+  all maps. *(This fork is an attempt at it: [docs/ONLINE.md](docs/ONLINE.md).)*
 - **PSN features**: friends, messages, clans, voice chat and syncing trophies. Trophies are kept on your PC only.
 - **Linux, Steam Deck and macOS versions.** K2XPC is made for Windows. There is no native version for the Steam Deck yet, and a
   player reports 20 to 40 fps on it.
@@ -215,7 +222,7 @@ What K2XPC can't do, or hasn't been tested with. Some of this may change, but no
 
 ## Setup
 
-1. Download **K2XPC 1.0.9** from [Releases](../../releases/latest) and unzip it somewhere you can write to (not Program Files).
+1. Download **K2XPC 1.0.9** from [Releases](https://github.com/dodoflump/K2XPC/releases/latest) and unzip it somewhere you can write to (not Program Files).
 2. Put the game, update 1.29 and update 1.28's data in the folder **UPDATE AND GAME DATA HERE**, in folders of any name.
    A decrypted .iso of the disc can go in as it is. The text file in that folder shows an example. Your decrypted DLC files can go in there too.
 3. Start **K2XPC.exe**. It checks the folder, then **BUILD GAME CODE** builds the game for your PC, once.
