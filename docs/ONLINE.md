@@ -1,25 +1,56 @@
 # Online play (experimental, off by default)
 
 The game brings its own online client: Sony's Medius for lobbies and matches, and web-like menu pages (SVO). What it needs from the console is small:
-sockets, "the network is up" and a signed-in identity. `runtime/src/net.cpp` has these. Without the environment variable `KZ_NET` nothing of it is
+sockets, "the network is up" and a signed-in identity. `runtime/src/net.cpp` has these. Unless it is switched on nothing of it is
 used and `offline.cpp` answers as before (SERVICES.md, "Offline").
 
 Tried on 23 December 2026: two copies on one PC in one Warzone match on Pyrrhus Rise, both at 60 fps, with the same clock; one picked up the
-propaganda speaker, and the other saw its marker turn red and move with the carrier. Not tried: two PCs, more than two players, one player hitting
-another, a match to its end.
+propaganda speaker, and the other saw its marker turn red and move with the carrier. On 24 December one of them shot the other, one left the running match and
+came back, and a match went to its end and on to the next. Not tried: two PCs, more than two players.
 
-**It is not ready for players.** It works against a test server on the local network and refuses every other one.
+Mouse and keyboard, 24 December 2026: one of the two players used only these, from the title screen to walking, aiming and shooting in the match
+(`KZ_KBM_LIVE`, INPUT.md). The list of matches was tried with three of them, two made by a test client.
+
+With RPCN accounts, 24 December 2026: both players signed in at an RPCN server on the same PC, the game server checked their tickets, and they met in one match.
+
+**It is not ready for players.** It was only tried with a modified game server and an RPCN server of our own, both on the same PC.
 
 ## Settings
-`KZ_NET=C:\test\net.cfg` names a file with one `name = value` a line:
+The launcher's ONLINE page has them: ONLINE PLAY on or off (`online` in k2xpc.cfg), SERVER, SIGN-IN, ONLINE NAME and CERTIFICATE. It checks each entry, says what
+is missing, and writes `userdata/online.cfg`; the certificate is copied beside it (`online_root.der`). While ONLINE PLAY is on and something is missing, PLAY leads to this page.
+
+For tests, `KZ_NET=C:\test\net.cfg` names another file, whatever the launcher says. Both have one `name = value` a line; lines with `#` in front are comments:
 
 | Name | What |
 |---|---|
-| `server` | IPv4 address on the local network. The names of the closed servers lead there |
-| `name`, `region` | online name (3 to 16 characters) and country of the account |
-| `ca` | root certificate (DER, X.509, RSA with SHA-1, at most 958 bytes) the menus' https server is checked against. The game trusts one root only, of the closed servers; this takes its place in memory, the check stays |
-| `key` | 96 bytes (P-256: x, y, d) to sign the test tickets with, for a server that has the public half |
-| `log` | 1: one line in the log for every call |
+| `server` | IPv4 address. Without a sign-in only one on the local network or this PC. The names of the closed servers lead there |
+| `name`, `region` | online name (3 to 16 letters, digits, `-` or `_`; `Player1` if not given) and two-letter country of the account (`gb` if not given). With a sign-in the name is the account's |
+| `ca` | file with the root certificate the menus' https server is checked against (.pem or .der, see below) |
+| `key` | file of 96 bytes (P-256: x, y, d) to sign the test tickets with. Only for a server that checks signatures and has the public half; without it they are not signed |
+| `rpcn`, `rpcn_user` | RPCN server and the name of the account there; empty: no sign-in |
+| `rpcn_secret`, `rpcn_token` | what that server gets for the password, and the token from its mail; encrypted for this Windows user (DPAPI) |
+| `rpcn_cert` | SHA-256 of the RPCN server's certificate; needed for a sign-in |
+| `log` | 1: most network calls in the log, one line each |
+
+### The certificate
+The game checks the menus' server against one root certificate, of the closed servers. The one of the settings takes its place, the check stays. With
+MultiServer3 it is `MultiServer_rootca.pem`, which the menu server (SVO) writes into `static/SSL` when it first starts: choose that file as it is.
+MultiServer3 has the key of this root in its public source, the same for everyone: it lets the game in, but does not prove whose server it is.
+It may be any RSA root of up to 2048 bits. The game's TLS knows nothing newer than SHA-1, so `net.cpp` (`set_root`) hands it the root without the check of the
+root's signature of itself. The certificate the server shows must be signed with SHA-1 (see "The server").
+
+### Sign-in
+Without one, K2XPC makes the tickets itself. They prove nothing, so they only go to servers on the local network. For any other server the player needs an account
+at an RPCN server, the stand-in for PSN of the RPCS3 project. `rpcn.cpp` signs in there, takes a signed ticket for the game and signs out. It cannot make accounts.
+
+- RPCN servers make their certificates themselves. The first one seen is kept (`rpcn_cert`). If another is shown later, nothing of the account is
+  sent, and SIGN-IN asks before it takes the new one.
+- SIGN-IN in the launcher tries the account at once and keeps it only if it works. The game asks for a new ticket each time WARZONE is chosen.
+- When it fails in the game, the game shows "disconnected from the network" with code -2147309046. The reason is in the log; choosing WARZONE again tries again.
+- MultiServer3 knows the tickets of RPCN's public server and adds `@RPCN` to the name on its side. The game does not show it.
+
+**Ask first.** Neither the public RPCN server nor a public game server was tried, and nobody who runs one has been asked yet. RPCN's author gives no support for
+programs other than RPCS3.
 
 ## The way into a match
 Ports are the server's: universe 10071, sign-in 10075, lobby 10078, matches 10073 (TCP) and 50000 up (UDP), address check 10070 (UDP), menus 10060
@@ -29,31 +60,45 @@ Ports are the server's: universe 10071, sign-in 10075, lobby 10078, matches 1007
   0x21 in its connect message, without the 8 that servers know.
 - `Sync_Profiles.jsp` is opened as a popup on entering a match, which goes on when the page closes itself.
 - The match browser filters with "field 5 greater than 0", the field on the left.
+- For the match the game takes UDP ports from 6000 to 6999, and gives up (network error 5015) when one is in use, as with two copies on one PC. `net.cpp` then
+  gives it a free one. The game does not learn the other number, so this needs a server that answers to where a packet came from, as MultiServer3 does.
 - `game/tempgame.jsp` belongs to the statistics. Without it the game offers to play without them.
 
 ## The server
 Tried with [MultiServer3](https://github.com/GitHubProUser67/MultiServer3) (commit eec8fdc, 14 December 2026) on the same PC. As it is, it does not get
-two players into a match. It needed these changes, which are not in this repository:
+two players into a match. It needed these changes, which are not in this repository and not published yet:
 
-- App id 20404 (Killzone 2) in the lists of supported games, and the public half of the test key for tickets signed by "TEST".
+- App id 20404 (Killzone 2) in the lists of supported games, with the address of its menus. The test tickets need no change: this version is built without the
+  check of PSN signatures (`DISABLE_PSN_XI5_VERIFICATION`).
 - An answer to `MediusSetGameListSortRequest`; the game waits for it.
-- The match browser's filter compared the other way round (see above).
-- The party's world made on the same connection to the match server that players are later sent to.
+- The match browser's filters applied, field on the left (see above). For this game they were stored and ignored.
+- The party's world made on the same connection to the match server that players are later sent to, and kept when its creator joins it.
+- The host's reports about the party used for the party while the host is also in the match.
 - A player found by session key *and* world, because they are in the party and the match at once, and removed from one without being lost in the other.
 - The notification flag assumed for this game (see above).
-- `Sync_Profiles.jsp`, a page that closes itself, and GET requests without a body accepted.
+- Only for an RPCN server of one's own: its public key in `XI5Ticket.cs`, in place of the public server's. The test with accounts was done so.
+- The menus' pages reached at `/KILLZONEPS3_SVML/`, `Sync_Profiles.jsp` as a page that closes itself, and GET requests without a body accepted.
+
+And these settings. With the defaults the game stays at "LOGGING IN...":
+
+- `static/svo.json`: `https_bypass` false and `certificate_hashing_algorithm` `SHA1`. Each was tried without the other; both are needed.
+- Only for a server in a container on the same PC: `NATIp` in `static/medius.json` must be a name that has no IPv6 address. With 127.0.0.1 the server finds
+  `::1` first and the game is told 0.0.0.1.
 
 ## What the rest of the port had to learn
-These three also apply without `KZ_NET`:
+These three also apply with online play off:
 
 - `cellAudioPortOpen` takes attribute 1, the headset's port: the voices are mixed into the one output.
 - `cellAudioSetPortLevel` takes levels above 1: the voice library asks for 3.5 and ends the match (network error 9031) when that is refused.
 - `ppu_thread_join` returns ESRCH for a thread that was joined before, and for a detached one that has ended. The voice library joins until it gets that.
 
 ## Tests
-`services_tests <EBOOT.elf> <empty folder> net` checks the sockets, the name service and the ticket within its own process. It runs only by name.
+`services_tests <EBOOT.elf> <empty folder> net` checks the sockets, the name service and the ticket within its own process. It runs only by name, and so does `rpcn`. `net_settings` checks the settings file and the certificates.
+`rpcn` checks the sign-in and needs an RPCN server with a test account: `KZ_TEST_RPCN="host user password"`. `KZ_NET_BUSY=1` makes the game find its ports in use.
 
 ## Missing
-- A real sign-in. The tickets are made here and signed with a tester's key or not at all; a public server refuses them, and `net.cpp` does not send
-  them outside the local network. RPCN would be the way, and the people who run a server have to agree first.
+- Once in 14 times a player whose match server went down stayed at "DISCONNECTING FROM THE NETWORK..." for good. It did not happen again and the cause is not known.
+- The consent of the people who run public servers, and a try with one (see "Sign-in").
+- The changes to the server, published where its players can use them.
+- The statistics (`game/tempgame.jsp`).
 - Microphone, friends, messages, clans.

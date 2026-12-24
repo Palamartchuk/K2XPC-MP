@@ -83,6 +83,7 @@ int main(int argc, char** argv) {
         for (int n = 1; n <= 9; n++) fs_set_dlc(n, c.dlc[n]);
         const auto root = game_install_root(); // the player's shaders (game_build.cpp), unless named otherwise
         if (!getenv("KZ_DISC") && !c.disc.empty()) _putenv_s("KZ_DISC", c.disc.string().c_str()); // the disc the update goes with (fs.cpp)
+        if (!getenv("KZ_NET") && !c.online.empty()) _wputenv_s(L"KZ_NET", c.online.c_str()); // online play (net.cpp)
         if (!getenv("KZ_PROGRAMS")) _putenv_s("KZ_PROGRAMS", (root / "game/shaders/programs.bin").string().c_str());
         if (!getenv("KZ_BUGS")) _putenv_s("KZ_BUGS", (c.user / "bug_reports").string().c_str()); // F9: a picture and a recording of two frames (rsx_main.cpp)
         if (!getenv("KZ_GPU_CACHE")) _putenv_s("KZ_GPU_CACHE", (c.user / "gpu").string().c_str());

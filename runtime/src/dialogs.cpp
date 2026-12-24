@@ -48,10 +48,10 @@ static INT_PTR CALLBACK text_proc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     if (m == WM_CLOSE || (m == WM_COMMAND && LOWORD(wp) == IDCANCEL)) { EndDialog(h, (INT_PTR)TextResult::cancelled); return TRUE; }
     if (m == WM_ABORT) { EndDialog(h, (INT_PTR)TextResult::aborted); return TRUE; } return FALSE;
 }
-TextResult dialog_text(const wchar_t* prompt, std::wstring& text, size_t limit) {
-    Template t(L"Killzone 2", 260, 62, 4); t.item(STATIC, 0, 8, 6, 244, 10, 1000, prompt); t.item(EDIT, WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL, 8, 20, 244, 13, ID_TEXT, L"");
+TextResult dialog_text(const wchar_t* prompt, std::wstring& text, size_t limit, void* owner, bool secret) {
+    Template t(owner ? L"K2XPC" : L"Killzone 2", 260, 62, 4); t.item(STATIC, 0, 8, 6, 244, 10, 1000, prompt); t.item(EDIT, WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL | (secret ? ES_PASSWORD : 0), 8, 20, 244, 13, ID_TEXT, L"");
     t.item(BUTTON, WS_TABSTOP | BS_DEFPUSHBUTTON, 144, 40, 52, 15, IDOK, L"OK"); t.item(BUTTON, WS_TABSTOP, 200, 40, 52, 15, IDCANCEL, L"Cancel");
-    text_abort = false; TextArg a{ &text, limit }; INT_PTR r = DialogBoxIndirectParamW(nullptr, (LPCDLGTEMPLATEW)t.w.data(), nullptr, text_proc, (LPARAM)&a); text_window = nullptr;
+    text_abort = false; TextArg a{ &text, limit }; INT_PTR r = DialogBoxIndirectParamW(nullptr, (LPCDLGTEMPLATEW)t.w.data(), (HWND)owner, text_proc, (LPARAM)&a); text_window = nullptr;
     return r < 0 ? TextResult::aborted : (TextResult)r;
 }
 void dialog_text_abort() { text_abort = true; if (HWND h = text_window) PostMessageW(h, WM_ABORT, 0, 0); }

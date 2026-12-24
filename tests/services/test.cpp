@@ -5,6 +5,7 @@
 #include "../../runtime/src/audio_out.h"
 #include "../../runtime/src/gcm.h"
 #include "../../runtime/src/h264.h"
+#include "../../runtime/src/net_settings.h"
 #include "../../runtime/src/port_settings.h"
 #include "../../runtime/src/port_text.h"
 #include "../../runtime/src/save_store.h"
@@ -13,6 +14,9 @@
 #include "../../runtime/src/trophy_store.h"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include <fstream>
+#include <sstream>
+#include <iterator>
 #include <windows.h>
 #include <algorithm>
 #include <atomic>
@@ -316,9 +320,19 @@ static void test_net() {
     CHECK(lib("recv", c, buf, 10, 0) == ~0u && err() == 35, "nothing yet: %u", err()); CHECK(wait(c, false, 30) == 0 && !ld32(P(rd)));
     strcpy((char*)P(buf), "killzone"); CHECK(lib("send", d, buf, 9, 0) == 9);
     CHECK(wait(c, false, 2000) == 1 && ld32(P(rd + (c >> 5) * 4)) == 1u << (c & 31)); memset(P(buf), 0, 16);
-    CHECK(lib("recv", c, buf, 4096, 0) == 9 && !strcmp((char*)P(buf), "killzone")); CHECK(!lib("socketclose", d));
+    CHECK(lib("recv", c, buf, 4096, 0) == 9 && !strcmp((char*)P(buf), "killzone"));
+    { // memory the renderer has protected: the first access by the program lifts it (gpu/watch.cpp), one by Windows would not
+        const u32 page = mem_alloc(4096, 4096); static u8* at; at = P(page); strcpy((char*)at, "helghast"); DWORD was;
+        void* lift = AddVectoredExceptionHandler(1, [](EXCEPTION_POINTERS* e) -> LONG { const auto& x = *e->ExceptionRecord; DWORD w; return x.ExceptionCode == EXCEPTION_ACCESS_VIOLATION && (u8*)x.ExceptionInformation[1] >= at && (u8*)x.ExceptionInformation[1] < at + 4096 && VirtualProtect(at, 4096, PAGE_READWRITE, &w) ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH; });
+        VirtualProtect(at, 4096, PAGE_NOACCESS, &was); CHECK(lib("send", d, page, 9, 0) == 9, "sent from protected memory: %u", err()); CHECK(wait(c, false, 2000) == 1); memset(at, 0, 16);
+        VirtualProtect(at, 4096, PAGE_READONLY, &was); CHECK(lib("recv", c, page, 4096, 0) == 9 && !strcmp((char*)at, "helghast"), "received into protected memory: %u", err());
+        CHECK(lib("send", d, buf, 9, 0) == 9 && wait(c, false, 2000) == 1 && lib("recv", c, page, 16, 0) == 9, "the connection still works"); RemoveVectoredExceptionHandler(lift); }
+    CHECK(!lib("socketclose", d));
     CHECK(wait(c, false, 2000) == 1); CHECK(lib("recv", c, buf, 10, 0) == 0, "the other side closed"); CHECK(!lib("socketclose", c));
     CHECK(!lib("socketclose", l)); CHECK(lib("socketclose", l) == ~0u && err() == 9);
+    { // closed without an answer: an error, not the end of the data
+        const u32 l2 = lib("socket", 2, 1, 0), c2 = lib("socket", 2, 1, 0); lib("bind", l2, guest_to(0, 0), 16); lib("listen", l2, 4); lib("getsockname", l2, a, al); CHECK(!lib("connect", c2, guest_to(0x7F000001, ld16(P(a + 2))), 16));
+        const u32 d2 = lib("accept", l2, a, al); CHECK(lib("send", c2, buf, 5, 0) == 5 && lib("recv", d2, buf, 5, 0) == 5); lib("socketclose", d2); CHECK(lib("recv", c2, buf, 10, 0) == ~0u && err() == 54, "%u", err()); lib("socketclose", c2); lib("socketclose", l2); }
     // nobody listens there any more: BSD shows a failed connection as writable
     const u32 r = lib("socket", 2, 1, 0); opt(r, 0xFFFF, 0x1100, 1); lib("connect", r, guest_to(0x7F000001, port), 16);
     CHECK(wait(r, true, 5000) == 1); CHECK(lib("send", r, buf, 1, 0) == ~0u); lib("socketclose", r);
@@ -355,9 +369,112 @@ static void test_net() {
     CHECK(ld16(P(buf)) == 0x2101, "%04X", ld16(P(buf))); CHECK(ld16(P(buf + 8)) == 0x3000);
     CHECK(!lib("sceNpManagerGetNpId", a) && !strcmp((char*)P(a), "Tester_1"));
 }
+// The online settings as the launcher writes them and net.cpp reads them
+static void test_net_settings() {
+    const fs::path d = fs_user_root() / fs::u8path("online \xC3\xA1rea"), f = d / "online.cfg"; NetSettings a, b; fs::remove_all(d); fs::create_directories(d);
+    auto put = [&](const fs::path& p, const std::string& s) { FILE* o = _wfopen(p.c_str(), L"wb"); if (o) { fwrite(s.data(), 1, s.size(), o); fclose(o); } };
+    auto problem = [&](const std::string& s) { put(f, s); NetSettings n; return net_settings_read(f, n); };
+    CHECK(!net_settings_read(d / "missing.cfg", b).empty());
+    a.server = 0xC0A8000A; a.name = "Tester_1"; a.region = "br"; a.log = true; CHECK(net_settings_write(f, a)); CHECK(net_settings_read(f, b).empty());
+    CHECK(b.server == a.server && b.name == a.name && b.region == a.region && b.log && b.ca.empty() && b.key.empty());
+    CHECK(problem("server = 127.0.0.1\r\n# a comment\r\n\r\nname=abc\r\n").empty()); CHECK(!problem("name = abc\n").empty(), "no server"); CHECK(!problem("server = 127.0.0.1\nother = 1\n").empty(), "unknown entry");
+    for (const char* ip : { "8.8.8.8", "172.32.0.1", "192.169.0.1" }) CHECK(!problem(std::string("server = ") + ip + "\n").empty(), "%s without a sign-in", ip);
+    { NetSettings n; n.server = 0x08080808; n.rpcn = { "rpcn.test:31313", "Tester_2", rpcn_secret("test"), "0123ABCD", std::string(64, 'a') }; CHECK(n.rpcn.secret == "3FDD0D3D9F6FFD430AFFCACF79936AD76B02E6E0B81CBA0F14F878BAC1E046B2"); // Python's hashlib says the same
+      std::string lots; for (int i = 0; i < 150; i++) lots += (char)('A' + i % 26); CHECK(rpcn_secret(lots) == "4F5679F4087A18BB8F54DD621633590362E449357DDAB181924F77D58B9CED5B");
+      CHECK(net_settings_write(f, n)); NetSettings r; CHECK(net_settings_read(f, r).empty() && r.name == "Tester_2" && r.rpcn.host == n.rpcn.host && r.rpcn.secret == n.rpcn.secret && r.rpcn.token == n.rpcn.token && r.rpcn.pin == n.rpcn.pin);
+      std::ifstream in(f); const std::string all((std::istreambuf_iterator<char>(in)), {}); CHECK(all.find(n.rpcn.secret) == all.npos && all.find(n.rpcn.token) == all.npos, "readable on disk"); in.close();
+      CHECK(!problem("server = 127.0.0.1\nrpcn = a.test\nrpcn_user = Tester_2\nrpcn_secret = 00112233\n").empty(), "somebody else's secret");
+      // what this PC cannot read is written back as it was, and gives way to a new sign-in
+      const std::string other = "server = 127.0.0.1\nrpcn = a.test\nrpcn_user = Tester_2\nrpcn_secret = 00112233\nrpcn_token = 44556677\nrpcn_cert = " + std::string(64, 'B') + "\n"; auto text = [&] { std::ifstream i(f); return std::string((std::istreambuf_iterator<char>(i)), {}); };
+      CHECK(!problem(other).empty()); net_settings_read(f, r); r.server = 0x7F000002; CHECK(net_settings_write(f, r)); CHECK(text().find("rpcn_secret = 00112233\nrpcn_token = 44556677\n") != std::string::npos && text().find("127.0.0.2") != std::string::npos);
+      net_settings_read(f, r); r.rpcn.secret = n.rpcn.secret; CHECK(net_settings_write(f, r) && text().find("00112233") == std::string::npos && text().find("44556677") == std::string::npos); CHECK(net_settings_read(f, r).empty() && r.rpcn.pin == std::string(64, 'b'), "a certificate in capitals");
+      const std::string sealed = "server = 127.0.0.1\nrpcn = a.test\nrpcn_secret = " + rpcn_seal("x") + "\n", pin = "rpcn_cert = " + std::string(64, 'a') + "\n", user = "rpcn_user = Tester_2\n"; CHECK(problem(sealed + user + pin).empty()); CHECK(!problem(sealed + user).empty(), "no certificate"); CHECK(!problem(sealed + pin).empty(), "no name"); }
+    CHECK(problem("\xEF\xBB\xBF# from an editor\nserver = 127.0.0.1\n").empty(), "a byte order mark");
+    { const fs::path c = d / "C# x"; fs::create_directories(c); put(c / "k.bin", std::string(96, 'k')); put(f, "server = 127.0.0.1\nkey = C# x/k.bin\n"); NetSettings n; CHECK(net_settings_read(f, n).empty() && n.key.size() == 96, "# in a folder's name");
+      put(f, "ca = C:\\\xE1rea\\root.pem\nserver = 127.0.0.1\nname = After\n"); CHECK(!net_settings_read(f, n).empty() && n.name == "After" && n.server == 0x7F000001, "the lines after a bad one");
+      HANDLE h = CreateFileW(f.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr); CHECK(!net_settings_read(f, n).empty() && n.unread, "used by another program"); CloseHandle(h); net_settings_read(d / "missing.cfg", n); CHECK(!n.unread); }
+    for (const char* ip : { "127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.9.9", "192.168.1.2", "169.254.1.1", "8.8.8.8" }) CHECK(net_server_problem(ip).empty(), "%s", ip);
+    for (const char* ip : { "", "0.0.0.0", "224.0.0.1", "255.255.255.255", "1.2.3", "server", "192.168.0.10 ", "::1" }) CHECK(!net_server_problem(ip).empty(), "\"%s\"", ip);
+    for (const char* n : { "abc", "Tester-1_x", "0123456789abcdef" }) CHECK(net_name_problem(n).empty(), "%s", n);
+    for (const char* n : { "", "ab", "0123456789abcdefg", "with space", "caf\xC3\xA9" }) CHECK(!net_name_problem(n).empty(), "\"%s\"", n);
+    // certificates: made for this test, RSA 1024 (their keys were thrown away): a root as .pem and .der, one signed with SHA-256, one that is not a root, and one that is too large
+    static const char pem[] = "-----BEGIN CERTIFICATE-----\n"
+        "MIICCDCCAXGgAwIBAgIUHsRqWA9BUYnFCSk07EL1UkzJU74wDQYJKoZIhvcNAQEF\n"
+        "BQAwFTETMBEGA1UEAwwKSzJYUEMgdGVzdDAgFw0yNjEyMjQwMzI0MDJaGA8yMTI2\n"
+        "MTEzMDAzMjQwMlowFTETMBEGA1UEAwwKSzJYUEMgdGVzdDCBnzANBgkqhkiG9w0B\n"
+        "AQEFAAOBjQAwgYkCgYEA1mWkSVOQP76Fv5Ktpj+MVHk2s8uCJ80InvRcODte7+hI\n"
+        "KJAWS2bHAIfP92TSy3FTqTGMva8nVHpBNlHL3u+h2hhduA2M/BC/aFzQhwNHjcqc\n"
+        "oOxDl6jTeW3Id3wZi6NwMOX4858a4C0fga4EX7EIrGv0Vt+4QZWIsGjAba9zymEC\n"
+        "AwEAAaNTMFEwHQYDVR0OBBYEFF0zPDtoGKsSNauGiz4/JqWJ/j8xMB8GA1UdIwQY\n"
+        "MBaAFF0zPDtoGKsSNauGiz4/JqWJ/j8xMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZI\n"
+        "hvcNAQEFBQADgYEAdNjIRguyL+V0nsBmNG6WOh7Ny3Tszbh7u4mCUta5Q0bthcLl\n"
+        "gMgiU1b5xAP299PNEq2wQHVKPLyLvX9RGIr8dUZYgi+/I4KIPM3lDuU3/APz9V1Z\n"
+        "kERdP0irn2BlJ7TiOc+7p3el+p9YSN9CLI4Ma1Fza1L45w9UcBKS561JUQU=\n"
+        "-----END CERTIFICATE-----\n";
+    static const char sha256[] = "-----BEGIN CERTIFICATE-----\n"
+        "MIICCDCCAXGgAwIBAgIUR/87M6Fysn5S2/UX/P2LQv8FbkIwDQYJKoZIhvcNAQEL\n"
+        "BQAwFTETMBEGA1UEAwwKSzJYUEMgdGVzdDAgFw0yNjEyMjQwMzI0MDJaGA8yMTI2\n"
+        "MTEzMDAzMjQwMlowFTETMBEGA1UEAwwKSzJYUEMgdGVzdDCBnzANBgkqhkiG9w0B\n"
+        "AQEFAAOBjQAwgYkCgYEA3sRVx95GTV+wMAzVgvATf9D/15UpLDF4jzliKaBKHVNY\n"
+        "7x+kfZR2VfDw8TzpvLMhXxP9j777BxivdLqtNIA1Nu1f8CO4YRomtLtHM2/jqNqa\n"
+        "noiPBY3ckBnmn6okZAwFFaOUwvAtXbCJtu3mWZ1Avq7Olj9sLslNa05Bn7HBnD0C\n"
+        "AwEAAaNTMFEwHQYDVR0OBBYEFIuWBuhHGAZVqV+QxRHiNmLEAirRMB8GA1UdIwQY\n"
+        "MBaAFIuWBuhHGAZVqV+QxRHiNmLEAirRMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZI\n"
+        "hvcNAQELBQADgYEAnYSwH6xpdxJFIWMU18TEKfcohvU9u9uLnFfykqEQsm/WrB5Q\n"
+        "oDMTJDmezZ8V5AAKokkEuzFqcjEgaBRZ5TMfJVt8nWimQFIMV9nxPD1c8y5UyQp7\n"
+        "xrxaKkKh876hYKSBpC/5WC1izEyHOy8LogrzMi9L6IFjtLqFXM2V/BomdYk=\n"
+        "-----END CERTIFICATE-----\n";
+    static const char leaf[] = "-----BEGIN CERTIFICATE-----\n"
+        "MIIB8zCCAVygAwIBAgIUUCevyFHm5/j+/2eAUOtA3mGA78QwDQYJKoZIhvcNAQEF\n"
+        "BQAwFTETMBEGA1UEAwwKSzJYUEMgdGVzdDAgFw0yNjEyMjQxNDU2MjFaGA8yMTI2\n"
+        "MTEzMDE0NTYyMVowETEPMA0GA1UEAwwGc2VydmVyMIGfMA0GCSqGSIb3DQEBAQUA\n"
+        "A4GNADCBiQKBgQD2ypFPQL4yILXRyovr4FyMsIxV3cNBv4gZ4c2JWvyv+6AXM43h\n"
+        "q7A9+9ivQ8RAt48aiLnt6i1v4jZUubEX/9LspHl3Iyp+UJOcg/MrN9sAjgMfCRqJ\n"
+        "ttOP0U8NMGzQ5SFgmObuzMbMzGwt/mnqeznQT1XnsukaR2yDDb0y4DRv1QIDAQAB\n"
+        "o0IwQDAdBgNVHQ4EFgQU24esMt9Uc9u3Yw9faQxYKvfFoRswHwYDVR0jBBgwFoAU\n"
+        "pKiETRye7v+5X3OKWz+cWbth/cMwDQYJKoZIhvcNAQEFBQADgYEASCTeEEjTFCQ3\n"
+        "/r9AeEnZZuPDouOyCm8YlbJxiCYirdm86Q8sWQwbGms/mlia5Y+qWub7MjK81Kgf\n"
+        "22X3VLQHyQUrI7MADyYGtO37XmGKyslNtVHU5cMgWEt/WLSjirLVLfXif12PmW48\n"
+        "p0O3N8KysQcKzVSNCG5dyPsPI47Q4cY=\n"
+        "-----END CERTIFICATE-----\n";
+    static const char big[] = "-----BEGIN CERTIFICATE-----\n"
+        "MIIDfzCCAiegAwIBAgIUCkn3x5bhKpEEFSIxgJdUzj1NsbgwDQYJKoZIhvcNAQEL\n"
+        "BQAwDjEMMAoGA1UEAwwDYmlnMCAXDTI2MTIyNDE0NTYyMVoYDzIxMjYxMTMwMTQ1\n"
+        "NjIxWjAOMQwwCgYDVQQDDANiaWcwggFiMA0GCSqGSIb3DQEBAQUAA4IBTwAwggFK\n"
+        "AoIBQQCpFuwEQ7aVcWHKpYr+oScYgkcAnzAWuM9APBUPUO06eK2nUveOBhEZIlZO\n"
+        "IFX/iYPys52Nx/baqPFDkzeFJjcsozTiIhVMVOAJUufcpKNeSr/5vFU8oeeRulz/\n"
+        "uK/Bx8NLLa3S87tTlV6RPNskhEcv6AVpAt8Lm6f9tcODhRYyyQWfDCg7ayqTRz+C\n"
+        "tTqANEO3yNZVvnjAHT2qpu3cLsFndPUGnFQjhM+mtOQdDhpIagFGTx986zgFYqU8\n"
+        "lXmFL+X1Zo7phuinSozV4kHuy6DKhix1rvTUEZCdtDER6EuLNcXOT3g59Yy5tK1H\n"
+        "Tw2i+pG7C2lU+8brYNTy3/vZ00rw7QnfGiHNeTQjs4YLBumHgk5SWr/ydVVVNUot\n"
+        "9IfJEUm+LWAXbNV69nqekRWt+6J3ZO2+/+eUxb0J3VffKo7hPQIDAQABo1MwUTAd\n"
+        "BgNVHQ4EFgQUfYrAjvpRKvqZW4KeFjHb7JaomnEwHwYDVR0jBBgwFoAUfYrAjvpR\n"
+        "KvqZW4KeFjHb7JaomnEwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOC\n"
+        "AUEADoqvHMXMczO4XrBVtbnsSpGF1+apGEDaVy3DKePGFVUef3TQXPZ8OmO1JdW2\n"
+        "eyh62Y8Pbj0mhX0u6tSajGwb0j/H/BGH8rXqUtgX4b6fjXOWrM/PKZM1OMHtdbCJ\n"
+        "VNJvf+TJMs6m5e/q3QqxIpj+vE6Ayet1gDb4J2MWYmrF5bHBr1nAHc813NGU/zLq\n"
+        "xiy6mfO7goQYFjIjQha9eK/UF0jVMc6YIIIfKZb3gwmFncqtOaasrxJx8JtbShWl\n"
+        "nC8I9ecs5P9lvJsgjCjw0rT7h0jH/CgI2LgaqjGe1K2ojfdCLXpun0jlsM9uq3v0\n"
+        "e1U2szEcFNwzReB2kCS8rJuDwORw6eAhxG2cuy68hxZhdWTZlL2IxKqt4kXNLAQq\n"
+        "1f48AQLX7wmfSzNEWyvfCCaPO0XXosUgzz/1XXXxtQXfwMQ=\n"
+        "-----END CERTIFICATE-----\n";
+    std::string der, again; put(d / "root.pem", pem); CHECK(net_root_read(d / "root.pem", der).empty() && der.size() > 300 && (u8)der[0] == 0x30); put(d / "root.der", der); CHECK(net_root_read(d / "root.der", again).empty() && again == der);
+    put(d / "new.pem", sha256); CHECK(net_root_read(d / "new.pem", again).empty(), "SHA-256"); put(d / "leaf.pem", leaf); CHECK(!net_root_read(d / "leaf.pem", again).empty(), "not a root"); put(d / "big.pem", big); CHECK(!net_root_read(d / "big.pem", again).empty(), "2560 bits"); put(d / "text.pem", "hello"); CHECK(!net_root_read(d / "text.pem", again).empty()); put(d / "cut.der", der.substr(0, 200)); CHECK(!net_root_read(d / "cut.der", again).empty()); CHECK(!net_root_read(d / "none.pem", again).empty());
+    a.ca_file = d / "root.der"; CHECK(net_settings_write(f, a)); CHECK(net_settings_read(f, b).empty() && b.ca == der); // named without its folder: both can be moved
+    const fs::path moved = fs_user_root() / "moved"; fs::remove_all(moved); fs::rename(d, moved); CHECK(net_settings_read(moved / "online.cfg", b).empty() && b.ca == der); fs::remove(moved / "root.der"); CHECK(!net_settings_read(moved / "online.cfg", b).empty(), "its certificate is gone");
+}
+// The sign-in, against an RPCN server for tests: KZ_TEST_RPCN="host user password". Runs only by name
+static void test_rpcn() {
+    const char* e = getenv("KZ_TEST_RPCN"); CHECK(e != nullptr, "KZ_TEST_RPCN is not set"); if (!e) return; std::istringstream in(e); RpcnAccount a; std::string password, t; in >> a.host >> a.user >> password; a.secret = rpcn_secret(password);
+    const std::string service = "EP9000-BCES00081_00", cookie("\1\0\2", 3); std::string w = rpcn_ticket(a, service, cookie, t); CHECK(w.empty(), "%s", w.c_str()); CHECK(a.pin.size() == 64); CHECK(t.size() > 200 && t.find(service) != t.npos && t.find(a.user) != t.npos && t.find("RPCN") != t.npos && t.find(cookie) != t.npos);
+    w = rpcn_ticket(a, service, "", t); CHECK(w.empty(), "a second time at once: %s", w.c_str());
+    auto refused = [&](const char* what, void (*change)(RpcnAccount&)) { RpcnAccount b = a; change(b); std::string none; const std::string r = rpcn_ticket(b, service, "", none); printf("  %s: %s\n", what, r.c_str()); CHECK(!r.empty() && none.empty(), "%s", what); };
+    refused("password", [](RpcnAccount& b) { b.secret[0] ^= 1; }); refused("account", [](RpcnAccount& b) { b.user = "Nobody_77"; }); refused("certificate", [](RpcnAccount& b) { b.pin[0] = b.pin[0] == '0' ? '1' : '0'; });
+    refused("no server", [](RpcnAccount& b) { b.host = "127.0.0.1:9"; }); refused("no name", [](RpcnAccount& b) { b.host = "nowhere.invalid"; });
+}
 static PPU_FUNC(everything) {
-    struct { const char* name; void (*fn)(); } tests[] = { { "net", test_net }, { "store", test_store }, { "savedata", test_savedata }, { "mix", test_mix }, { "clock", test_clock }, { "ring", test_ring }, { "ac3", test_ac3 }, { "video", test_video }, { "trophies", test_trophies }, { "system", test_system }, { "fibers", test_fibers } };
-    for (auto& t : tests) { if (only ? strcmp(only, t.name) != 0 : t.fn == test_net) continue; int before = failures; double a = seconds(); printf("%s\n", t.name); t.fn(); printf("  %s, %.1f s\n", failures == before ? "ok" : "FAILED", seconds() - a); }
+    struct { const char* name; void (*fn)(); } tests[] = { { "net", test_net }, { "rpcn", test_rpcn }, { "net_settings", test_net_settings }, { "store", test_store }, { "savedata", test_savedata }, { "mix", test_mix }, { "clock", test_clock }, { "ring", test_ring }, { "ac3", test_ac3 }, { "video", test_video }, { "trophies", test_trophies }, { "system", test_system }, { "fibers", test_fibers } };
+    for (auto& t : tests) { if (only ? strcmp(only, t.name) != 0 : t.fn == test_net || t.fn == test_rpcn) continue; int before = failures; double a = seconds(); printf("%s\n", t.name); t.fn(); printf("  %s, %.1f s\n", failures == before ? "ok" : "FAILED", seconds() - a); }
     printf("%d checks, %d failed\n", checks.load(), failures.load()); fflush(stdout); TerminateProcess(GetCurrentProcess(), failures ? 1 : 0); ctx.r[3] = 0;
 }
 int main(int argc, char** argv) {

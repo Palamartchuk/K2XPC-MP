@@ -46,6 +46,9 @@ Microsoft's `longjmp` unwinds to and without "returns twice" (tried: the game st
    link version, every file of `sdk/`, `tools/` and the compiler): `game_build_current` says whether a rebuild is needed.
    The 300 MB of sources and objects are deleted afterwards (`KZ_KEEP_BUILD=1` keeps them).
 
+### ONLINE
+Beside PLAY: the settings of online play: server, sign-in, name, certificate (experimental, off by default; ONLINE.md).
+
 ### THREADS
 The launcher counts the PC's threads and shows a THREADS button where the build is started: AUTO, all, then two fewer at a time down
 to 2 and 1 (`build_threads` in k2xpc.cfg, 0 = AUTO; `--build-game EBOOT folder --threads N` on the console). AUTO gives every thread to

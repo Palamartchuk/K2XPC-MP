@@ -1,0 +1,24 @@
+// The settings of online play (net.cpp, docs/ONLINE.md): one file, written by the launcher's ONLINE page or by hand. Read by both, so that
+// the launcher can say what is wrong before the game starts.
+#pragma once
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include "rpcn.h"
+
+struct NetSettings {
+    bool log = false; uint32_t server = 0; std::string name = "Player1", region = "gb"; // server: IPv4, in host order; 0: none
+    RpcnAccount rpcn; // the sign-in; host empty: none, the game gets test tickets, which stay on the local network
+    std::string kept_secret, kept_token; bool unread = false;                            // the sign-in as it is in the file when this PC cannot read it, to write it back; the file is there but cannot be opened
+    std::filesystem::path ca_file, key_file; std::string ca, key;                        // the files named, and what is in them
+};
+std::string net_settings_read(const std::filesystem::path& file, NetSettings& s);        // what is wrong with it; empty: nothing
+bool net_settings_write(const std::filesystem::path& file, const NetSettings& s);
+bool net_ip(const std::string& text, uint32_t& ip);
+std::string net_ip_text(uint32_t ip);
+bool net_local(uint32_t ip);                                                             // this PC or the local network
+// What is wrong with an entry, in a sentence for the player; empty: nothing
+std::string net_server_problem(const std::string& text);
+std::string net_place_problem(const NetSettings& s);                                    // the server and the sign-in together
+std::string net_name_problem(const std::string& name);
+std::string net_root_read(const std::filesystem::path& file, std::string& der);          // a server's root certificate, .pem or .der

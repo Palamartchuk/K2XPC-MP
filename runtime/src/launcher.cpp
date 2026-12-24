@@ -2,7 +2,9 @@
 // warm light, the player's own game art (ICON0 and PIC1 from their PS3_GAME folder, read at run time, never shipped) and a row of
 // actions for keyboard, mouse or controller. Everything is laid out on a 1280x720 page and scaled to the window.
 #include "launcher.h"
+#include "dialogs.h"
 #include "game_build.h"
+#include "net_settings.h"
 #include "ps3pad.h"
 #include "runtime.h"
 #include "updater.h"
@@ -201,17 +203,22 @@ std::unique_ptr<GameBuild> build; std::thread build_thread; ULONGLONG build_star
 fs::path root, config_file, data_folder; // data_folder: where the launcher looks, root / kDataFolderName unless the player chose another (k2xpc.cfg: scan_folder)
 fs::path chosen_scan; // k2xpc.cfg: scan_folder; empty: the default one
 fs::path default_data_folder() { return root / kDataFolderName; }
-LaunchChoice ready_choice() { LaunchChoice c{ true, info.eboot, root / "userdata", info.folder }; std::copy(std::begin(info.dlc.file), std::end(info.dlc.file), c.dlc); return c; } // with info_lock held
+
+// ONLINE: the server for online play, for net.cpp (docs/ONLINE.md). The entries are in userdata/online.cfg, next to a copy of the server's certificate; whether it is on is in k2xpc.cfg.
+bool online_on = false; NetSettings online; std::string online_problem;
+fs::path online_file() { return root / "userdata/online.cfg"; }
+void online_load() { online = {}; online_problem = there(online_file()) ? net_settings_read(online_file(), online) : "No server is set."; if (online_problem.empty() && online.ca.empty()) online_problem = "The server's certificate is not chosen."; }
+LaunchChoice ready_choice() { LaunchChoice c{ true, info.eboot, root / "userdata", info.folder }; std::copy(std::begin(info.dlc.file), std::end(info.dlc.file), c.dlc); if (online_on) c.online = online_file(); return c; } // with info_lock held
 // The note goes only into K2XPC's own folder: a folder the player chose is theirs, and K2XPC only reads it.
 void ensure_data_folder() { if (data_folder == default_data_folder()) make_data_folder(data_folder); }
 
 // Folders chosen with launchers before the data folder (k2xpc.cfg): used when the data folder holds no game, so that an existing install keeps working.
 fs::path chosen_game;   // game_folder
 bool look_up = true;    // update_check 0 in k2xpc.cfg: the launcher does not ask GitHub for a newer version
-fs::path load_folder() { std::ifstream f(config_file); std::string k, v; fs::path game; while (f >> k && std::getline(f >> std::ws, v)) { if (k == "game_folder") chosen_game = game = fs::u8path(v); else if (k == "update_folder") chosen_update = fs::u8path(v); else if (k == "data_folder") chosen_data = fs::u8path(v); else if (k == "scan_folder") chosen_scan = fs::u8path(v); else if (k == "update_check") look_up = v != "0"; else if (k == "build_threads") build_threads = std::min((unsigned)atoi(v.c_str()), game_build_threads()); } data_folder = chosen_scan.empty() ? default_data_folder() : chosen_scan; return game; }
+fs::path load_folder() { std::ifstream f(config_file); std::string k, v; fs::path game; while (f >> k && std::getline(f >> std::ws, v)) { if (k == "game_folder") chosen_game = game = fs::u8path(v); else if (k == "update_folder") chosen_update = fs::u8path(v); else if (k == "data_folder") chosen_data = fs::u8path(v); else if (k == "scan_folder") chosen_scan = fs::u8path(v); else if (k == "update_check") look_up = v != "0"; else if (k == "online") online_on = v == "1"; else if (k == "build_threads") build_threads = std::min((unsigned)atoi(v.c_str()), game_build_threads()); } data_folder = chosen_scan.empty() ? default_data_folder() : chosen_scan; return game; }
 void save_folder(const fs::path& p = chosen_game) {
     std::ofstream f(config_file, std::ios::trunc); auto put = [&](const char* k, const fs::path& v) { const auto u = v.u8string(); if (!u.empty()) f << k << " " << std::string(reinterpret_cast<const char*>(u.data()), u.size()) << "\n"; };
-    put("game_folder", p); put("update_folder", chosen_update); put("data_folder", chosen_data); put("scan_folder", chosen_scan); if (build_threads) f << "build_threads " << build_threads << "\n"; if (!look_up) f << "update_check 0\n";
+    put("game_folder", p); put("update_folder", chosen_update); put("data_folder", chosen_data); put("scan_folder", chosen_scan); if (build_threads) f << "build_threads " << build_threads << "\n"; if (!look_up) f << "update_check 0\n"; if (online_on) f << "online 1\n";
 }
 
 void check() {
@@ -266,6 +273,47 @@ bool pick_data_folder(HWND owner) {
     if (p) CoTaskMemFree(p); if (r) r->Release(); d->Release(); return ok;
 }
 
+// The certificate comes as a file of the server's (docs/ONLINE.md, "The certificate"). It is checked and copied, so that the settings do not depend on where it was.
+bool pick_certificate(HWND owner) { // true: another one
+    bool ok = false; IFileOpenDialog* d = nullptr; if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) return false;
+    const COMDLG_FILTERSPEC kinds[] = { { L"Certificates", L"*.pem;*.der;*.crt;*.cer" }, { L"All files", L"*.*" } }; d->SetFileTypes(2, kinds); d->SetTitle(L"Choose the server's root certificate"); IShellItem* r = nullptr; wchar_t* p = nullptr;
+    if (SUCCEEDED(d->Show(owner)) && SUCCEEDED(d->GetResult(&r)) && SUCCEEDED(r->GetDisplayName(SIGDN_FILESYSPATH, &p))) {
+        std::string der, wrong = net_root_read(p, der); const fs::path to = root / "userdata/online_root.der";
+        if (wrong.empty()) { std::error_code ec; fs::create_directories(to.parent_path(), ec); std::ofstream f(to, std::ios::binary | std::ios::trunc); f << der; if (!f.flush()) wrong = "The certificate cannot be saved in K2XPC's userdata folder."; }
+        if (wrong.empty()) { online.ca_file = to; online.ca = der; ok = true; } else MessageBoxW(owner, wide(wrong).c_str(), L"K2XPC - Online", MB_OK | MB_ICONWARNING); }
+    if (p) CoTaskMemFree(p); if (r) r->Release(); d->Release(); return ok;
+}
+static std::string narrow(const std::wstring& t) { std::string s((size_t)WideCharToMultiByte(CP_UTF8, 0, t.data(), (int)t.size(), nullptr, 0, nullptr, nullptr), 0); WideCharToMultiByte(CP_UTF8, 0, t.data(), (int)t.size(), s.data(), (int)s.size(), nullptr, nullptr); return s; }
+// SIGN-IN: the account of the RPCN server is tried at once, away from the window; what comes out is told and, when it is good, kept (tell_sign_in)
+std::thread sign_thread; std::atomic<int> sign_state{ 0 }; RpcnAccount sign_account; std::string sign_wrong; // 1: under way, 2: over
+void start_sign_in() { sign_state = 1; sign_thread = std::thread([] { std::string ticket; sign_wrong = rpcn_ticket(sign_account, "EP9000-BCES00081_00", "", ticket); sign_state = 2; }); }
+bool sign_in(HWND w) { // true: the sign-in was removed
+    if (sign_state) return false; RpcnAccount a = online.rpcn; std::wstring t = wide(a.host); auto say = [&](const std::string& s) { MessageBoxW(w, wide(s).c_str(), L"K2XPC - Online", MB_OK | MB_ICONWARNING); };
+    auto next = [&](const wchar_t* prompt, size_t limit, bool secret = false) { return dialog_text(prompt, t, limit, w, secret) == TextResult::ok; }; auto plain = [&] { std::string s; for (wchar_t c : t) if (c > 32) s += c < 127 ? (char)c : '?'; return s; };
+    if (!next(L"RPCN server (its name; empty: no sign-in, for a server of your own)", 128)) return false; const std::string host = plain(); if (host.empty()) { const bool was = !a.host.empty(); online.rpcn = {}; return was; }
+    if (host != a.host) a.pin.clear(); a.host = host; // the same server must show the same certificate
+    for (t = wide(a.user);;) { if (!next(L"Name of your account there", 16)) return false; a.user = plain(); if (const std::string wrong = net_name_problem(a.user); wrong.empty()) break; else say(wrong); }
+    for (t.clear();;) { if (!next(L"Password of your account there", 128, true)) return false; if (!t.empty()) break; say("The password is missing."); } std::string password = narrow(t); SecureZeroMemory(t.data(), t.size() * 2);
+    t = wide(a.token); if (!next(L"Token from the server's mail (empty if it sent none)", 64)) return false; a.token = plain();
+    a.secret = rpcn_secret(password); SecureZeroMemory(password.data(), password.size()); a.seen.clear(); sign_account = a; start_sign_in(); return false;
+}
+bool keep_sign_in() { online_load(); if (online.unread) return false; online.rpcn = sign_account; online.name = sign_account.user; return net_settings_write(online_file(), online); }
+bool tell_sign_in(HWND w) { // true: something has changed
+    if (sign_state != 2) return false; sign_thread.join(); sign_state = 0; const RpcnAccount& a = sign_account;
+    if (!sign_wrong.empty() && !a.pin.empty() && !a.seen.empty() && a.seen != a.pin) { // nothing of the account was sent yet
+        const std::string q = "The sign-in server \"" + a.host + "\" shows another certificate than before. Somebody may be posing as it to get your account.\n\nBefore: " + a.pin.substr(0, 32) + "\nNow: " + a.seen.substr(0, 32) + "\n\nContinue only if its owner has announced a new certificate. Sign in with the new one?";
+        if (MessageBoxW(w, wide(q).c_str(), L"K2XPC - Online", MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) == IDYES) { sign_account.pin = a.seen; start_sign_in(); } return true; }
+    if (!sign_wrong.empty()) { MessageBoxW(w, wide(sign_wrong).c_str(), L"K2XPC - Online", MB_OK | MB_ICONWARNING); return true; }
+    if (!keep_sign_in()) MessageBoxW(w, L"The online settings cannot be saved in K2XPC's userdata folder.", L"K2XPC - Online", MB_OK | MB_ICONERROR); online_load(); return true;
+}
+// Asks until the entry is right or the player cancels
+bool ask(HWND owner, const wchar_t* prompt, std::string& value, size_t limit, std::string (*problem)(const std::string&)) {
+    for (std::wstring t = wide(value);;) {
+        if (dialog_text(prompt, t, limit, owner) != TextResult::ok) return false;
+        t.erase(0, t.find_first_not_of(L" \t")); t.erase(t.find_last_not_of(L" \t") + 1); std::string s; for (wchar_t c : t) s += c < 128 ? (char)c : '?'; // both kinds of entry are plain ASCII: anything else is told as wrong
+        if (const std::string w = problem(s); w.empty()) { value = s; return true; } else MessageBoxW(owner, wide(w).c_str(), L"K2XPC - Online", MB_OK | MB_ICONWARNING); }
+}
+
 // ---- the page
 constexpr float W = 1280, H = 720;
 struct Button { std::wstring label; std::function<void()> act; D2D1_RECT_F r{}; bool top = false, ps3 = false; }; // top: UPDATE, beside the clock, and left of it SET UP PS3 CONTROLLER
@@ -298,7 +346,7 @@ struct Ui {
     HWND hwnd = nullptr; Com<ID2D1Factory> d2d; Com<ID2D1RenderTarget> rt; Com<ID2D1HwndRenderTarget> hrt; Com<IWICBitmap> offscreen; Com<IDWriteFactory> dw; Com<IWICImagingFactory> wic; // offscreen: KZ_LAUNCHER_SHOTS, for tests
     Com<IDWriteTextFormat> f_brand, f_sub, f_title, f_label, f_value, f_button, f_small, f_clock;
     Com<ID2D1Bitmap> icon, pic; fs::path art_from;
-    std::vector<Button> buttons; int focus = 0; float scale = 1, ox = 0, oy = 0; double t0 = 0; bool quit = false, updated = false, asked = false; LaunchChoice choice;
+    std::vector<Button> buttons; int focus = 0; float scale = 1, ox = 0, oy = 0; double t0 = 0; bool quit = false, updated = false, asked = false; LaunchChoice choice; bool online_page = false; // ONLINE was pressed: its entries stand where the game's do
     // What costs is drawn once and kept: the field, and the page with its texts, on layers of the window's size. A frame is then the field, the ribbons (one small picture), the chosen button's light and
     // the page. The page is drawn again when what it says changes (page_key), and once a second. Before (1.0.4) everything was drawn at every refresh of the monitor: 24 shapes and each text four times (GitHub issues 51 and 53).
     Com<ID2D1BitmapRenderTarget> field, page_layer; Com<ID2D1Bitmap> ribbon_picture; std::wstring drawn_key; double drawn_at = -9, painted = -9; bool active = true, shown = true;
@@ -384,13 +432,24 @@ struct Ui {
 
     void rebuild_buttons(Status s) {
         if (updater.busy()) { buttons.clear(); if (updater.state == UpdateState::downloading) buttons.push_back({ L"CANCEL", [] { updater.cancel = true; } }); focus = 0; return; } // nothing else while files are being replaced
+        if (online_page) { // the focus stays on its button, wherever that is now; ONLINE PLAY and SIGN-IN change their labels, not their places
+            const std::wstring on = focus >= 0 && focus < (int)buttons.size() ? buttons[focus].label : L""; buttons.clear();
+            auto entry = [&](const std::wstring& l, std::function<bool()> f) { buttons.push_back({ l, [this, f = std::move(f)] { // f: true when it changed something; only then the file is written
+                online_load(); if (online.unread) { MessageBoxW(hwnd, L"The online settings (userdata\\online.cfg) cannot be opened: another program uses them. Try again in a moment.", L"K2XPC - Online", MB_OK | MB_ICONWARNING); return; }
+                if (!f()) return; if (!net_settings_write(online_file(), online)) MessageBoxW(hwnd, L"The online settings cannot be saved in K2XPC's userdata folder.", L"K2XPC - Online", MB_OK | MB_ICONERROR); online_load(); rebuild_buttons(Status::ready); } }); };
+            buttons.push_back({ online_on ? L"ONLINE PLAY: ON" : L"ONLINE PLAY: OFF", [this] { online_on = !online_on; save_folder(); buttons[0].label = online_on ? L"ONLINE PLAY: ON" : L"ONLINE PLAY: OFF"; } });
+            entry(L"SERVER", [this] { std::string v = online.server ? net_ip_text(online.server) : ""; return ask(hwnd, L"The server's address on your network, like 192.168.0.10 (127.0.0.1: this PC)", v, 15, net_server_problem) && net_ip(v, online.server); });
+            entry(sign_state ? L"SIGNING IN\x2026" : L"SIGN-IN", [this] { return sign_in(hwnd); });
+            if (online.rpcn.host.empty()) entry(L"ONLINE NAME", [this] { return ask(hwnd, L"Your name online: 3 to 16 letters, digits, - or _", online.name, 16, net_name_problem); });
+            entry(L"CERTIFICATE", [this] { return pick_certificate(hwnd); }); buttons.push_back({ L"BACK", [this] { back(); } });
+            for (size_t k = 0; k < buttons.size(); k++) if (buttons[k].label == on) focus = (int)k; focus = std::clamp(focus, 0, (int)buttons.size() - 1); return; }
         const std::wstring keep = focus >= 0 && focus < (int)buttons.size() ? buttons[focus].label : L""; buttons.clear();
         auto add = [&](const std::wstring& l, std::function<void()> f) { buttons.push_back({ l, std::move(f) }); };
         auto threads = [&] { const size_t at = buttons.size(); add(threads_label(), [this, at] { next_threads(); save_folder(); if (at < buttons.size()) buttons[at].label = threads_label(); }); };
         auto bye = [this] { quit = true; }; auto open_data = [] { ensure_data_folder(); ShellExecuteW(nullptr, L"open", data_folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL); };
         auto rescan = [] { check(); }; auto choose = [&] { add(L"CHOOSE FOLDER", [this] { if (pick_data_folder(hwnd)) check(); }); }; auto data_buttons = [&] { add(L"OPEN DATA FOLDER", open_data); choose(); add(L"SCAN AGAIN", rescan); };
         switch (s) {
-        case Status::ready: add(L"PLAY", [this] { std::lock_guard g(info_lock); choice = ready_choice(); quit = true; }); add(L"OPEN DATA FOLDER", open_data); choose(); add(L"SAVES", [] { fs::create_directories(root / "userdata"); ShellExecuteW(nullptr, L"open", (root / "userdata").c_str(), nullptr, nullptr, SW_SHOWNORMAL); }); add(L"REBUILD", [this] { start_build(); }); add(L"CLEAR SHADER CACHE", [this] { game_shaders_clear(root / "game", root / "userdata/gpu"); std::lock_guard g(info_lock); info.status = Status::needs_shaders; }); add(L"QUIT", bye); break;
+        case Status::ready: add(L"PLAY", [this] { if (sign_state || (online_on && !online_problem.empty())) { open_online(); return; } std::lock_guard g(info_lock); choice = ready_choice(); quit = true; }); add(L"ONLINE", [this] { open_online(); }); add(L"OPEN DATA FOLDER", open_data); choose(); add(L"SAVES", [] { fs::create_directories(root / "userdata"); ShellExecuteW(nullptr, L"open", (root / "userdata").c_str(), nullptr, nullptr, SW_SHOWNORMAL); }); add(L"REBUILD", [this] { start_build(); }); add(L"CLEAR SHADER CACHE", [this] { game_shaders_clear(root / "game", root / "userdata/gpu"); std::lock_guard g(info_lock); info.status = Status::needs_shaders; }); add(L"QUIT", bye); break;
         case Status::needs_build: add(L"BUILD GAME CODE", [this] { start_build(); }); threads(); add(L"OPEN DATA FOLDER", open_data); choose(); add(L"QUIT", bye); break;
         case Status::needs_shaders: add(L"PREPARE SHADERS", [this] { start_build(true); }); threads(); add(L"OPEN DATA FOLDER", open_data); choose(); add(L"QUIT", bye); break;
         case Status::build_failed: add(L"TRY AGAIN", [this] { start_build(); }); threads(); add(L"OPEN DATA FOLDER", open_data); choose(); add(L"QUIT", bye); break;
@@ -405,6 +464,9 @@ struct Ui {
             if (ps3_left > 0) { buttons.push_back({ ps3_busy ? L"SETTING UP\x2026" : L"SET UP PS3 CONTROLLER", [this] { ps3_start_setup(hwnd); } }); buttons.back().top = buttons.back().ps3 = true; } }
         focus = 0; (void)keep;                                       // a new state: its main action first
     }
+    void open_online() { online_page = true; focus = 0; rebuild_buttons(Status::ready); }
+    void back() { // Esc and B: from ONLINE to the main page, from there out
+        if (!online_page) { quit = true; return; } online_page = false; Status s; { std::lock_guard g(info_lock); s = info.status; } rebuild_buttons(s); for (size_t k = 0; k < buttons.size(); k++) if (buttons[k].label == L"ONLINE") focus = (int)k; }
     void start_build(bool shaders_only = false) {
         Info i; { std::lock_guard g(info_lock); i = info; } if (i.eboot.empty() || (build && build->stage != BuildStage::done && build->stage != BuildStage::failed && build->stage != BuildStage::cancelled && build->stage != BuildStage::idle)) return;
         if (build_thread.joinable()) build_thread.join();
@@ -418,14 +480,15 @@ struct Ui {
     // Every tick, drawn or not (the window may be minimised): new states and their buttons, and the end of an update
     void follow() {
         Status bs; { std::lock_guard g(info_lock); bs = info.status; }
-        static Status last = (Status)-1; static UpdateState ulast = UpdateState::idle; static int plast = 0; const int ps = ps3_busy ? -1 : ps3_left > 0; const UpdateState us = updater.state; if (bs != last || us != ulast || ps != plast) { const int at = focus; const bool same = bs == last && !updater.busy() && ulast < UpdateState::downloading; rebuild_buttons(bs); if (same && at < (int)buttons.size()) focus = at; last = bs; ulast = us; plast = ps; }
+        static Status last = (Status)-1; static UpdateState ulast = UpdateState::idle; static int plast = 0; const int ps = ps3_busy ? -1 : ps3_left > 0; const UpdateState us = updater.state; if (bs != last || us != ulast || ps != plast) { const int at = focus; const bool same = bs == last && !updater.busy() && ulast < UpdateState::downloading; rebuild_buttons(bs); if (same && !online_page && at < (int)buttons.size()) focus = at; last = bs; ulast = us; plast = ps; }
         if (offscreen == nullptr) ps3_tell(hwnd);
+        static int signing = 0; if (const bool told = tell_sign_in(hwnd); told || signing != sign_state) { signing = sign_state; if (online_page) rebuild_buttons(bs); }
         if (us == UpdateState::done) { updated = true; quit = true; }
     }
     // Everything the page shows that can change: another key, another page
     std::wstring page_key() {
         std::wstring k; auto add = [&](auto v) { k += std::to_wstring((long long)v); k += L' '; }; RECT cr; GetClientRect(hwnd, &cr); SYSTEMTIME st; GetLocalTime(&st);
-        add(cr.right); add(cr.bottom); add(st.wMinute); add(focus); add((int)updater.state.load()); add(asked); if (updater.busy()) add((uint64_t)updater.got / 500000); if (build) { add((int)build->stage.load()); add(build->done.load()); add(build->total.load()); }
+        add(cr.right); add(cr.bottom); add(st.wMinute); add(focus); add(online_page); add(online_on); add(online.server); k += wide(online.name + '|' + online.rpcn.host + '|' + online_problem) + L'|'; add(sign_state.load()); add((int)updater.state.load()); add(asked); if (updater.busy()) add((uint64_t)updater.got / 500000); if (build) { add((int)build->stage.load()); add(build->done.load()); add(build->total.load()); }
         for (auto& b : buttons) k += b.label + L'|'; std::lock_guard g(info_lock); add((int)info.status); if (info.status == Status::building) add((GetTickCount64() - build_started) / 1000); k += info.folder.wstring() + L'|' + info.iso.wstring() + L'|' + info.update.wstring() + L'|' + info.data.wstring() + L'|' + data_folder.wstring() + L'|' + wide(info.detail) + wide(info.note); return k;
     }
     bool changed() { return page_key() != drawn_key; }
@@ -468,6 +531,14 @@ struct Ui {
         const D2D1_RECT_F box{ 520, 133, W - 64, 536 }; panel({ box.left, box.top, box.right, std::min(ends, box.bottom) }); // as high as its texts need (found by drawing them: when it was another height, draw() has the page drawn once more)
         float y = box.top + 18; const float lx = box.left + 24, vx = lx + 134, rx = box.right - 22;
         auto row = [&](const wchar_t* label, const std::wstring& v, uint32_t c = 0xF4F0EB, bool one_line = false) { const std::wstring t = one_line ? fit(v, f_value, rx - vx) : v; const float h = std::max(measure(t, f_value, rx - vx).height, 22.f); text(label, f_label, { lx, y + 3, vx - 8, y + 24 }, 0xFFB98A); text(t, f_value, { vx, y, rx, y + h + 2 }, c); y += h + 11; };
+        auto say = [&](const std::wstring& t, uint32_t c = 0xDDD5CD) { const float h = measure(t, f_small, rx - lx).height; text(t, f_small, { lx, y, rx, y + h + 2 }, c); y += h + 7; };
+        if (online_page) {
+            row(L"ONLINE PLAY", online_on ? L"on (experimental)" : L"off"); row(L"SERVER", online.server ? wide(net_ip_text(online.server)) : L"\x2717  not set", online.server ? 0xF4F0EB : 0xFFD56A); row(L"SIGN-IN", sign_state ? L"signing in\x2026" : online.rpcn.host.empty() ? L"none: only for a server of your own" : L"\x2713  " + wide(online.rpcn.host)); row(L"ONLINE NAME", wide(online.name));
+            row(L"CERTIFICATE", !online.ca.empty() ? L"\x2713  chosen" : L"\x2717  not chosen", !online.ca.empty() ? 0xF4F0EB : 0xFFD56A);
+            row(L"STATUS", !online_problem.empty() ? wide(online_problem) : online_on ? L"Ready. PLAY starts the game with this server; choose WARZONE in its menu." : L"Complete, but off: the game plays offline, as always.", !online_problem.empty() ? 0xFFD56A : online_on ? 0x8FE6A4 : 0xF4F0EB); y += 4;
+            say(L"K2XPC has no server of its own. A server on this PC or your local network works without a sign-in. Any other needs an account at an RPCN server, and the consent of the people who run it.");
+            say(L"The certificate is a file of that server. For MultiServer3: MultiServer_rootca.pem, in its static\\SSL folder.");
+        } else {
         auto where = [&](const fs::path& p) { if (p.empty()) return std::wstring(L"\x2717  not found"); const fs::path r = p.lexically_relative(data_folder); fs::path s = !r.empty() && *r.begin() != L".." ? r : p; if (s == L".") return std::wstring(L"\x2713  right in the DATA FOLDER"); return L"\x2713  " + s.make_preferred().wstring(); };
         const bool have_data = !i.data.empty() || (!i.update.empty() && update_has_data(i.update)), have_update = i.have_update; constexpr uint32_t WHITE = 0xF4F0EB, WARN = 0xFFD56A;
         row(L"DATA FOLDER", fs::path(data_folder).make_preferred().wstring() + (chosen_scan.empty() ? L"" : L"   (chosen)"), WHITE, true);
@@ -480,7 +551,7 @@ struct Ui {
         if (!gv && !i.eboot.empty()) row(L"NOTE", L"K2XPC was not tested with " + wide(i.sfo.title_id) + L", but its update 1.29 is the same game code. Please report anything that looks wrong.", WARN);
         if (gv && !gv->tested) row(L"NOTE", std::wstring(L"The ") + gv->region + L" version is the same game, but less tested than the European one. Please report anything that looks wrong.", WARN); // the European copy is what K2XPC was played through on
         uint32_t sc; const std::wstring sl = status_line(i, sc); row(L"STATUS", sl, sc);
-        auto say = [&](const std::wstring& t, uint32_t c = 0xDDD5CD) { const float h = measure(t, f_small, rx - lx).height; text(t, f_small, { lx, y, rx, y + h + 2 }, c); y += h + 7; };
+        if (online_on) row(L"ONLINE", !online_problem.empty() ? wide(online_problem) : L"on, server " + wide(net_ip_text(online.server)) + L", as " + wide(online.name), online_problem.empty() ? WHITE : WARN);
         auto bar = [&](float part) { const D2D1_RECT_F b{ lx, y + 3, rx, y + 15 }; fill(b, 0xFFFFFF, 0.16f, 6); if (part > .01f) fill({ b.left, b.top, b.left + (b.right - b.left) * std::min(part, 1.f), b.bottom }, 0xFF7A35, 1, 6); y += 24; };
         // an update, the build while it runs, or its error when it failed
         if (updater.busy() || (us == UpdateState::failed && i.status != Status::building)) {
@@ -503,6 +574,7 @@ struct Ui {
             say(L"First launch: about a minute on a fast PC, a few on a slower one. The build downloads nothing, and nothing of the game leaves this PC.");
             if (y < box.bottom - 54) say(L"THREADS: more is faster. Each compiler can use up to 1.5 GB of memory; AUTO uses as many as the free memory allows.");
         }
+        }
         ends = y + 8;
         // the actions
         float bx = 64; const float by = 560, bh = 56; float pad = 26, gap = 14, least = 120; // narrower buttons when there are many
@@ -515,7 +587,7 @@ struct Ui {
             { Com<ID2D1SolidColorBrush> e; rt->CreateSolidColorBrush(on ? rgb(0xFFA36B, 0.95f) : news ? rgb(0xFF8A45, 0.8f) : rgb(0xFFFFFF, 0.26f), e.put()); rt->DrawRoundedRectangle(D2D1::RoundedRect(b.r, 7, 7), e, on ? 2.f : 1.f); }
             text(b.label, f_button, { b.r.left, (b.r.top + b.r.bottom) / 2 - 12, b.r.right, b.r.bottom }, 0xFFFFFF);
         }
-        text(L"\x2190 \x2192  choose     ENTER / \x24B6  select     ESC / \x24B7  quit", f_small, { 64, H - 58, 640, H - 34 }, 0xD9D0C7);
+        text(online_page ? L"\x2190 \x2192  choose     ENTER / \x24B6  select     ESC / \x24B7  back" : L"\x2190 \x2192  choose     ENTER / \x24B6  select     ESC / \x24B7  quit", f_small, { 64, H - 58, 640, H - 34 }, 0xD9D0C7);
         { const std::wstring own = L"K2XPC needs your own copy of the game. It ships nothing of it."; text(own, f_small, { W - 64 - measure(own, f_small, 2000).width - 2, H - 58, W - 60, H - 34 }, 0xC4BBB2); }
     }
     bool make_target() {
@@ -535,6 +607,7 @@ struct Ui {
         if (FAILED(wic->CreateStream(st.put())) || FAILED(st->InitializeFromFilename(p.c_str(), GENERIC_WRITE)) || FAILED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, e.put()))) return;
         e->Initialize(st, WICBitmapEncoderNoCache); e->CreateNewFrame(fr.put(), nullptr); fr->Initialize(nullptr); fr->WriteSource(offscreen, nullptr); fr->Commit(); e->Commit();
     }
+    std::wstring pressed; // the button the mouse went down on
     void activate() { if (focus >= 0 && focus < (int)buttons.size()) { auto f = buttons[focus].act; f(); } }
     void move(int d) { if (!buttons.empty()) focus = (focus + d + (int)buttons.size()) % (int)buttons.size(); }
     D2D1_POINT_2F page(LPARAM lp) { const float dpi = (float)GetDpiForWindow(hwnd) / 96.f; return { (GET_X_LPARAM(lp) / dpi - ox) / scale, (GET_Y_LPARAM(lp) / dpi - oy) / scale }; }
@@ -545,7 +618,7 @@ struct Ui {
         const WORD down = held & ~pad_last; pad_last = held;
         if (down & (XINPUT_GAMEPAD_DPAD_LEFT | XINPUT_GAMEPAD_DPAD_UP)) move(-1); if (down & (XINPUT_GAMEPAD_DPAD_RIGHT | XINPUT_GAMEPAD_DPAD_DOWN)) move(1);
         const float st = sx > 16000 ? 1.f : sx < -16000 ? -1.f : 0.f; if (st != stick_last && st) move((int)st); stick_last = st;
-        if (down & XINPUT_GAMEPAD_A) activate(); if (down & XINPUT_GAMEPAD_B) quit = true;
+        if (down & XINPUT_GAMEPAD_A) activate(); if (down & XINPUT_GAMEPAD_B) back();
     }
 };
 Ui* ui;
@@ -556,11 +629,12 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_PAINT: ValidateRect(h, nullptr); if (ui) ui->drawn_key.clear(); return 0;
     case WM_DPICHANGED: { const RECT* r = (const RECT*)l; SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE); if (ui && ui->hrt) { ui->hrt->SetDpi((float)HIWORD(w), (float)HIWORD(w)); ui->drop_layers(); } return 0; }
     case WM_MOUSEMOVE: if (ui) { const int k = ui->hit(ui->page(l)); if (k >= 0) ui->focus = k; } return 0;
-    case WM_LBUTTONUP: if (ui) { const int k = ui->hit(ui->page(l)); if (k >= 0) { ui->focus = k; ui->activate(); } } return 0;
+    case WM_LBUTTONDOWN: if (ui) { const int k = ui->hit(ui->page(l)); ui->pressed = k >= 0 ? ui->buttons[k].label : L""; } return 0;
+    case WM_LBUTTONUP: if (ui) { const int k = ui->hit(ui->page(l)); const std::wstring on = std::move(ui->pressed); ui->pressed.clear(); if (k >= 0 && ui->buttons[k].label == on) { ui->focus = k; ui->activate(); } } return 0; // only a click that began on it, not the end of one that closed a dialog
     case WM_KEYDOWN:
         if (!ui) break;
         if (w == VK_LEFT || w == VK_UP || (w == VK_TAB && GetKeyState(VK_SHIFT) < 0)) ui->move(-1); else if (w == VK_RIGHT || w == VK_DOWN || w == VK_TAB) ui->move(1);
-        else if (w == VK_RETURN || w == VK_SPACE) ui->activate(); else if (w == VK_ESCAPE) ui->quit = true;
+        else if (w == VK_RETURN || w == VK_SPACE) ui->activate(); else if (w == VK_ESCAPE) ui->back();
         return 0;
     case WM_CLOSE: if (ui) ui->quit = true; return 0;
     case WM_ACTIVATE: if (ui) ui->active = LOWORD(w) != WA_INACTIVE; if (ui && LOWORD(w) != WA_INACTIVE) { Status st; { std::lock_guard g(info_lock); st = info.status; } // back from Explorer: look at the data folder again
@@ -577,8 +651,8 @@ static void restart_updated() {
     SetEnvironmentVariableW(L"KZ_UPDATE_AS", nullptr); kz_log("update: starting the new version"); FILE* x; _wfreopen_s(&x, L"NUL", L"w", stderr); _wfreopen_s(&x, L"NUL", L"w", stdout); // lets go of k2xpc.log, which the new one keeps as the log before
     if (CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, root.c_str(), &si, &pi)) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); } else MessageBoxW(nullptr, L"The update is installed. Start K2XPC.exe again.", L"K2XPC", MB_OK | MB_ICONINFORMATION);
 }
-static LaunchChoice run_page(bool checked = false) {
-    Ui u; ui = &u; u.t0 = GetTickCount64() / 1000.0;
+static LaunchChoice run_page(bool checked = false, bool online_first = false) {
+    Ui u; ui = &u; u.online_page = online_first; u.t0 = GetTickCount64() / 1000.0;
     D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, u.d2d.put());
     DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(u.dw.put()));
     CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(u.wic.put()));
@@ -620,7 +694,7 @@ static LaunchChoice run_page(bool checked = false) {
         }
     }
     if (getenv("KZ_LAUNCHER_COST")) kz_log("launcher: cost %.3f ms a frame, of it the ribbons %.3f, handing it over and waiting for the monitor %.3f; %d frames, the page %d times", 1000 * u.cost / std::max(u.cost_n, 1), 1000 * u.cost_ribbons / std::max(u.cost_n, 1), 1000 * u.cost_wait / std::max(u.cost_n, 1), u.cost_n, u.page_n);
-    ps3_watch = false; if (ps3_thread.joinable()) ps3_thread.join(); if (ps3_setup_thread.joinable()) ps3_setup_thread.join();
+    if (sign_thread.joinable()) { ShowWindow(u.hwnd, SW_HIDE); sign_thread.join(); if (sign_wrong.empty()) keep_sign_in(); } sign_state = 0; ps3_watch = false; if (ps3_thread.joinable()) ps3_thread.join(); if (ps3_setup_thread.joinable()) ps3_setup_thread.join();
     if (build) build->cancel = true; if (build_thread.joinable()) build_thread.join(); updater.cancel = true; if (update_thread.joinable()) update_thread.join();
     if (u.updated) { u.choice = {}; restart_updated(); }
     DestroyWindow(u.hwnd); UnregisterClassW(c.lpszClassName, c.hInstance); ui = nullptr;
@@ -628,14 +702,14 @@ static LaunchChoice run_page(bool checked = false) {
 }
 
 LaunchChoice launcher_run(bool direct) {
-    root = game_install_root(); config_file = root / "k2xpc.cfg"; load_folder();
+    root = game_install_root(); config_file = root / "k2xpc.cfg"; load_folder(); online_load(); bool fix_online = false;
     if (direct) { // the skip-launcher exe: the same checks without a window; when all is ready the game starts at once, else the launcher shows what is missing
         ensure_data_folder(); check();
-        for (;;) { { std::lock_guard g(info_lock); if (info.status != Status::checking && info.status != Status::combining) { if (info.status == Status::ready) return ready_choice(); break; } } Sleep(10); }
+        for (;;) { { std::lock_guard g(info_lock); if (info.status != Status::checking && info.status != Status::combining) { if (info.status == Status::ready && !(fix_online = online_on && !online_problem.empty())) return ready_choice(); break; } } Sleep(10); }
         kz_log("launcher: skip-launcher start, but not ready: the launcher shows why");
     }
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    LaunchChoice out = run_page(direct);
+    LaunchChoice out = run_page(direct, fix_online);
     CoUninitialize(); return out;
 }
