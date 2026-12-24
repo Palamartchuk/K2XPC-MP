@@ -1,0 +1,379 @@
+// Online play, off unless KZ_NET names a settings file. The game brings its own online client (Medius: lobbies and matches), so what it needs
+// from the console is only what this file has: BSD sockets on Winsock, "the network is up", and a signed-in identity. Without KZ_NET nothing
+// here is used and offline.cpp answers, which never opens a socket. import_lookup asks net_lookup first.
+//
+// The settings file, one "name = value" a line, # starts a comment:
+//   server = 127.0.0.1     where the names of the closed servers lead (every host under scee.com, scea.com, sce.com and playstation.net)
+//   name = Player1         the online name, 3 to 16 characters: letters, digits, - and _
+//   region = gb            country code of the account
+//   ca = C:\test\root.der   the root certificate the server's menus (https) are checked against, in place of the one in the game, which only the
+//                          closed servers had: DER, X.509 with an RSA key and SHA-1, no longer than the game's (958 bytes)
+//   key = C:\test\ticket.key   signs the test tickets, for a test server that has the public half: P-256, 96 bytes (x, y, d)
+//   log = 1                one line in the log for every call
+// Only the server and addresses of the local network are reached: everything else is refused, so a wrong setting cannot send anything to strangers.
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#define FD_SETSIZE 1024
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#ifndef SIO_UDP_CONNRESET
+#define SIO_UDP_CONNRESET _WSAIOW(IOC_VENDOR, 12)
+#endif
+#include <windows.h>
+#include <bcrypt.h>
+#pragma comment(lib, "ws2_32.lib")
+#pragma comment(lib, "bcrypt.lib")
+#include "services.h"
+#include "sysutil.h"
+#include "net.h"
+#include <atomic>
+#include <chrono>
+#include <map>
+#include <mutex>
+#include <thread>
+#include <unordered_map>
+
+// ---- settings
+static struct { bool on = false, log = false; u32 server = 0; std::string name = "Player1", region = "gb", ca, key; } cfg; // addresses in host order
+static std::string trim(std::string s) { const char* w = " \t\r\n"; s.erase(0, s.find_first_not_of(w)); const auto e = s.find_last_not_of(w); s.erase(e == s.npos ? 0 : e + 1); return s; }
+static bool parse_ip(const char* s, u32& ip) { in_addr a; if (inet_pton(AF_INET, s, &a) != 1) return false; ip = ntohl(a.s_addr); return true; }
+static std::string ip_text(u32 ip) { char b[24]; snprintf(b, sizeof b, "%u.%u.%u.%u", ip >> 24, ip >> 16 & 255, ip >> 8 & 255, ip & 255); return b; }
+static bool local_net(u32 ip) { return ip >> 24 == 127 || ip >> 24 == 10 || ip >> 20 == 0xAC1 || ip >> 16 == 0xC0A8 || ip >> 16 == 0xA9FE; }
+static bool allowed(u32 ip) { return ip == cfg.server || local_net(ip); }
+static void load() {
+    const char* path = getenv("KZ_NET"); if (!path || !*path) return;
+    FILE* f = fopen(path, "rb"); if (!f) kz_fatal(nullptr, "KZ_NET: cannot open %s", path);
+    char b[512];
+    while (fgets(b, sizeof b, f)) {
+        std::string l = b; l = trim(l.substr(0, l.find('#'))); if (l.empty()) continue;
+        const auto e = l.find('='); const std::string k = trim(l.substr(0, e)), v = e == l.npos ? "" : trim(l.substr(e + 1));
+        if (k == "server") { if (!parse_ip(v.c_str(), cfg.server)) kz_fatal(nullptr, "KZ_NET: server must be an IPv4 address, not \"%s\"", v.c_str()); }
+        else if (k == "name") {
+            bool ok = v.size() >= 3 && v.size() <= 16; for (char c : v) ok &= isalnum((u8)c) || c == '-' || c == '_';
+            if (!ok) kz_fatal(nullptr, "KZ_NET: \"%s\" is not an online name", v.c_str());
+            cfg.name = v; }
+        else if (k == "region") { if (v.size() != 2) kz_fatal(nullptr, "KZ_NET: region must be two letters"); cfg.region = v; }
+        else if (k == "ca") {
+            FILE* c = fopen(v.c_str(), "rb"); if (!c) kz_fatal(nullptr, "KZ_NET: cannot open the certificate %s", v.c_str());
+            char d[4096]; cfg.ca.assign(d, fread(d, 1, sizeof d, c)); fclose(c);
+            if (cfg.ca.size() < 4 || cfg.ca[0] != 0x30 || (u8)cfg.ca[1] != 0x82) kz_fatal(nullptr, "KZ_NET: %s is not a certificate in DER form", v.c_str()); }
+        else if (k == "key") {
+            FILE* c = fopen(v.c_str(), "rb"); char d[97]; const size_t n = c ? fread(d, 1, sizeof d, c) : 0;
+            if (c) fclose(c);
+            if (n != 96) kz_fatal(nullptr, "KZ_NET: %s is not a ticket key (96 bytes)", v.c_str());
+            cfg.key.assign(d, n); }
+        else if (k == "log") cfg.log = v == "1";
+        else kz_fatal(nullptr, "KZ_NET: unknown setting \"%s\"", k.c_str());
+    }
+    fclose(f); if (!cfg.server) kz_fatal(nullptr, "KZ_NET: %s names no server", path);
+    // There is no sign-in service yet, and the ticket below is a test ticket: it must not go to a server of other people.
+    if (!local_net(cfg.server)) kz_fatal(nullptr, "KZ_NET: %s is not on the local network. Until K2XPC can sign in properly, only a test server of your own works", ip_text(cfg.server).c_str());
+    WSADATA w; if (WSAStartup(MAKEWORD(2, 2), &w)) kz_fatal(nullptr, "KZ_NET: Windows sockets do not start"); cfg.on = true;
+    kz_log("net: online play is on, server %s, name %s", ip_text(cfg.server).c_str(), cfg.name.c_str());
+}
+static std::unordered_map<std::string, ImportFn>& table() { static std::unordered_map<std::string, ImportFn> t; return t; }
+struct NetReg { NetReg(const char* n, ImportFn f) { table()[n] = f; } };
+#define NET(name) static void n_##name(PPUContext& ctx, u8* base); static NetReg nreg_##name(#name, n_##name); static void n_##name(PPUContext& ctx, [[maybe_unused]] u8* base)
+#define SAY(...) do { if (cfg.log) kz_log("net: " __VA_ARGS__); } while (0)
+ImportFn net_lookup(const char* name) { static std::once_flag once; std::call_once(once, load); if (!cfg.on) return nullptr; auto i = table().find(name); return i == table().end() ? nullptr : i->second; }
+
+// ---- cellNetCtl: connected, with an address. Codes 16 to 20: own address, mask, router, first and second DNS server
+static constexpr u32 DNS_IP = 0xC0000235; // 192.0.2.53, an address nobody has: questions sent there are answered below, never sent
+static u32 own_ip() { // the address this PC uses towards the server
+    static u32 ip = [] { u32 r = 0x7F000001;
+        SOCKET s = ::socket(AF_INET, SOCK_DGRAM, 0);
+        sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons(9); a.sin_addr.s_addr = htonl(cfg.server); int n = sizeof a;
+        if (!::connect(s, (sockaddr*)&a, sizeof a) && !::getsockname(s, (sockaddr*)&a, &n)) r = ntohl(a.sin_addr.s_addr); closesocket(s); return r; }();
+    return ip;
+}
+static std::atomic<bool> ctl_on; static std::atomic<int> handlers;
+NET(cellNetCtlInit) { if (ctl_on.exchange(true)) RET(0x80130102); RET(OK); }
+NET(cellNetCtlTerm) { if (!ctl_on.exchange(false)) RET(0x80130101); RET(OK); }
+NET(cellNetCtlGetState) { if (!ctl_on) RET(0x80130101); if (!A32(0)) RET(0x80130107); st32(P(A(0)), 3); RET(OK); } // 3: has an address
+NET(cellNetCtlGetInfo) {
+    if (!ctl_on) RET(0x80130101); const u32 code = A32(0), o = A32(1); if (!o) RET(0x80130107);
+    auto text = [&](u32 ip) { strcpy((char*)P(o), ip_text(ip).c_str()); };
+    switch (code) {
+    case 1: case 5: st32(P(o), 0); break;               // wired
+    case 2: memset(P(o), 0, 8); break;                  // the hardware address is nobody's business
+    case 3: st32(P(o), 1500); break;
+    case 4: st32(P(o), 1); break;
+    case 13: st32(P(o), 0); break;                      // DHCP
+    case 16: text(own_ip()); break; case 17: text(0xFFFFFF00); break; case 18: text((own_ip() & 0xFFFFFF00) | 1); break;
+    case 19: case 20: text(DNS_IP); break;
+    default: kz_log("net: cellNetCtlGetInfo(%u) is not known", code); RET(0x80130108);
+    }
+    SAY("cellNetCtlGetInfo(%u)", code); RET(OK);
+}
+NET(cellNetCtlAddHandler) { if (A32(2)) st32(P(A(2)), (u32)handlers++); RET(OK); } // the state never changes, so it is never called
+NET(cellNetCtlDelHandler) { RET(OK); }
+// The network and sign-in dialogs: nothing to ask, both report success at once
+static std::atomic<int> dialog;
+// The game's TLS (rt_ssl, linked in) takes its one trusted root from the image: 958 bytes at 00C27B80, the length is a constant in sub_0070D50C.
+// It still checks the server's certificate, only against the root the settings name.
+static void set_root() {
+    static bool done = false; if (cfg.ca.empty() || done) return; done = true;
+    u8* p = P(0x00C27B80); const u32 size = 958; static const char was[] = "SCERT Root Authority";
+    if (cfg.ca.size() > size || p[0] != 0x30 || p[1] != 0x82 || std::string((char*)p, size).find(was) == std::string::npos) {
+        kz_log("net: the root certificate is not replaced: %s", cfg.ca.size() > size ? "it is longer than the game's" : "the game's is not where it should be");
+        return; }
+    memset(p, 0, size); memcpy(p, cfg.ca.data(), cfg.ca.size()); kz_log("net: servers are checked against the root certificate of the settings (%u bytes)", (u32)cfg.ca.size());
+}
+NET(cellNetCtlNetStartDialogLoadAsync) { if (dialog.exchange(1)) RET(0x80130193); set_root();
+    kz_log("net: the game asks to go online (dialog %u)", A32(0) ? ld32(P(A(0) + 4)) : 0);
+    sysutil_event(0x0801, 0); sysutil_event(0x0802, 0); RET(OK); }
+NET(cellNetCtlNetStartDialogUnloadAsync) { if (!dialog.exchange(0)) RET(0x80130192); if (A32(0)) st32(P(A(0) + 4), 0); sysutil_event(0x0803, 0); RET(OK); }
+
+// ---- names. The closed servers' names lead to the configured one; nothing else is looked up.
+static bool ends(const std::string& s, const char* e) { const size_t n = strlen(e); return s.size() >= n && !_stricmp(s.c_str() + s.size() - n, e) && (s.size() == n || s[s.size() - n - 1] == '.'); }
+static bool resolve(const std::string& host, u32& ip) {
+    if (parse_ip(host.c_str(), ip)) return true;
+    for (const char* e : { "scee.com", "scea.com", "sce.com", "playstation.net" }) if (ends(host, e)) { ip = cfg.server; kz_log("net: %s -> %s", host.c_str(), ip_text(ip).c_str()); return true; }
+    kz_log("net: %s is not one of the game's servers: not looked up", host.c_str()); return false;
+}
+// The Medius library asks a DNS server itself, over UDP. This answers it: one question of type A, one address.
+static u16 dns_port() {
+    static u16 port = [] {
+        SOCKET s = ::socket(AF_INET, SOCK_DGRAM, 0); sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); int n = sizeof a;
+        if (::bind(s, (sockaddr*)&a, sizeof a) || ::getsockname(s, (sockaddr*)&a, &n)) { closesocket(s); kz_log("net: the name service does not start (%d)", WSAGetLastError()); return (u16)0; }
+        DWORD off = 0, got; WSAIoctl(s, SIO_UDP_CONNRESET, &off, sizeof off, nullptr, 0, &got, nullptr, nullptr);
+        std::thread([s] {
+            for (;;) {
+                u8 q[512]; sockaddr_in from; int fn = sizeof from;
+                const int len = ::recvfrom(s, (char*)q, sizeof q - 16, 0, (sockaddr*)&from, &fn);
+                if (len < 17) { if (len < 0) Sleep(10); continue; }
+                std::string host; int i = 12; while (i < len && q[i] && q[i] < 64 && i + 1 + q[i] < len) { if (!host.empty()) host += '.'; host.append((char*)q + i + 1, q[i]); i += q[i] + 1; }
+                if (i + 5 > len || q[i] || (q[2] & 0x80)) continue;
+                const int end = i + 5;
+                const bool a_type = q[i + 1] == 0 && q[i + 2] == 1;
+                u32 ip = 0; const bool ok = a_type && resolve(host, ip);
+                q[2] = 0x85; q[3] = ok ? 0x80 : 0x83; q[4] = 0; q[5] = 1; q[6] = 0; q[7] = ok; memset(q + 8, 0, 4); int n = end;
+                if (ok) {
+                    static const u8 rr[] = { 0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4 }; memcpy(q + n, rr, 12); n += 12;
+                    for (int k = 24; k >= 0; k -= 8) q[n++] = (u8)(ip >> k); }
+                ::sendto(s, (char*)q, n, 0, (sockaddr*)&from, fn);
+            }
+        }).detach();
+        return ntohs(a.sin_port);
+    }();
+    return port;
+}
+NET(gethostbyname) { // struct hostent with 32-bit pointers: {name, aliases, s32 family, s32 length, addresses}
+    u32 ip; const std::string host((const char*)P(A(0)), strnlen((const char*)P(A(0)), 255)); if (!resolve(host, ip)) { ctx.r[3] = 0; return; }
+    static thread_local u32 h; if (!h) h = svc_alloc(320, 16);
+    st32(P(h), h + 48); st32(P(h + 4), h + 32); st32(P(h + 8), 2); st32(P(h + 12), 4);
+    st32(P(h + 16), h + 24); st32(P(h + 24), h + 40); st32(P(h + 28), 0);
+    st32(P(h + 32), 0); st32(P(h + 40), ip);
+    memcpy(P(h + 48), host.c_str(), host.size() + 1); ctx.r[3] = h;
+}
+
+// ---- sockets. The console's are BSD's: sockaddr_in is {u8 length, u8 family, u16 port, u32 address, 8 zero bytes}, the error numbers are BSD's, and
+// 0x1100 of the socket options makes one non-blocking. Windows' errors are BSD's plus 10000.
+enum : u32 { E_BADF = 9, E_ACCES = 13, E_INVAL = 22, E_AGAIN = 35, E_INPROGRESS = 36, E_NOPROTOOPT = 42, E_NETUNREACH = 51 };
+struct Sock { SOCKET s = INVALID_SOCKET; int type = 0; bool nb = false, connecting = false; };
+static std::mutex lock; static std::map<u32, Sock> socks;
+static bool find(u32 id, Sock& out) { std::lock_guard g(lock); auto i = socks.find(id); if (i == socks.end()) return false; out = i->second; return true; }
+static void set_connecting(u32 id, bool v) { std::lock_guard g(lock); if (auto i = socks.find(id); i != socks.end()) i->second.connecting = v; }
+static u32 errno_cell() { static thread_local u32 a; if (!a) a = svc_alloc(4, 4); return a; }
+static void fail(PPUContext& ctx, const char* f, u32 id, u32 e) { st32(P(errno_cell()), e); if (e != E_AGAIN) SAY("%s(%u) -> error %u", f, id, e); ctx.r[3] = (u64)-1; }
+static u32 bsd_error() { const int e = WSAGetLastError(); return e >= 10000 && e < 10100 ? (u32)(e - 10000) : E_INVAL; }
+static u32 add_sock(SOCKET s, int type, bool nb) { std::lock_guard g(lock); u32 id = 1; while (socks.count(id)) id++; socks[id] = { s, type, nb, false }; return id; }
+static sockaddr_in host_addr(u32 a) { sockaddr_in h{}; h.sin_family = AF_INET; h.sin_port = htons(ld16(P(a + 2))); h.sin_addr.s_addr = htonl(ld32(P(a + 4))); return h; }
+static void guest_addr(u32 a, u32 len, const sockaddr_in& h) {
+    if (!a) return;
+    u32 ip = ntohl(h.sin_addr.s_addr); u16 port = ntohs(h.sin_port);
+    if (ip == 0x7F000001 && port == dns_port()) { ip = DNS_IP; port = 53; }
+    memset(P(a), 0, 16); st8(P(a), 16); st8(P(a + 1), 2); st16(P(a + 2), port); st32(P(a + 4), ip); if (len) st32(P(len), 16); }
+static bool route(sockaddr_in& h) {
+    const u32 ip = ntohl(h.sin_addr.s_addr);
+    if (ip == DNS_IP) { h.sin_addr.s_addr = htonl(INADDR_LOOPBACK); h.sin_port = htons(dns_port()); return true; }
+    if (allowed(ip)) return true;
+    kz_log("net: %s:%u is neither the server nor local: refused", ip_text(ip).c_str(), ntohs(h.sin_port));
+    return false; }
+static int flags_of(u32 f) { return (f & 1 ? MSG_OOB : 0) | (f & 2 ? MSG_PEEK : 0) | (f & 0x40 ? MSG_WAITALL : 0); }
+static bool would_wait(const Sock& k, u32 flags) { if (!(flags & 0x80) || k.nb) return false; fd_set r; FD_ZERO(&r); FD_SET(k.s, &r); timeval t{}; return ::select(0, &r, nullptr, nullptr, &t) == 0; } // MSG_DONTWAIT
+
+NET(_sys_net_errno_loc) { ctx.r[3] = errno_cell(); }
+NET(sys_net_initialize_network_ex) { RET(OK); }
+NET(sys_net_finalize_network) { std::lock_guard g(lock); for (auto& [id, k] : socks) closesocket(k.s); socks.clear(); RET(OK); }
+NET(sys_net_free_thread_context) { RET(OK); }
+NET(sys_net_show_ifconfig) { RET(OK); }
+NET(socket) { // (family, type, protocol)
+    const u32 type = A32(1); if (A32(0) != 2 || (type != 1 && type != 2)) return fail(ctx, "socket", type, E_ACCES); // raw sockets (its ping) need administrator rights on Windows
+    SOCKET s = ::socket(AF_INET, (int)type, 0); if (s == INVALID_SOCKET) return fail(ctx, "socket", type, bsd_error());
+    if (type == 2) { DWORD off = 0, got; WSAIoctl(s, SIO_UDP_CONNRESET, &off, sizeof off, nullptr, 0, &got, nullptr, nullptr); } // BSD does not report a closed port of a peer on an unconnected socket
+    const u32 id = add_sock(s, (int)type, false); SAY("socket(%s) = %u", type == 1 ? "TCP" : "UDP", id); RET(id);
+}
+NET(socketclose) {
+    Sock k;
+    { std::lock_guard g(lock); auto i = socks.find(A32(0)); if (i != socks.end()) { k = i->second; socks.erase(i); } }
+    if (k.s == INVALID_SOCKET) return fail(ctx, "socketclose", A32(0), E_BADF);
+    closesocket(k.s); SAY("socketclose(%u)", A32(0)); RET(OK); }
+NET(shutdown) { Sock k; if (!find(A32(0), k)) return fail(ctx, "shutdown", A32(0), E_BADF); if (::shutdown(k.s, (int)A32(1))) return fail(ctx, "shutdown", A32(0), bsd_error()); RET(OK); }
+NET(setsockopt) { // (socket, level, option, value*, length)
+    Sock k; if (!find(A32(0), k)) return fail(ctx, "setsockopt", A32(0), E_BADF);
+    const u32 level = A32(1), opt = A32(2), v = A32(3) && A32(4) >= 4 ? ld32(P(A(3))) : 0;
+    int r = 0; int hv = (int)v;
+    if (level == 0xFFFF) switch (opt) {
+        case 0x1100: { u_long on = v != 0;
+            r = ioctlsocket(k.s, FIONBIO, &on);
+            if (!r) { std::lock_guard g(lock); if (auto i = socks.find(A32(0)); i != socks.end()) i->second.nb = on; } break; }
+        case 0x04: case 0x200: break;                                        // re-use of a port: Windows' option of that name would let two programs share it
+        case 0x08: case 0x20: case 0x1001: case 0x1002: r = ::setsockopt(k.s, SOL_SOCKET, opt == 8 ? SO_KEEPALIVE : opt == 0x20 ? SO_BROADCAST : opt == 0x1001 ? SO_SNDBUF : SO_RCVBUF, (char*)&hv, 4); break;
+        case 0x80: { linger l{ (u16)(v != 0), (u16)(A32(4) >= 8 ? ld32(P(A(3) + 4)) : 0) }; r = ::setsockopt(k.s, SOL_SOCKET, SO_LINGER, (char*)&l, sizeof l); break; }
+        case 0x1005: case 0x1006: {
+            DWORD ms = A32(4) >= 16 ? (DWORD)(ld64(P(A(3))) * 1000 + ld64(P(A(3) + 8)) / 1000) : 0;
+            r = ::setsockopt(k.s, SOL_SOCKET, opt == 0x1005 ? SO_SNDTIMEO : SO_RCVTIMEO, (char*)&ms, 4); break; } // {s64 seconds, s64 microseconds}
+        default: kz_log("net: socket option %X = %u is not known: ignored", opt, v);
+    } else if (level == 6 && opt == 1) r = ::setsockopt(k.s, IPPROTO_TCP, TCP_NODELAY, (char*)&hv, 4);
+    else kz_log("net: option %u of level %u = %u is not known: ignored", opt, level, v);
+    if (r) return fail(ctx, "setsockopt", A32(0), bsd_error()); SAY("setsockopt(%u, %X, %X, %u)", A32(0), level, opt, v); RET(OK);
+}
+NET(bind) { // always to every address of the PC: one that is bound to the network card cannot reach a server on this PC
+    Sock k; if (!find(A32(0), k)) return fail(ctx, "bind", A32(0), E_BADF); sockaddr_in h = host_addr(A32(1)); h.sin_addr.s_addr = 0;
+    if (::bind(k.s, (sockaddr*)&h, sizeof h)) {
+    const u32 e = bsd_error(); SAY("bind(%u, port %u) is taken", A32(0), ntohs(h.sin_port)); return fail(ctx, "bind", A32(0), e); }
+    SAY("bind(%u, port %u)", A32(0), ntohs(h.sin_port)); RET(OK);
+}
+NET(getsockname) {
+    Sock k; if (!find(A32(0), k)) return fail(ctx, "getsockname", A32(0), E_BADF);
+    sockaddr_in h{}; int n = sizeof h;
+    if (::getsockname(k.s, (sockaddr*)&h, &n)) return fail(ctx, "getsockname", A32(0), bsd_error());
+    guest_addr(A32(1), A32(2), h); SAY("getsockname(%u) = %s:%u", A32(0), ip_text(ntohl(h.sin_addr.s_addr)).c_str(), ntohs(h.sin_port)); RET(OK);
+}
+NET(listen) { Sock k; if (!find(A32(0), k)) return fail(ctx, "listen", A32(0), E_BADF); if (::listen(k.s, (int)A32(1))) return fail(ctx, "listen", A32(0), bsd_error()); SAY("listen(%u)", A32(0)); RET(OK); }
+NET(accept) {
+    Sock k; if (!find(A32(0), k)) return fail(ctx, "accept", A32(0), E_BADF);
+    sockaddr_in h{}; int n = sizeof h;
+    SOCKET s = ::accept(k.s, (sockaddr*)&h, &n);
+    if (s == INVALID_SOCKET) return fail(ctx, "accept", A32(0), bsd_error());
+    if (!allowed(ntohl(h.sin_addr.s_addr))) { closesocket(s); return fail(ctx, "accept", A32(0), E_AGAIN); }
+    u_long nb = k.nb; ioctlsocket(s, FIONBIO, &nb); guest_addr(A32(1), A32(2), h); const u32 id = add_sock(s, 1, k.nb); SAY("accept(%u) = %u", A32(0), id); RET(id);
+}
+NET(connect) {
+    Sock k; const u32 id = A32(0);
+    if (!find(id, k)) return fail(ctx, "connect", id, E_BADF);
+    sockaddr_in h = host_addr(A32(1)); if (!route(h)) return fail(ctx, "connect", id, E_NETUNREACH);
+    if (!::connect(k.s, (sockaddr*)&h, sizeof h)) { set_connecting(id, false); SAY("connect(%u, %s:%u)", id, ip_text(ntohl(h.sin_addr.s_addr)).c_str(), ntohs(h.sin_port)); RET(OK); }
+    u32 e = bsd_error();
+    if (e == E_AGAIN) { e = E_INPROGRESS; set_connecting(id, true); SAY("connect(%u, %s:%u) started", id, ip_text(ntohl(h.sin_addr.s_addr)).c_str(), ntohs(h.sin_port)); }
+    fail(ctx, "connect", id, e);
+}
+static void sent(PPUContext& ctx, const char* f, int r) { if (r < 0) return fail(ctx, f, A32(0), bsd_error()); SAY("%s(%u, %u bytes)", f, A32(0), r); ctx.r[3] = (u64)r; }
+NET(send) { Sock k; if (!find(A32(0), k)) return fail(ctx, "send", A32(0), E_BADF); sent(ctx, "send", ::send(k.s, (char*)P(A(1)), (int)A32(2), flags_of(A32(3)))); }
+NET(sendto) {
+    Sock k; if (!find(A32(0), k)) return fail(ctx, "sendto", A32(0), E_BADF); if (!A32(4)) return sent(ctx, "sendto", ::send(k.s, (char*)P(A(1)), (int)A32(2), flags_of(A32(3))));
+    sockaddr_in h = host_addr(A32(4));
+    if (!route(h)) return fail(ctx, "sendto", A32(0), E_NETUNREACH);
+    sent(ctx, "sendto", ::sendto(k.s, (char*)P(A(1)), (int)A32(2), flags_of(A32(3)), (sockaddr*)&h, sizeof h));
+}
+static void receive(PPUContext& ctx, const char* f, u32 from, u32 from_len) {
+    Sock k; if (!find(A32(0), k)) return fail(ctx, f, A32(0), E_BADF); if (would_wait(k, A32(3))) return fail(ctx, f, A32(0), E_AGAIN);
+    sockaddr_in h{}; int n = sizeof h, r = k.type == 1 ? ::recv(k.s, (char*)P(A(1)), (int)A32(2), flags_of(A32(3))) : ::recvfrom(k.s, (char*)P(A(1)), (int)A32(2), flags_of(A32(3)), (sockaddr*)&h, &n);
+    if (r < 0 && WSAGetLastError() == WSAEMSGSIZE) r = (int)A32(2);         // BSD hands over what fits
+    if (r < 0) return fail(ctx, f, A32(0), bsd_error());
+    if (from) { if (k.type == 1) n = sizeof h, ::getpeername(k.s, (sockaddr*)&h, &n); guest_addr(from, from_len, h); }
+    SAY("%s(%u) = %d bytes", f, A32(0), r); ctx.r[3] = (u64)r;
+}
+NET(recv) { receive(ctx, "recv", 0, 0); }
+NET(recvfrom) { receive(ctx, "recvfrom", A32(4), A32(5)); }
+NET(socketselect) { // (count, read*, write*, except*, {s64 seconds, s64 microseconds}*). Sets are 1024 bits in big-endian words
+    static thread_local fd_set h[3]; static thread_local std::vector<std::pair<u32, Sock>> in; in.clear(); for (auto& s : h) FD_ZERO(&s);
+    const u32 n = std::min(A32(0), 1024u), set[3] = { A32(1), A32(2), A32(3) }; auto bit = [&](u32 s, u32 id) { return s && ld32(P(s + (id >> 5) * 4)) >> (id & 31) & 1; };
+    { std::lock_guard g(lock); for (auto& [id, k] : socks) if (id < n && (bit(set[0], id) || bit(set[1], id) || bit(set[2], id))) in.push_back({ id, k }); }
+    for (auto& [id, k] : in) for (int i = 0; i < 3; i++) if (bit(set[i], id) || (i == 2 && k.connecting)) FD_SET(k.s, &h[i]);
+    timeval t{}, *tp = nullptr; if (u32 a = A32(4)) { t.tv_sec = (long)ld64(P(a)); t.tv_usec = (long)ld64(P(a + 8)); tp = &t; }
+    if (in.empty()) sleep_us(tp ? (u64)t.tv_sec * 1000000 + t.tv_usec : 10000);
+    else if (::select(0, &h[0], &h[1], &h[2], tp) < 0) return fail(ctx, "socketselect", n, bsd_error());
+    int found = 0; bool out[3]; std::vector<std::pair<u32, int>> on;
+    for (auto& [id, k] : in) {
+        for (int i = 0; i < 3; i++) out[i] = FD_ISSET(k.s, &h[i]);
+        if (k.connecting && (out[1] || out[2])) {
+            set_connecting(id, false);
+            if (out[2]) { int e = 0, l = 4; ::getsockopt(k.s, SOL_SOCKET, SO_ERROR, (char*)&e, &l);
+            kz_log("net: connecting socket %u failed (%d)", id, e);
+            out[0] = out[1] = true; out[2] = false; } } // BSD marks a failed one readable and writable, Windows only as an exception
+        for (int i = 0; i < 3; i++) if (out[i] && bit(set[i], id)) on.push_back({ id, i });
+    }
+    for (u32 s : set) if (s) memset(P(s), 0, ((n + 31) >> 5) * 4);
+    for (auto& [id, i] : on) { u8* w = P(set[i] + (id >> 5) * 4); st32(w, ld32(w) | 1u << (id & 31)); found++; } RET(found);
+}
+
+// ---- PSN: signed in under the configured name. SceNpId is {char name[16], u8 end, 3 bytes, u8 opt[8], u8 reserved[8]}
+static std::mutex np_lock; static u32 np_callback, np_arg; static std::vector<u8> ticket; static bool ticket_new;
+static void put_npid(u32 a, const char* name) { memset(P(a), 0, 36); memcpy(P(a), name, strnlen(name, 16)); st8(P(a + 28), 1); }
+NET(sceNpManagerRegisterCallback) { std::lock_guard g(np_lock); np_callback = A32(0); np_arg = A32(1); RET(OK); }
+NET(sceNpManagerUnregisterCallback) { std::lock_guard g(np_lock); np_callback = 0; RET(OK); }
+NET(sceNpManagerGetNpId) { put_npid(A32(0), cfg.name.c_str()); RET(OK); }
+NET(sceNpManagerGetOnlineName) { memset(P(A(0)), 0, 52); memcpy(P(A(0)), cfg.name.c_str(), cfg.name.size()); RET(OK); }
+NET(sceNpManagerGetAvatarUrl) { memset(P(A(0)), 0, 128); RET(OK); }
+NET(sceNpManagerGetAccountRegion) { memset(P(A(0)), 0, 4); memcpy(P(A(0)), cfg.region.c_str(), 2); if (A32(1)) st32(P(A(1)), 1); RET(OK); } // the language: English
+NET(sceNpManagerGetContentRatingFlag) { st32(P(A(0)), 0); st32(P(A(1)), 21); RET(OK); } // {restricted, age}
+NET(sceNpManagerGetChatRestrictionFlag) { st32(P(A(0)), 0); RET(OK); }
+// The ticket says who the player is; a sign-in service signs it, and servers check that. K2XPC has none yet, so this one names "TEST" as its signer: signed
+// with the tester's own key (settings: key), or not at all. Any server without that key refuses it, as it should. load() keeps it on the local network.
+static std::string sign(const std::vector<u8>& m) { // ECDSA with SHA-1 over m, in DER, always 70 bytes: the ticket's lengths are part of what is signed
+    BCRYPT_ALG_HANDLE a = nullptr; BCRYPT_KEY_HANDLE k = nullptr; std::string out; u8 blob[8 + 96], h[20], sig[64]; ULONG n;
+    const BCRYPT_ECCKEY_BLOB head{ BCRYPT_ECDSA_PRIVATE_P256_MAGIC, 32 }; memcpy(blob, &head, 8); memcpy(blob + 8, cfg.key.data(), 96);
+    if (!BCryptHash(BCRYPT_SHA1_ALG_HANDLE, nullptr, 0, (PUCHAR)m.data(), (ULONG)m.size(), h, 20)
+        && !BCryptOpenAlgorithmProvider(&a, BCRYPT_ECDSA_P256_ALGORITHM, nullptr, 0)
+        && !BCryptImportKeyPair(a, nullptr, BCRYPT_ECCPRIVATE_BLOB, &k, blob, sizeof blob, 0))
+        for (int i = 0; i < 1000 && !BCryptSignHash(k, nullptr, h, 20, sig, 64, &n, 0); i++)
+            if (sig[0] - 1u < 127 && sig[32] - 1u < 127) {
+            out = std::string("\x30\x44\x02\x20", 4) + std::string((char*)sig, 32) + "\x02\x20" + std::string((char*)sig + 32, 32);
+            break; }
+    if (k) BCryptDestroyKey(k); if (a) BCryptCloseAlgorithmProvider(a, 0); if (out.empty()) kz_log("net: the ticket could not be signed"); return out;
+}
+static std::vector<u8> test_ticket(u32 major, u32 minor, const std::string& service) {
+    std::vector<u8> b; auto put = [](std::vector<u8>& o, u64 v, int n) { while (n--) o.push_back((u8)(v >> n * 8)); };
+    auto item = [&](std::vector<u8>& o, u32 type, const std::string& d, size_t len) { put(o, type, 2); put(o, len, 2); for (size_t i = 0; i < len; i++) o.push_back(i < d.size() ? (u8)d[i] : 0); };
+    auto num = [&](u32 type, u64 v, int n) { put(b, type, 2); put(b, n, 2); put(b, v, n); };
+    const u64 now = (u64)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    u64 user = 14695981039346656037ull;
+    for (char c : cfg.name) user = (user ^ (u8)c) * 1099511628211ull;
+    item(b, 8, "K2XPC-TEST", 20); num(1, 0x100, 4); num(7, now - 60000, 8); num(7, now + 900000, 8);
+    num(2, user >> 1, 8); item(b, 4, cfg.name, 32); item(b, 8, cfg.region, 4);
+    item(b, 4, "un", 4); item(b, 8, service, 24); num(1, 0, 4); num(0, 0, 0); num(0, 0, 0);
+    const std::string none("\x30\x06\x02\x01\x01\x02\x01\x01", 8); const size_t len = cfg.key.empty() ? none.size() : 70; // unsigned: the numbers 1 and 1, which sign nothing
+    std::vector<u8> t; put(t, major << 12 | 0x100 | minor, 2); put(t, 0, 4); put(t, b.size() + 8 + 8 + 4 + len, 2);
+    put(t, 0x3000, 2); put(t, b.size(), 2);
+    t.insert(t.end(), b.begin(), b.end());
+    put(t, 0x3002, 2); put(t, 8 + 4 + len, 2); item(t, 8, "TEST", 4);
+    put(t, 8, 2); put(t, len, 2);
+    std::string sig = cfg.key.empty() ? none : sign(t);
+    sig.resize(len); t.insert(t.end(), sig.begin(), sig.end()); return t;
+}
+NET(sceNpManagerRequestTicket2) { // (NP ID*, {u16 major, minor}*, service ID, cookie*, cookie size, entitlement, count)
+    const std::string service((const char*)P(A(2)), strnlen((const char*)P(A(2)), 24)); const u32 v = A32(1); std::lock_guard g(np_lock);
+    ticket = test_ticket(v ? ld16(P(v)) : 2, v ? ld16(P(v + 2)) : 1, service);
+    ticket_new = true;
+    kz_log("net: test ticket for %s, %u bytes, %s", service.c_str(), (u32)ticket.size(), cfg.key.empty() ? "not signed" : "signed with the key of the settings"); RET(OK);
+}
+NET(sceNpManagerGetTicket) { // (buffer or 0, size*)
+    std::lock_guard g(np_lock); if (ticket.empty()) RET(0x8002AA0A);
+    const u32 room = ld32(P(A(1))), n = (u32)ticket.size();
+    if (A32(0)) { if (room < n) RET(0x8002AA17); memcpy(P(A(0)), ticket.data(), n); }
+    st32(P(A(1)), n); RET(OK);
+}
+void net_callbacks(PPUContext& ctx) { // from cellSysutilCheckCallback, as on the console: 255 is "the ticket is here", with its size
+    if (!cfg.on) return;
+    u32 fn, arg, n;
+    { std::lock_guard g(np_lock); if (!ticket_new || !np_callback) return; ticket_new = false; fn = np_callback; arg = np_arg; n = (u32)ticket.size(); }
+    GuestFrame f(ctx, 16); guest_fn(ctx, fn, 255u, n, arg);
+}
+// Friends, presence and messages: nobody is there
+NET(sceNpBasicSetPresence) { RET(OK); }
+NET(sceNpBasicGetFriendListEntryCount) { st32(P(A(0)), 0); RET(OK); }
+NET(sceNpBasicGetBlockListEntryCount) { st32(P(A(0)), 0); RET(OK); }
+NET(sceNpBasicAddPlayersHistory) { RET(OK); }
+NET(sceNpBasicAddPlayersHistoryAsync) { if (A32(3)) st32(P(A(3)), 1); RET(OK); }
+// Lookup of another player's NP ID by name: it is made from the name alone
+static std::atomic<u32> np_id{ 1 };
+NET(sceNpLookupCreateTitleCtx) { RET(np_id++); }
+NET(sceNpLookupDestroyTitleCtx) { RET(OK); }
+NET(sceNpLookupSetTimeout) { RET(OK); }
+NET(sceNpLookupCreateTransactionCtx) { RET(np_id++); }
+NET(sceNpLookupDestroyTransactionCtx) { RET(OK); }
+NET(sceNpLookupAbortTransaction) { RET(OK); }
+NET(sceNpLookupNpIdAsync) { char n[17] = {}; memcpy(n, P(A(1)), 16); put_npid(A32(2), n); RET(OK); } // (transaction, name*, NP ID*, priority, option)
+NET(sceNpLookupPollAsync) { if (A32(1)) st32(P(A(1)), 0); RET(OK); }
