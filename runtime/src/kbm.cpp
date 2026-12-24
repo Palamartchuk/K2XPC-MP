@@ -560,7 +560,10 @@ static void menu_cursor(PPUContext& ctx, u8* base) { // (provider, {float sticks
     // Values between two arrows: only the selected row shows its arrows, but the places of the others count as well
     auto arrow_place = [&](const Entry& e) { bool style = false; for (auto& n : entries) if (n.row) for (auto& o : entries) if (o.at == n.row && o.list == e.list) for (auto& b : o.parts) style |= b.x1 - b.x0 < 24 && fabsf((b.x0 + b.x1) / 2 - ldf(n.list + 0x98)) < 12;
         if (style && y >= e.y + 4 && y < e.y + e.h - 4) for (auto& n : entries) if (n.row == e.at) { const float a = ldf(n.list + 0x98), w = ldf(n.list + 0xA0); if (fabsf(x - a) < 10 || fabsf(x - a - w) < 10) return true; } return false; };
-    for (auto& e : entries) if (!e.row && (e.focus || e.h < 60 || e.whole) && (e.hit(x, y) || arrow_place(e) || (entries.size() == 1 && x >= e.x && x < e.x + e.w && y >= e.y && y < e.y + e.h)) && (!to || e.focus || !to->focus)) to = &e;
+    // The matches found (JOIN GAME): a panel that is never the chosen one lies over the list and has rows at the same places; the list's row is the one that answers
+    auto picked = [&](u32 list) { for (auto& e : entries) if (e.selected && e.list == list) return true; return false; };
+    auto behind = [&](const Entry& e, const Entry* to) { return to && to->focus && e.list && !picked(e.list) && to->list && ld32(P(e.list)) == PANEL && ld32(P(to->list)) == LIST && std::fabs(e.y - to->y) < 3; };
+    for (auto& e : entries) if (!e.row && (e.focus || e.h < 60 || e.whole) && (e.hit(x, y) || arrow_place(e) || (entries.size() == 1 && x >= e.x && x < e.x + e.w && y >= e.y && y < e.y + e.h)) && (!to || e.focus || !to->focus) && !behind(e, to)) to = &e;
     if (!to) { follow = click = false; return; } if (to->at != target) { target = to->at; tries = 0; } if (++tries > 6) { follow = click = false; return; }
     for (auto& e : entries) { if (e.row) continue; if (e.selected && e.list == to->list) at = &e; if (e.focus && (e.selected || !any)) any = &e; }
     if (to->selected && to->focus) { if (log && follow && !click && asked) kz_log("menu: chosen %llu ms and %d frames after the cursor moved", t - moved_at, asked); follow = false; if (!click) return; click = false;
