@@ -145,6 +145,10 @@ static void test_ring() {
     u32 par = galloc(32), port = galloc(8), cfg = galloc(32), id = galloc(8), at = galloc(16), o = galloc(8); st64(P(par), 8); st64(P(par + 8), 8);
     CHECK(lib("cellAudioPortOpen", par, port) == 0x80310703, "not started yet"); CHECK(!lib("cellAudioInit")); CHECK(lib("cellAudioInit") == 0x80310701); CHECK(!lib("cellAudioPortOpen", par, port));
     st64(P(par), 3); CHECK(lib("cellAudioPortOpen", par, o) == 0x80310704); st64(P(par), 8);
+    st64(P(par), 2); st64(P(par + 16), 1); CHECK(!lib("cellAudioPortOpen", par, o), "the headset's port"); // what the voice chat of an online match does
+    for (double v : { 0.0, 1.0, 3.5 }) { self().f[1].d = v; CHECK(!lib("cellAudioSetPortLevel", ld32(P(o))), "level %g", v); }
+    for (double v : { -1.0, 64.0, (double)NAN }) { self().f[1].d = v; CHECK(lib("cellAudioSetPortLevel", ld32(P(o))) == 0x80310704, "level %g", v); }
+    CHECK(!lib("cellAudioPortClose", ld32(P(o)))); st64(P(par + 16), 0); st64(P(par), 8);
     u32 p = ld32(P(port)); CHECK(!lib("cellAudioGetPortConfig", p, cfg)); u32 idx = ld32(P(cfg)), data = ld32(P(cfg + 28)); CHECK(ld64(P(cfg + 8)) == 8 && ld64(P(cfg + 16)) == 8 && ld32(P(cfg + 24)) == 65536 && data && idx && ld32(P(cfg + 4)) == 1);
     u64 key = 0x8000CAFE02460300ull; CHECK(lib("cellAudioSetNotifyEventQueue", key) == 0x8031070D, "no such queue"); CHECK(!sys(128, id, at, key, 32)); CHECK(sys(128, o, at, key, 32) == 0x80010014, "key used twice"); CHECK(!lib("cellAudioSetNotifyEventQueue", key));
     std::atomic<bool> stop{ false }; std::vector<std::thread> load; // a busy PC

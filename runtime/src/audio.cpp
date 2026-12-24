@@ -43,7 +43,7 @@ HLE(cellAudioInit) { std::lock_guard g(lock); if (on) RET(E_ALREADY); on = true;
 HLE(cellAudioQuit) { { std::lock_guard g(lock); if (!on) RET(E_NOTINIT); on = false; for (auto& p : ports) p.open = p.run = false; queues.clear(); } audio_out_stop(); RET(OK); }
 HLE(cellAudioPortOpen) { // ({u64 channels, u64 blocks, u64 attributes, f32 level}*, port*)
     u32 a = A32(0); if (!a || !A32(1)) RET(E_PARAM); u64 ch = ld64(P(a)), bl = ld64(P(a + 8)), at = ld64(P(a + 16)); u32 w = ld32(P(a + 24)); float lv; memcpy(&lv, &w, 4);
-    if ((ch != 2 && ch != 8) || (bl != 8 && bl != 16 && bl != 32)) RET(E_PARAM); if (at & ~0x1010ull) kz_fatal(&ctx, "audio port attributes %llX", at); // 0x10 system music, 0x1000 level given
+    if ((ch != 2 && ch != 8) || (bl != 8 && bl != 16 && bl != 32)) RET(E_PARAM); if (at & ~0x1011ull) kz_fatal(&ctx, "audio port attributes %llX", at); // 1 the headset (heard on the one output), 0x10 system music, 0x1000 level given
     std::lock_guard g(lock); if (!on) RET(E_NOTINIT);
     for (int i = 0; i < PORTS; i++) {
         Port& p = ports[i]; if (p.open) continue; u32 need = (u32)(ch * bl * BLOCK * 4);
@@ -62,7 +62,10 @@ HLE(cellAudioGetPortConfig) { // {u32 index address, u32 status, u64 channels, u
 HLE(cellAudioPortStart) { PORT; if (p->run) RET(E_RUNNING); p->run = true; kz_log("audio port %u runs", A32(0)); RET(OK); }
 HLE(cellAudioPortStop) { PORT; if (!p->run) RET(E_NOTRUN); p->run = false; RET(OK); }
 HLE(cellAudioPortClose) { PORT; p->open = p->run = false; kz_log("audio port %u closed", A32(0)); RET(OK); }
-HLE(cellAudioSetPortLevel) { PORT; float v = (float)ctx.f[1].d; if (!(v >= 0 && v <= 1)) RET(E_PARAM); p->level = v; RET(OK); }
+HLE(cellAudioSetPortLevel) { // above 1 too: the voice chat asks for 3.5, and ends the match when that is refused
+    PORT; float v = (float)ctx.f[1].d; if (!(v >= 0 && v < 64)) { kz_log("audio port %u: level %g refused", A32(0), v); RET(E_PARAM); }
+    p->level = v; RET(OK);
+}
 // A tag names one turn of a block: the tick at which the block will be taken next. Its time is when that block leaves the speakers.
 HLE(cellAudioGetPortBlockTag) { PORT; if (A(1) >= p->blocks) RET(E_PARAM); if (!p->run) RET(E_NOTRUN); u64 d = (A(1) + p->blocks - p->tick % p->blocks) % p->blocks; st64(P(A(2)), p->tick + (d ? d : p->blocks)); RET(OK); }
 HLE(cellAudioGetPortTimestamp) { PORT; if (!p->run) RET(E_NOTRUN); u64 t = A(1); if (!t || t > p->tick || p->tick - t >= HISTORY) RET(E_TAG); st64(P(A(2)), p->stamp[t % HISTORY]); RET(OK); }

@@ -286,7 +286,9 @@ bool syscall_dispatch(PPUContext& ctx, u8* base, u32 n) {
     case 43: SwitchToThread(); return ret(OK);
     case 49: { GuestThread* t = thread_self(); st32(P(A(0)), t->stack); st32(P(A(0) + 4), t->stack_size); return ret(OK); } // ppu_thread_get_stack_information
     case 44: { // ppu_thread_join(id, status*)
-        GuestThread* t = thread_find(A(0)); if (!t) return ret(ESRCH_); if (!t->joinable) return ret(EINVAL_); if (t == thread_self()) return ret(EDEADLK_);
+        GuestThread* t = thread_find(A(0)); if (!t) return ret(ESRCH_); if (t == thread_self()) return ret(EDEADLK_);
+        // A joined thread is gone, and so is a detached one that has ended: ESRCH, which the voice library waits for in a loop (sub_006C6C40, joins until it gets it)
+        if (!t->joinable) return ret(WaitForSingleObject(t->handle, 0) == WAIT_OBJECT_0 ? ESRCH_ : EINVAL_);
         WaitForSingleObject(t->handle, INFINITE); t->joinable = false; if (A32(1)) st64(P(A(1)), t->exit_code); return ret(OK); }
     case 45: { GuestThread* t = thread_find(A(0)); if (!t) return ret(ESRCH_); t->joinable = false; return ret(OK); }
     case 47: { GuestThread* t = thread_find(A(0)); if (!t) return ret(ESRCH_); t->prio = (s32)A32(1); return ret(OK); } // recorded only: host scheduling is left to Windows
