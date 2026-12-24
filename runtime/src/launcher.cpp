@@ -2,6 +2,7 @@
 // warm light, the player's own game art (ICON0 and PIC1 from their PS3_GAME folder, read at run time, never shipped) and a row of
 // actions for keyboard, mouse or controller. Everything is laid out on a 1280x720 page and scaled to the window.
 #include "launcher.h"
+#include "local_server.h"
 #include "dialogs.h"
 #include "game_build.h"
 #include "net_settings.h"
@@ -37,6 +38,7 @@
 
 namespace fs = std::filesystem;
 
+int launcher_player = 1;
 namespace {
 template <class T> struct Com { T* p = nullptr; Com() = default; Com(const Com&) = delete; Com(Com&& o) noexcept : p(o.p) { o.p = nullptr; }
     Com& operator=(Com&& o) noexcept { if (this != &o) { if (p) p->Release(); p = o.p; o.p = nullptr; } return *this; } ~Com() { if (p) p->Release(); } T* operator->() const { return p; } T** put() { if (p) { p->Release(); p = nullptr; } return &p; } operator T*() const { return p; } };
@@ -205,20 +207,38 @@ fs::path chosen_scan; // k2xpc.cfg: scan_folder; empty: the default one
 fs::path default_data_folder() { return root / kDataFolderName; }
 
 // ONLINE: the server for online play, for net.cpp (docs/ONLINE.md). The entries are in userdata/online.cfg, next to a copy of the server's certificate; whether it is on is in k2xpc.cfg.
+// The player chooses the server: another address, or one that K2XPC runs on this PC (local_server.h; offered only when it is installed). It is never started unless that was chosen here. Each has a file of its own, so that changing between them loses nothing.
 bool online_on = false; NetSettings online; std::string online_problem;
-fs::path online_file() { return root / "userdata/online.cfg"; }
-void online_load() { online = {}; online_problem = there(online_file()) ? net_settings_read(online_file(), online) : "No server is set."; if (online_problem.empty() && online.ca.empty()) online_problem = "The server's certificate is not chosen."; }
-LaunchChoice ready_choice() { LaunchChoice c{ true, info.eboot, root / "userdata", info.folder }; std::copy(std::begin(info.dlc.file), std::end(info.dlc.file), c.dlc); if (online_on) c.online = online_file(); return c; } // with info_lock held
+bool can_host = false, server_here = false; std::string server_choice; // k2xpc.cfg: online_server host or address; empty: not chosen yet
+fs::path user_folder(int player = launcher_player) { return player == 2 ? root / "userdata/player2" : root / "userdata"; }
+fs::path online_file(int player = launcher_player) { return user_folder(player) / (server_here ? "online_here.cfg" : "online.cfg"); }
+void online_load() { // the second player's settings are the first one's with another name (online_prepare writes them)
+    online = {}; const bool is = there(online_file(1)); online_problem = is ? net_settings_read(online_file(1), online) : can_host && server_choice.empty() ? "Choose a server first (SERVER)." : "No server is set.";
+    if (server_here) { // nothing to choose but the name; until there is one, that of the other server's settings
+        if (NetSettings o; !is && there(root / "userdata/online.cfg")) { net_settings_read(root / "userdata/online.cfg", o); if (o.rpcn.host.empty()) online.name = o.name; }
+        online.server = 0x7F000001; online.rpcn = {}; if (!online.unread) online_problem.clear();
+    } else if (online_problem.empty() && online.ca.empty()) online_problem = "The server's certificate is not chosen.";
+    if (launcher_player == 2) { if (!online.rpcn.host.empty()) online_problem = "The second player cannot use the first one's account."; online.name = online.name.substr(0, 14) + "-2"; }
+}
+// Before the game starts: the file it reads, written when it does not say this already. Empty: done
+std::string online_prepare() {
+    if (server_here) { online.ca_file = local_server_certificate(root); if (std::string w = net_root_read(online.ca_file, online.ca); !w.empty()) return w; } else if (launcher_player == 1) return {};
+    NetSettings f; if (there(online_file()) && net_settings_read(online_file(), f).empty() && f.server == online.server && f.name == online.name && f.ca_file == online.ca_file && f.key_file == online.key_file && f.rpcn.host.empty()) return {};
+    return net_settings_write(online_file(), online) ? "" : "The online settings cannot be saved in K2XPC's userdata folder.";
+}
+// An address set up before there was a choice stays what it is, this PC's included: nothing turns into hosting by itself
+void choose_server() { can_host = local_server_installed(root); if (server_choice.empty() && (!can_host || there(root / "userdata/online.cfg"))) server_choice = "address"; server_here = can_host && server_choice == "host"; }
+LaunchChoice ready_choice() { LaunchChoice c{ true, info.eboot, user_folder(), info.folder }; std::copy(std::begin(info.dlc.file), std::end(info.dlc.file), c.dlc); if (online_on) c.online = online_file(); return c; } // with info_lock held
 // The note goes only into K2XPC's own folder: a folder the player chose is theirs, and K2XPC only reads it.
 void ensure_data_folder() { if (data_folder == default_data_folder()) make_data_folder(data_folder); }
 
 // Folders chosen with launchers before the data folder (k2xpc.cfg): used when the data folder holds no game, so that an existing install keeps working.
 fs::path chosen_game;   // game_folder
 bool look_up = true;    // update_check 0 in k2xpc.cfg: the launcher does not ask GitHub for a newer version
-fs::path load_folder() { std::ifstream f(config_file); std::string k, v; fs::path game; while (f >> k && std::getline(f >> std::ws, v)) { if (k == "game_folder") chosen_game = game = fs::u8path(v); else if (k == "update_folder") chosen_update = fs::u8path(v); else if (k == "data_folder") chosen_data = fs::u8path(v); else if (k == "scan_folder") chosen_scan = fs::u8path(v); else if (k == "update_check") look_up = v != "0"; else if (k == "online") online_on = v == "1"; else if (k == "build_threads") build_threads = std::min((unsigned)atoi(v.c_str()), game_build_threads()); } data_folder = chosen_scan.empty() ? default_data_folder() : chosen_scan; return game; }
+fs::path load_folder() { std::ifstream f(config_file); std::string k, v; fs::path game; while (f >> k && std::getline(f >> std::ws, v)) { if (k == "game_folder") chosen_game = game = fs::u8path(v); else if (k == "update_folder") chosen_update = fs::u8path(v); else if (k == "data_folder") chosen_data = fs::u8path(v); else if (k == "scan_folder") chosen_scan = fs::u8path(v); else if (k == "online_server") server_choice = v; else if (k == "update_check") look_up = v != "0"; else if (k == "online") online_on = v == "1"; else if (k == "build_threads") build_threads = std::min((unsigned)atoi(v.c_str()), game_build_threads()); } data_folder = chosen_scan.empty() ? default_data_folder() : chosen_scan; return game; }
 void save_folder(const fs::path& p = chosen_game) {
     std::ofstream f(config_file, std::ios::trunc); auto put = [&](const char* k, const fs::path& v) { const auto u = v.u8string(); if (!u.empty()) f << k << " " << std::string(reinterpret_cast<const char*>(u.data()), u.size()) << "\n"; };
-    put("game_folder", p); put("update_folder", chosen_update); put("data_folder", chosen_data); put("scan_folder", chosen_scan); if (build_threads) f << "build_threads " << build_threads << "\n"; if (!look_up) f << "update_check 0\n"; if (online_on) f << "online 1\n";
+    put("game_folder", p); put("update_folder", chosen_update); put("data_folder", chosen_data); put("scan_folder", chosen_scan); if (build_threads) f << "build_threads " << build_threads << "\n"; if (!look_up) f << "update_check 0\n"; if (online_on) f << "online 1\n"; if (can_host && !server_choice.empty()) f << "online_server " << server_choice << "\n";
 }
 
 void check() {
@@ -339,7 +359,8 @@ void ps3_tell(HWND w) { // what came of it, once
     else if (r == PS3_NONE) MessageBoxW(w, L"No PS3 controller was found. Plug it in with its USB cable and try again.", L"K2XPC - PS3 controller", MB_OK | MB_ICONWARNING);
     else MessageBoxW(w, L"The PS3 controller could not be set up. userdata\\ps3_controller.log says why.", L"K2XPC - PS3 controller", MB_OK | MB_ICONERROR);
 }
-void look_for_update(bool asked = false) { if (const char* e = getenv("KZ_NO_UPDATE"); !asked && ((e && *e == '1') || !look_up)) return; updater.state = UpdateState::checking; if (update_thread.joinable()) update_thread.join(); update_thread = std::thread([] { updater.look(root); }); }
+constexpr bool kFork = true; // K2XPC-MP: the releases the updater looks for are the original's, without online play, so this version neither looks for them nor offers them
+void look_for_update(bool asked = false) { if (kFork) return; if (const char* e = getenv("KZ_NO_UPDATE"); !asked && ((e && *e == '1') || !look_up)) return; updater.state = UpdateState::checking; if (update_thread.joinable()) update_thread.join(); update_thread = std::thread([] { updater.look(root); }); }
 void start_update() { if (updater.busy()) return; if (update_thread.joinable()) update_thread.join(); updater.state = UpdateState::downloading; update_thread = std::thread([] { updater.install(root); }); }
 
 struct Ui {
@@ -432,16 +453,25 @@ struct Ui {
 
     void rebuild_buttons(Status s) {
         if (updater.busy()) { buttons.clear(); if (updater.state == UpdateState::downloading) buttons.push_back({ L"CANCEL", [] { updater.cancel = true; } }); focus = 0; return; } // nothing else while files are being replaced
+        if (starting) { buttons.clear(); buttons.push_back({ L"CANCEL", [this] { back(); } }); focus = 0; return; }
+        if (online_page && picking) { // SERVER: each choice is explained on the page before it is made
+            buttons.clear(); auto pick = [&](const wchar_t* l, const char* c) { buttons.push_back({ l, [this, c] { picking = false; if (server_choice != c) { server_choice = c; if (server_here) local_server_stop(); server_here = server_choice == "host"; server_wrong.clear(); save_folder(); online_load(); } focus = 1; rebuild_buttons(Status::ready); } }); };
+            pick(L"ANOTHER ADDRESS", "address"); pick(L"HOST ON THIS PC", "host"); buttons.push_back({ L"BACK", [this] { back(); } }); focus = std::clamp(focus, 0, 2); return; }
         if (online_page) { // the focus stays on its button, wherever that is now; ONLINE PLAY and SIGN-IN change their labels, not their places
             const std::wstring on = focus >= 0 && focus < (int)buttons.size() ? buttons[focus].label : L""; buttons.clear();
             auto entry = [&](const std::wstring& l, std::function<bool()> f) { buttons.push_back({ l, [this, f = std::move(f)] { // f: true when it changed something; only then the file is written
                 online_load(); if (online.unread) { MessageBoxW(hwnd, L"The online settings (userdata\\online.cfg) cannot be opened: another program uses them. Try again in a moment.", L"K2XPC - Online", MB_OK | MB_ICONWARNING); return; }
                 if (!f()) return; if (!net_settings_write(online_file(), online)) MessageBoxW(hwnd, L"The online settings cannot be saved in K2XPC's userdata folder.", L"K2XPC - Online", MB_OK | MB_ICONERROR); online_load(); rebuild_buttons(Status::ready); } }); };
-            buttons.push_back({ online_on ? L"ONLINE PLAY: ON" : L"ONLINE PLAY: OFF", [this] { online_on = !online_on; save_folder(); buttons[0].label = online_on ? L"ONLINE PLAY: ON" : L"ONLINE PLAY: OFF"; } });
-            entry(L"SERVER", [this] { std::string v = online.server ? net_ip_text(online.server) : ""; return ask(hwnd, L"The server's address on your network, like 192.168.0.10 (127.0.0.1: this PC)", v, 15, net_server_problem) && net_ip(v, online.server); });
-            entry(sign_state ? L"SIGNING IN\x2026" : L"SIGN-IN", [this] { return sign_in(hwnd); });
+            buttons.push_back({ online_on ? L"ONLINE PLAY: ON" : L"ONLINE PLAY: OFF", [this] { online_on = !online_on; if (!online_on) local_server_stop(); server_wrong.clear(); save_folder(); rebuild_buttons(Status::ready); } });
+            if (can_host) buttons.push_back({ server_here ? L"SERVER: HOST ON THIS PC" : server_choice.empty() ? L"SERVER: NOT CHOSEN" : L"SERVER: ANOTHER ADDRESS", [this] { if (!sign_state) { picking = true; focus = 0; rebuild_buttons(Status::ready); } } });
+            if (server_here && online_on) { const bool up = local_server_state() == ServerState::on || local_server_state() == ServerState::starting; buttons.push_back({ up ? L"STOP SERVER" : L"START SERVER", [this, up] { server_wrong.clear(); if (up) local_server_stop(); else local_server_start(root); rebuild_buttons(Status::ready); } }); }
+            if (!server_here && !server_choice.empty()) {
+                entry(can_host ? L"ADDRESS" : L"SERVER", [this] { std::string v = online.server ? net_ip_text(online.server) : ""; return ask(hwnd, L"The server's address on your network, like 192.168.0.10 (127.0.0.1: this PC)", v, 15, net_server_problem) && net_ip(v, online.server); });
+                entry(sign_state ? L"SIGNING IN\x2026" : L"SIGN-IN", [this] { return sign_in(hwnd); }); }
             if (online.rpcn.host.empty()) entry(L"ONLINE NAME", [this] { return ask(hwnd, L"Your name online: 3 to 16 letters, digits, - or _", online.name, 16, net_name_problem); });
-            entry(L"CERTIFICATE", [this] { return pick_certificate(hwnd); }); buttons.push_back({ L"BACK", [this] { back(); } });
+            if (!server_here && !server_choice.empty()) entry(L"CERTIFICATE", [this] { return pick_certificate(hwnd); });
+            if (second_possible()) buttons.push_back({ L"SECOND PLAYER", [this] { second_player(); } });
+            buttons.push_back({ L"BACK", [this] { back(); } });
             for (size_t k = 0; k < buttons.size(); k++) if (buttons[k].label == on) focus = (int)k; focus = std::clamp(focus, 0, (int)buttons.size() - 1); return; }
         const std::wstring keep = focus >= 0 && focus < (int)buttons.size() ? buttons[focus].label : L""; buttons.clear();
         auto add = [&](const std::wstring& l, std::function<void()> f) { buttons.push_back({ l, std::move(f) }); };
@@ -449,7 +479,7 @@ struct Ui {
         auto bye = [this] { quit = true; }; auto open_data = [] { ensure_data_folder(); ShellExecuteW(nullptr, L"open", data_folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL); };
         auto rescan = [] { check(); }; auto choose = [&] { add(L"CHOOSE FOLDER", [this] { if (pick_data_folder(hwnd)) check(); }); }; auto data_buttons = [&] { add(L"OPEN DATA FOLDER", open_data); choose(); add(L"SCAN AGAIN", rescan); };
         switch (s) {
-        case Status::ready: add(L"PLAY", [this] { if (sign_state || (online_on && !online_problem.empty())) { open_online(); return; } std::lock_guard g(info_lock); choice = ready_choice(); quit = true; }); add(L"ONLINE", [this] { open_online(); }); add(L"OPEN DATA FOLDER", open_data); choose(); add(L"SAVES", [] { fs::create_directories(root / "userdata"); ShellExecuteW(nullptr, L"open", (root / "userdata").c_str(), nullptr, nullptr, SW_SHOWNORMAL); }); add(L"REBUILD", [this] { start_build(); }); add(L"CLEAR SHADER CACHE", [this] { game_shaders_clear(root / "game", root / "userdata/gpu"); std::lock_guard g(info_lock); info.status = Status::needs_shaders; }); add(L"QUIT", bye); break;
+        case Status::ready: add(L"PLAY", [this] { play(); }); if (!server_wrong.empty()) add(L"PLAY OFFLINE", [this] { start_game(false); }); if (launcher_player == 1) add(L"ONLINE", [this] { open_online(); }); add(L"OPEN DATA FOLDER", open_data); choose(); add(L"SAVES", [] { fs::create_directories(root / "userdata"); ShellExecuteW(nullptr, L"open", (root / "userdata").c_str(), nullptr, nullptr, SW_SHOWNORMAL); }); add(L"REBUILD", [this] { start_build(); }); add(L"CLEAR SHADER CACHE", [this] { game_shaders_clear(root / "game", root / "userdata/gpu"); std::lock_guard g(info_lock); info.status = Status::needs_shaders; }); add(L"QUIT", bye); break;
         case Status::needs_build: add(L"BUILD GAME CODE", [this] { start_build(); }); threads(); add(L"OPEN DATA FOLDER", open_data); choose(); add(L"QUIT", bye); break;
         case Status::needs_shaders: add(L"PREPARE SHADERS", [this] { start_build(true); }); threads(); add(L"OPEN DATA FOLDER", open_data); choose(); add(L"QUIT", bye); break;
         case Status::build_failed: add(L"TRY AGAIN", [this] { start_build(); }); threads(); add(L"OPEN DATA FOLDER", open_data); choose(); add(L"QUIT", bye); break;
@@ -457,15 +487,44 @@ struct Ui {
         case Status::checking: case Status::combining: add(L"QUIT", bye); break;
         default: data_buttons(); add(L"QUIT", bye); break;
         }
-        if (const UpdateState u = updater.state; s != Status::building) { // beside the clock: UPDATE TO .. when there is one, else CHECK FOR UPDATES
+        if (const UpdateState u = updater.state; s != Status::building) { if (!kFork) { // beside the clock: UPDATE TO .. when there is one, else CHECK FOR UPDATES
             if (u == UpdateState::available || u == UpdateState::failed) buttons.push_back({ u == UpdateState::failed ? L"TRY THE UPDATE AGAIN" : L"UPDATE TO " + wide(updater.version), [] { start_update(); } });
             else buttons.push_back({ u == UpdateState::checking ? L"CHECKING\x2026" : L"CHECK FOR UPDATES", [this] { if (updater.state != UpdateState::checking) { asked = true; look_for_update(true); } } });
-            buttons.back().top = true;
+            buttons.back().top = true; }
             if (ps3_left > 0) { buttons.push_back({ ps3_busy ? L"SETTING UP\x2026" : L"SET UP PS3 CONTROLLER", [this] { ps3_start_setup(hwnd); } }); buttons.back().top = buttons.back().ps3 = true; } }
         focus = 0; (void)keep;                                       // a new state: its main action first
     }
+    // PLAY. With the server on this PC the game waits until it runs (follow); when it does not start, the page says why and offers PLAY OFFLINE.
+    bool starting = false, picking = false; std::string server_wrong;
+    void play() {
+        if (sign_state || (online_on && !online_problem.empty())) { if (launcher_player == 1) open_online(); return; }
+        server_wrong.clear(); if (online_on && server_here) { local_server_start(root); starting = true; rebuild_buttons(Status::ready); } else start_game(online_on);
+    }
+    void start_game(bool with_online) {
+        starting = false; if (with_online) if (server_wrong = online_prepare(); !server_wrong.empty()) { rebuild_buttons(Status::ready); return; }
+        std::lock_guard g(info_lock); choice = ready_choice(); if (!with_online) choice.online.clear(); quit = true;
+    }
+    void server_follow() {
+        std::string why; const ServerState st = local_server_state(&why); static ServerState shown_as = ServerState::off; if (st != shown_as) { shown_as = st; if (online_page) rebuild_buttons(Status::ready); } // START and STOP SERVER
+        if (!starting) return; if (st == ServerState::on) start_game(true);
+        else if (st == ServerState::failed || st == ServerState::missing) { starting = false; server_wrong = why.empty() ? "The server on this PC did not start." : why; kz_log("launcher: the server on this PC: %s", server_wrong.c_str()); rebuild_buttons(Status::ready); }
+    }
+    std::wstring server_words(uint32_t& c) { // the server on this PC, for the player
+        std::string why; const ServerState st = local_server_state(&why); c = 0xF4F0EB; if (!server_wrong.empty() || st == ServerState::failed) { c = 0xFF9484; return wide(!server_wrong.empty() ? server_wrong : why.empty() ? "The server on this PC did not start." : why); }
+        if (starting || st == ServerState::starting) { c = 0xFFD56A; return L"Starting the server\x2026"; } if (st == ServerState::on) { c = 0x8FE6A4; return L"\x2713  The server is running."; } return L"Not running. PLAY starts it.";
+    }
+    // SECOND PLAYER: the game once more on this PC, with a name, settings and saves of its own (main.cpp, --player 2)
+    bool second_possible() { std::lock_guard g(info_lock); return launcher_player == 1 && online_on && online_problem.empty() && online.rpcn.host.empty() && info.status == Status::ready; } // an account can be signed in once only
+    void second_player() {
+        wchar_t exe[1024] = L""; GetModuleFileNameW(nullptr, exe, 1024); std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --player 2 --play"; STARTUPINFOW si{ sizeof si }; PROCESS_INFORMATION pi{};
+        if (CreateProcessW(exe, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, root.c_str(), &si, &pi)) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); second_at = GetTickCount64(); } else MessageBoxW(hwnd, L"The game for the second player could not be started.", L"K2XPC - Online", MB_OK | MB_ICONWARNING);
+    }
+    ULONGLONG second_at = 0; // when it was pressed: the page says for a while that it is coming
+    bool second_coming() { return second_at && GetTickCount64() - second_at < 15000; }
     void open_online() { online_page = true; focus = 0; rebuild_buttons(Status::ready); }
     void back() { // Esc and B: from ONLINE to the main page, from there out
+        if (starting) { starting = false; local_server_stop(); rebuild_buttons(Status::ready); return; } // CANCEL while the server starts
+        if (picking) { picking = false; focus = 1; rebuild_buttons(Status::ready); return; }
         if (!online_page) { quit = true; return; } online_page = false; Status s; { std::lock_guard g(info_lock); s = info.status; } rebuild_buttons(s); for (size_t k = 0; k < buttons.size(); k++) if (buttons[k].label == L"ONLINE") focus = (int)k; }
     void start_build(bool shaders_only = false) {
         Info i; { std::lock_guard g(info_lock); i = info; } if (i.eboot.empty() || (build && build->stage != BuildStage::done && build->stage != BuildStage::failed && build->stage != BuildStage::cancelled && build->stage != BuildStage::idle)) return;
@@ -481,14 +540,14 @@ struct Ui {
     void follow() {
         Status bs; { std::lock_guard g(info_lock); bs = info.status; }
         static Status last = (Status)-1; static UpdateState ulast = UpdateState::idle; static int plast = 0; const int ps = ps3_busy ? -1 : ps3_left > 0; const UpdateState us = updater.state; if (bs != last || us != ulast || ps != plast) { const int at = focus; const bool same = bs == last && !updater.busy() && ulast < UpdateState::downloading; rebuild_buttons(bs); if (same && !online_page && at < (int)buttons.size()) focus = at; last = bs; ulast = us; plast = ps; }
-        if (offscreen == nullptr) ps3_tell(hwnd);
+        if (offscreen == nullptr) ps3_tell(hwnd); server_follow();
         static int signing = 0; if (const bool told = tell_sign_in(hwnd); told || signing != sign_state) { signing = sign_state; if (online_page) rebuild_buttons(bs); }
         if (us == UpdateState::done) { updated = true; quit = true; }
     }
     // Everything the page shows that can change: another key, another page
     std::wstring page_key() {
         std::wstring k; auto add = [&](auto v) { k += std::to_wstring((long long)v); k += L' '; }; RECT cr; GetClientRect(hwnd, &cr); SYSTEMTIME st; GetLocalTime(&st);
-        add(cr.right); add(cr.bottom); add(st.wMinute); add(focus); add(online_page); add(online_on); add(online.server); k += wide(online.name + '|' + online.rpcn.host + '|' + online_problem) + L'|'; add(sign_state.load()); add((int)updater.state.load()); add(asked); if (updater.busy()) add((uint64_t)updater.got / 500000); if (build) { add((int)build->stage.load()); add(build->done.load()); add(build->total.load()); }
+        add(cr.right); add(cr.bottom); add(st.wMinute); add(focus); add(online_page); add(online_on); add(server_here); add(starting); add(picking); k += wide(server_choice); add(second_coming()); { uint32_t c; if (online_on && server_here) k += server_words(c) + L'|'; } add(online.server); k += wide(online.name + '|' + online.rpcn.host + '|' + online_problem) + L'|'; add(sign_state.load()); add((int)updater.state.load()); add(asked); if (updater.busy()) add((uint64_t)updater.got / 500000); if (build) { add((int)build->stage.load()); add(build->done.load()); add(build->total.load()); }
         for (auto& b : buttons) k += b.label + L'|'; std::lock_guard g(info_lock); add((int)info.status); if (info.status == Status::building) add((GetTickCount64() - build_started) / 1000); k += info.folder.wstring() + L'|' + info.iso.wstring() + L'|' + info.update.wstring() + L'|' + info.data.wstring() + L'|' + data_folder.wstring() + L'|' + wide(info.detail) + wide(info.note); return k;
     }
     bool changed() { return page_key() != drawn_key; }
@@ -518,7 +577,7 @@ struct Ui {
         const UpdateState us = updater.state;
         // the brand and the clock
         text(L"K2XPC", f_brand, { 64, 28, 400, 76 }, 0xFFFFFF); text(L"RUNS YOUR OWN COPY ON THIS PC", f_sub, { 66, 76, 600, 98 }, 0xD9D0C7);
-        if (!own_version.empty()) { uint32_t vc = 0xD9D0C7; std::wstring v = L"version " + own_version; if (us == UpdateState::newest) { v += L"  \x2713 up to date"; vc = 0x8FE6A4; } else if (us == UpdateState::unknown && asked) { v += L"  \x00B7  GitHub could not be reached"; vc = 0xFFD56A; } text(v, f_sub, { 186, 45, 640, 68 }, vc); }
+        if (!own_version.empty()) { uint32_t vc = 0xD9D0C7; std::wstring v = L"version " + own_version; if (us == UpdateState::newest) { v += L"  \x2713 up to date"; vc = 0x8FE6A4; } else if (us == UpdateState::unknown && asked) { v += L"  \x00B7  GitHub could not be reached"; vc = 0xFFD56A; } if (kFork) v += L"  \x00B7  K2XPC-MP, the version with online play"; text(v, f_sub, { 186, 45, 900, 68 }, vc); }
         SYSTEMTIME st; GetLocalTime(&st); wchar_t clk[16]; swprintf(clk, 16, L"%02d:%02d", st.wHour, st.wMinute); text(clk, f_clock, { W - 200, 44, W - 64, 84 }, 0xFFFFFF);
         line({ 64, 112 }, { W - 64, 112 }, 0xFFFFFF, 0.22f);
         // the game: art and name, from the player's files
@@ -533,11 +592,24 @@ struct Ui {
         auto row = [&](const wchar_t* label, const std::wstring& v, uint32_t c = 0xF4F0EB, bool one_line = false) { const std::wstring t = one_line ? fit(v, f_value, rx - vx) : v; const float h = std::max(measure(t, f_value, rx - vx).height, 22.f); text(label, f_label, { lx, y + 3, vx - 8, y + 24 }, 0xFFB98A); text(t, f_value, { vx, y, rx, y + h + 2 }, c); y += h + 11; };
         auto say = [&](const std::wstring& t, uint32_t c = 0xDDD5CD) { const float h = measure(t, f_small, rx - lx).height; text(t, f_small, { lx, y, rx, y + h + 2 }, c); y += h + 7; };
         if (online_page) {
+            if (picking) {
+                row(L"SERVER", L"Where do you want to play?"); y += 4;
+                row(L"JOIN", L"ANOTHER ADDRESS: a server that somebody else runs, or one on your network. You need its address and its certificate."); y += 4;
+                row(L"HOST", L"HOST ON THIS PC: K2XPC runs a server program on this computer. It starts when you press PLAY or START SERVER, and ends when K2XPC closes. Nothing is installed in Windows.");
+            } else if (server_choice.empty()) {
+                row(L"ONLINE PLAY", online_on ? L"on (experimental)" : L"off"); row(L"SERVER", L"\x2717  not chosen", 0xFFD56A); row(L"ONLINE NAME", wide(online.name)); row(L"STATUS", L"Press SERVER to choose where to play.", 0xFFD56A);
+            } else if (server_here) { uint32_t c;
+                row(L"ONLINE PLAY", online_on ? L"on (experimental)" : L"off"); row(L"SERVER", L"hosted on this PC by K2XPC"); row(L"ONLINE NAME", wide(online.name));
+                if (online_problem.empty() && online_on) { const std::wstring w = server_words(c); row(L"STATUS", w, c); } else row(L"STATUS", !online_problem.empty() ? wide(online_problem) : L"Off: the game plays offline, as always. Press ONLINE PLAY to switch it on.", !online_problem.empty() ? 0xFFD56A : 0xF4F0EB); y += 4;
+                say(L"To play: BACK, PLAY, then WARZONE in the game's menu. One player chooses CREATE GAME, the others JOIN GAME.");
+                if (online_on) say(second_coming() ? L"The game opens again for the second player\x2026" : L"SECOND PLAYER opens the game a second time on this PC, as " + wide(online.name.substr(0, 14)) + L"-2, with saves of its own.", second_coming() ? 0x8FE6A4 : 0xDDD5CD);
+            } else {
             row(L"ONLINE PLAY", online_on ? L"on (experimental)" : L"off"); row(L"SERVER", online.server ? wide(net_ip_text(online.server)) : L"\x2717  not set", online.server ? 0xF4F0EB : 0xFFD56A); row(L"SIGN-IN", sign_state ? L"signing in\x2026" : online.rpcn.host.empty() ? L"none: only for a server of your own" : L"\x2713  " + wide(online.rpcn.host)); row(L"ONLINE NAME", wide(online.name));
             row(L"CERTIFICATE", !online.ca.empty() ? L"\x2713  chosen" : L"\x2717  not chosen", !online.ca.empty() ? 0xF4F0EB : 0xFFD56A);
             row(L"STATUS", !online_problem.empty() ? wide(online_problem) : online_on ? L"Ready. PLAY starts the game with this server; choose WARZONE in its menu." : L"Complete, but off: the game plays offline, as always.", !online_problem.empty() ? 0xFFD56A : online_on ? 0x8FE6A4 : 0xF4F0EB); y += 4;
-            say(L"K2XPC has no server of its own. A server on this PC or your local network works without a sign-in. Any other needs an account at an RPCN server, and the consent of the people who run it.");
+            say(L"A server on this PC or your local network works without a sign-in. Any other needs an account at an RPCN server, and the consent of the people who run it.");
             say(L"The certificate is a file of that server. For MultiServer3: MultiServer_rootca.pem, in its static\\SSL folder.");
+            }
         } else {
         auto where = [&](const fs::path& p) { if (p.empty()) return std::wstring(L"\x2717  not found"); const fs::path r = p.lexically_relative(data_folder); fs::path s = !r.empty() && *r.begin() != L".." ? r : p; if (s == L".") return std::wstring(L"\x2713  right in the DATA FOLDER"); return L"\x2713  " + s.make_preferred().wstring(); };
         const bool have_data = !i.data.empty() || (!i.update.empty() && update_has_data(i.update)), have_update = i.have_update; constexpr uint32_t WHITE = 0xF4F0EB, WARN = 0xFFD56A;
@@ -551,7 +623,8 @@ struct Ui {
         if (!gv && !i.eboot.empty()) row(L"NOTE", L"K2XPC was not tested with " + wide(i.sfo.title_id) + L", but its update 1.29 is the same game code. Please report anything that looks wrong.", WARN);
         if (gv && !gv->tested) row(L"NOTE", std::wstring(L"The ") + gv->region + L" version is the same game, but less tested than the European one. Please report anything that looks wrong.", WARN); // the European copy is what K2XPC was played through on
         uint32_t sc; const std::wstring sl = status_line(i, sc); row(L"STATUS", sl, sc);
-        if (online_on) row(L"ONLINE", !online_problem.empty() ? wide(online_problem) : L"on, server " + wide(net_ip_text(online.server)) + L", as " + wide(online.name), online_problem.empty() ? WHITE : WARN);
+        if (online_on && online_problem.empty() && server_here) { uint32_t c; const std::wstring w = server_words(c); row(L"ONLINE", L"hosted on this PC, as " + wide(online.name)); row(L"SERVER", w, c); }
+        else if (online_on) row(L"ONLINE", !online_problem.empty() ? wide(online_problem) : L"on, server " + wide(net_ip_text(online.server)) + L", as " + wide(online.name), online_problem.empty() ? WHITE : WARN);
         auto bar = [&](float part) { const D2D1_RECT_F b{ lx, y + 3, rx, y + 15 }; fill(b, 0xFFFFFF, 0.16f, 6); if (part > .01f) fill({ b.left, b.top, b.left + (b.right - b.left) * std::min(part, 1.f), b.bottom }, 0xFF7A35, 1, 6); y += 24; };
         // an update, the build while it runs, or its error when it failed
         if (updater.busy() || (us == UpdateState::failed && i.status != Status::building)) {
@@ -587,7 +660,7 @@ struct Ui {
             { Com<ID2D1SolidColorBrush> e; rt->CreateSolidColorBrush(on ? rgb(0xFFA36B, 0.95f) : news ? rgb(0xFF8A45, 0.8f) : rgb(0xFFFFFF, 0.26f), e.put()); rt->DrawRoundedRectangle(D2D1::RoundedRect(b.r, 7, 7), e, on ? 2.f : 1.f); }
             text(b.label, f_button, { b.r.left, (b.r.top + b.r.bottom) / 2 - 12, b.r.right, b.r.bottom }, 0xFFFFFF);
         }
-        text(online_page ? L"\x2190 \x2192  choose     ENTER / \x24B6  select     ESC / \x24B7  back" : L"\x2190 \x2192  choose     ENTER / \x24B6  select     ESC / \x24B7  quit", f_small, { 64, H - 58, 640, H - 34 }, 0xD9D0C7);
+        text(starting ? L"ENTER / \x24B6  or  ESC / \x24B7  cancel" : online_page ? L"\x2190 \x2192  choose     ENTER / \x24B6  select     ESC / \x24B7  back" : L"\x2190 \x2192  choose     ENTER / \x24B6  select     ESC / \x24B7  quit", f_small, { 64, H - 58, 640, H - 34 }, 0xD9D0C7);
         { const std::wstring own = L"K2XPC needs your own copy of the game. It ships nothing of it."; text(own, f_small, { W - 64 - measure(own, f_small, 2000).width - 2, H - 58, W - 60, H - 34 }, 0xC4BBB2); }
     }
     bool make_target() {
@@ -651,8 +724,8 @@ static void restart_updated() {
     SetEnvironmentVariableW(L"KZ_UPDATE_AS", nullptr); kz_log("update: starting the new version"); FILE* x; _wfreopen_s(&x, L"NUL", L"w", stderr); _wfreopen_s(&x, L"NUL", L"w", stdout); // lets go of k2xpc.log, which the new one keeps as the log before
     if (CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, root.c_str(), &si, &pi)) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); } else MessageBoxW(nullptr, L"The update is installed. Start K2XPC.exe again.", L"K2XPC", MB_OK | MB_ICONINFORMATION);
 }
-static LaunchChoice run_page(bool checked = false, bool online_first = false) {
-    Ui u; ui = &u; u.online_page = online_first; u.t0 = GetTickCount64() / 1000.0;
+static LaunchChoice run_page(bool checked = false, bool online_first = false, const std::string& server_wrong = "") {
+    Ui u; ui = &u; u.online_page = online_first; u.server_wrong = server_wrong; u.t0 = GetTickCount64() / 1000.0;
     D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, u.d2d.put());
     DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(u.dw.put()));
     CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(u.wic.put()));
@@ -664,7 +737,7 @@ static LaunchChoice run_page(bool checked = false, bool online_first = false) {
     const UINT dpi = GetDpiForSystem(); RECT work{ 0, 0, 1920, 1080 }; SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0); const int ww = work.right - work.left, wh = work.bottom - work.top;
     // The page grows with its window: on a large screen the window takes 72 % of its height, so that the texts are not tiny on 1440 or 2160 lines without Windows' scaling
     const int ph = std::min({ std::max(MulDiv(720, dpi, 96), wh * 72 / 100), wh * 92 / 100, ww * 92 / 100 * 9 / 16 }), pw = ph * 16 / 9; RECT r{ 0, 0, pw, ph }; AdjustWindowRectExForDpi(&r, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
-    u.hwnd = CreateWindowExW(0, c.lpszClassName, L"K2XPC", WS_OVERLAPPEDWINDOW, work.left + (ww - (r.right - r.left)) / 2, work.top + std::max(0L, (wh - (r.bottom - r.top)) / 2), r.right - r.left, r.bottom - r.top, nullptr, nullptr, c.hInstance, nullptr);
+    u.hwnd = CreateWindowExW(0, c.lpszClassName, launcher_player == 2 ? L"K2XPC - second player" : L"K2XPC", WS_OVERLAPPEDWINDOW, work.left + (ww - (r.right - r.left)) / 2, work.top + std::max(0L, (wh - (r.bottom - r.top)) / 2), r.right - r.left, r.bottom - r.top, nullptr, nullptr, c.hInstance, nullptr);
     if (!u.hwnd) kz_log("launcher: CreateWindowExW failed (%lu)", GetLastError());
     // Tests: KZ_LAUNCHER_SHOTS=folder draws off screen (no window shown) and saves the page every 2 s; KZ_LAUNCHER_KEYS="2:right,3:enter" presses keys
     fs::path shots; if (const wchar_t* e = _wgetenv(L"KZ_LAUNCHER_SHOTS")) { shots = e; fs::create_directories(shots); u.wic->CreateBitmap(1280, 720, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, u.offscreen.put()); }
@@ -702,14 +775,17 @@ static LaunchChoice run_page(bool checked = false, bool online_first = false) {
 }
 
 LaunchChoice launcher_run(bool direct) {
-    root = game_install_root(); config_file = root / "k2xpc.cfg"; load_folder(); online_load(); bool fix_online = false;
+    root = game_install_root(); config_file = root / "k2xpc.cfg"; load_folder(); choose_server(); online_load(); bool fix_online = false; std::string wrong;
     if (direct) { // the skip-launcher exe: the same checks without a window; when all is ready the game starts at once, else the launcher shows what is missing
         ensure_data_folder(); check();
-        for (;;) { { std::lock_guard g(info_lock); if (info.status != Status::checking && info.status != Status::combining) { if (info.status == Status::ready && !(fix_online = online_on && !online_problem.empty())) return ready_choice(); break; } } Sleep(10); }
+        for (;;) { { std::lock_guard g(info_lock); if (info.status != Status::checking && info.status != Status::combining) { break; } } Sleep(10); }
+        bool ready; { std::lock_guard g(info_lock); ready = info.status == Status::ready && !(fix_online = online_on && !online_problem.empty()); }
+        if (ready && online_on && server_here) { local_server_start(root); ServerState st; while ((st = local_server_state(&wrong)) == ServerState::starting || st == ServerState::off) Sleep(20); if (st == ServerState::on) wrong.clear(); else if (wrong.empty()) wrong = "The server on this PC did not start."; }
+        if (ready && wrong.empty() && online_on) wrong = online_prepare(); if (ready && wrong.empty()) { std::lock_guard g(info_lock); return ready_choice(); }
         kz_log("launcher: skip-launcher start, but not ready: the launcher shows why");
     }
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    LaunchChoice out = run_page(direct, fix_online);
+    LaunchChoice out = run_page(direct, fix_online && launcher_player == 1, wrong);
     CoUninitialize(); return out;
 }

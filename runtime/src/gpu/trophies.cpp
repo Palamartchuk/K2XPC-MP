@@ -40,7 +40,7 @@ static bool scaled(IWICImagingFactory* wic, const std::vector<u8>& png, u32 size
 static IWICImagingFactory* new_wic() { CoInitializeEx(nullptr, COINIT_MULTITHREADED); IWICImagingFactory* w = nullptr; CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&w)); return w; }
 
 // ---- the pop-up
-static std::mutex toast_lock; static std::condition_variable toast_cv; static Picture toast; static std::atomic<bool> toast_ready{ false };
+static std::mutex toast_lock; static std::condition_variable toast_cv; static Picture toast; static bool toast_always; static std::atomic<bool> toast_ready{ false };
 static bool paint_toast(const TrophyNotice& n, float u, Picture& out) {
     static IWICImagingFactory* const wic = new_wic(); static Com<ID2D1Factory> d2d; static Com<IDWriteFactory> dw;
     if (!d2d.p) { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d.put()); DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), (IUnknown**)dw.put()); } if (!wic || !d2d.p || !dw.p) return false;
@@ -48,21 +48,21 @@ static bool paint_toast(const TrophyNotice& n, float u, Picture& out) {
     auto layout = [&](const std::wstring& s, float size, DWRITE_FONT_WEIGHT weight, float w, float h, Com<IDWriteTextLayout>& l) {
         Com<IDWriteTextFormat> f; if (FAILED(dw->CreateTextFormat(L"Bahnschrift", nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_CONDENSED, size, L"en-us", f.put())) && FAILED(dw->CreateTextFormat(L"Segoe UI", nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"en-us", f.put()))) return DWRITE_TEXT_METRICS{};
         Com<IDWriteInlineObject> dots; dw->CreateEllipsisTrimmingSign(f.p, dots.put()); DWRITE_TRIMMING tr{ DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 }; f->SetTrimming(&tr, dots.p); DWRITE_TEXT_METRICS m{}; if (SUCCEEDED(dw->CreateTextLayout(s.c_str(), (UINT32)s.size(), f.p, w, h, l.put()))) l->GetMetrics(&m); return m; };
-    const char* const grade = n.grade == 'P' ? "PLATINUM" : n.grade == 'G' ? "GOLD" : n.grade == 'S' ? "SILVER" : "BRONZE"; const u32 metal = n.grade == 'P' ? 0xB9CBDD : n.grade == 'G' ? 0xD9A93C : n.grade == 'S' ? 0xB8BDC2 : 0xB87443;
+    const bool note = n.grade == 'N'; const char* const grade = n.grade == 'P' ? "PLATINUM" : n.grade == 'G' ? "GOLD" : n.grade == 'S' ? "SILVER" : "BRONZE"; const u32 metal = n.grade == 'P' ? 0xB9CBDD : n.grade == 'G' ? 0xD9A93C : n.grade == 'S' ? 0xB8BDC2 : 0xB87443;
     // as wide as its name needs, between 400 and 640; a longer name takes a second line
-    Com<IDWriteTextLayout> head, name, kind; const auto hm = layout(wide(tr("TROPHY EARNED")), 17 * u, DWRITE_FONT_WEIGHT_SEMI_BOLD, 500 * u, 24 * u, head), km = layout(wide(tr(grade)), 17 * u, DWRITE_FONT_WEIGHT_SEMI_BOLD, 300 * u, 24 * u, kind); if (!head.p || !kind.p) return false;
-    float want; { Com<IDWriteTextLayout> one; want = layout(wide(n.name), 27 * u, DWRITE_FONT_WEIGHT_NORMAL, 4000 * u, 40 * u, one).widthIncludingTrailingWhitespace; }
-    const float left = 118 * u, inner = std::clamp(std::max(want + 2 * u, hm.width + km.width + 60 * u), 266 * u, 506 * u); const auto nm = layout(wide(n.name), (want > 506 * u ? 23 : 27) * u, DWRITE_FONT_WEIGHT_NORMAL, inner, 60 * u, name); if (!name.p) return false;
+    Com<IDWriteTextLayout> head, name, kind; const auto hm = layout(wide(note ? "ONLINE" : tr("TROPHY EARNED")), 17 * u, DWRITE_FONT_WEIGHT_SEMI_BOLD, 500 * u, 24 * u, head), km = layout(note ? L"" : wide(tr(grade)), 17 * u, DWRITE_FONT_WEIGHT_SEMI_BOLD, 300 * u, 24 * u, kind); if (!head.p || !kind.p) return false;
+    float want; { Com<IDWriteTextLayout> one; want = layout(wide(note ? tr(n.name.c_str()) : n.name), 27 * u, DWRITE_FONT_WEIGHT_NORMAL, 4000 * u, 40 * u, one).widthIncludingTrailingWhitespace; }
+    const float left = (note ? 16 : 118) * u, inner = std::clamp(std::max(want + 2 * u, hm.width + km.width + 60 * u), 266 * u, 506 * u); const auto nm = layout(wide(note ? tr(n.name.c_str()) : n.name), (want > 506 * u ? 23 : 27) * u, DWRITE_FONT_WEIGHT_NORMAL, inner, 60 * u, name); if (!name.p) return false;
     const u32 w = (u32)std::ceil(left + inner + 16 * u), h = (u32)std::ceil(112 * u);
     Com<IWICBitmap> bm; if (FAILED(wic->CreateBitmap(w, h, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, bm.put()))) return false;
     Com<ID2D1RenderTarget> rt; if (FAILED(d2d->CreateWicBitmapRenderTarget(bm.p, D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)), rt.put()))) return false; rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE); rt->SetDpi(96, 96);
     Com<ID2D1SolidColorBrush> b; rt->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 1), b.put()); auto box = [&](float x0, float y0, float x1, float y1, u32 rgb, float a) { b->SetColor(D2D1::ColorF(rgb, a)); rt->FillRectangle(D2D1::RectF(x0, y0, x1, y1), b.p); };
     auto write = [&](Com<IDWriteTextLayout>& l, float x, float y, u32 rgb) { b->SetColor(D2D1::ColorF(rgb, 1)); rt->DrawTextLayout({ x, y }, l.p, b.p, D2D1_DRAW_TEXT_OPTIONS_CLIP); };
     const float W = (float)w, H = (float)h; const u32 WHITE = 0xE8E8E2, GREY = 0x96968F, RED = 0xB21C16;
-    rt->BeginDraw(); rt->Clear(D2D1::ColorF(0, 0, 0, 0)); box(0, 0, W, H, 0x0A0B0C, 0.80f); box(0, 0, W, 34 * u, 0x000000, 0.35f); box(0, 0, left - 8 * u, 4 * u, RED, 1); box(left - 8 * u, 0, W, 1 * u, 0x5A5A55, 0.6f); box(0, H - 1 * u, W, H, 0x5A5A55, 0.35f);
-    const u32 is = (u32)std::lround(88 * u); const float ix = std::round(12 * u), iy = std::round(14 * u); box(ix - 1, iy - 1, ix + is + 1, iy + is + 1, 0x000000, 0.8f);
+    rt->BeginDraw(); rt->Clear(D2D1::ColorF(0, 0, 0, 0)); box(0, 0, W, H, 0x0A0B0C, 0.80f); box(0, 0, W, 34 * u, 0x000000, 0.35f); box(0, 0, 110 * u, 4 * u, RED, 1); box(110 * u, 0, W, 1 * u, 0x5A5A55, 0.6f); box(0, H - 1 * u, W, H, 0x5A5A55, 0.35f);
+    const u32 is = (u32)std::lround(88 * u); const float ix = std::round(12 * u), iy = std::round(14 * u); if (!note) box(ix - 1, iy - 1, ix + is + 1, iy + is + 1, 0x000000, 0.8f);
     Com<IWICBitmapSource> pic; Com<ID2D1Bitmap> icon; if (scaled(wic, n.png, is, pic.put()) && SUCCEEDED(rt->CreateBitmapFromWicBitmap(pic.p, nullptr, icon.put()))) rt->DrawBitmap(icon.p, D2D1::RectF(ix, iy, ix + is, iy + is));
-    write(head, left, 9 * u, GREY); const float kx = W - 16 * u - km.width; write(kind, kx, 9 * u, WHITE); box(kx - 17 * u, 13 * u, kx - 7 * u, 23 * u, metal, 1);
+    write(head, left, 9 * u, GREY); const float kx = W - 16 * u - km.width; if (!note) write(kind, kx, 9 * u, WHITE); if (!note) box(kx - 17 * u, 13 * u, kx - 7 * u, 23 * u, metal, 1);
     write(name, left, 34 * u + std::max(0.f, (H - 34 * u - nm.height) / 2), WHITE);
     if (FAILED(rt->EndDraw())) return false; out.w = w; out.h = h; out.px.resize((size_t)w * h * 4); WICRect r{ 0, 0, (INT)w, (INT)h }; return SUCCEEDED(bm->CopyPixels(&r, w * 4, (UINT)out.px.size(), out.px.data()));
 }
@@ -71,7 +71,7 @@ static void toast_painter() { // asleep until a trophy is completed
     for (;;) {
         TrophyNotice n; if (!trophy_wait_notice(n, 3600000)) continue; while (!lines()) Sleep(200);
         Picture p; if (!paint_toast(n, std::max(lines(), 360u) / 1080.f * 1.15f, p)) { kz_log("trophy %d: the pop-up could not be painted", n.id); continue; }
-        std::unique_lock g(toast_lock); toast_cv.wait(g, [] { return !toast_ready.load(); }); toast = std::move(p); toast_ready = true; // the one before has been taken
+        std::unique_lock g(toast_lock); toast_cv.wait(g, [] { return !toast_ready.load(); }); toast = std::move(p); toast_always = n.grade == 'N'; toast_ready = true; // the one before has been taken
     }
 }
 
@@ -115,7 +115,7 @@ void trophies_present(Present& p) {
     // the pop-up: slides in from the right, stays, slides out. Its clock stands still while no frame is shown (loading), so that none is missed
     static bool active = false; static double t = 0; static u64 last = 0; const u64 now = gcm_time_ns(); static constexpr double COME = .30, STAY = 5.0, LEAVE = .30;
     if (!active && toast_ready.load(std::memory_order_acquire)) {
-        const bool on = port_settings().trophies; { std::lock_guard g(toast_lock); if (on) { upload(ti, toast); active = true; t = 0; last = now; } toast_ready = false; } toast_cv.notify_one(); // switched off meanwhile: not shown
+        bool on; { std::lock_guard g(toast_lock); on = toast_always || port_settings().trophies; if (on) { upload(ti, toast); active = true; t = 0; last = now; } toast_ready = false; } toast_cv.notify_one(); // switched off meanwhile: not shown
         if (on) kz_log("trophy pop-up: %u x %u at flip %llu", ti->w, ti->h, stat_flips);
     }
     const u64 serial = sheet_serial.load(std::memory_order_relaxed); static std::vector<TrophyRow> mine; mine.clear(); static u64 have = 0; static u32 cell = 0;

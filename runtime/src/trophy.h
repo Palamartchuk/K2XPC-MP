@@ -2,7 +2,8 @@
 #pragma once
 #include <string>
 #include <vector>
-struct TrophyNotice { int id; char grade; std::string name, detail; std::vector<unsigned char> png; }; // grade P, G, S or B; texts in UTF-8
+struct TrophyNotice { int id; char grade; std::string name, detail; std::vector<unsigned char> png; }; // grade P, G, S or B; texts in UTF-8; N: no trophy but a message about online play
+void notice_online(const char* text);                                  // shows it as the pop-up, also with trophies switched off; text: a key of port_text.cpp. Any thread
 bool trophy_take_notice(TrophyNotice& out);
 bool trophy_wait_notice(TrophyNotice& out, unsigned ms);              // waits for one up to so long
 // For the page TROPHIES (port_menu.cpp) and its icons (gpu/trophies.cpp), any thread. i counts from 0 in the order of the set, as the console's list does

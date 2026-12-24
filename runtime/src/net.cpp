@@ -367,7 +367,7 @@ NET(sceNpBasicSetPresence) { RET(OK); }
 NET(sceNpBasicGetFriendListEntryCount) { st32(P(A(0)), 0); RET(OK); }
 NET(sceNpBasicGetBlockListEntryCount) { st32(P(A(0)), 0); RET(OK); }
 NET(sceNpBasicAddPlayersHistory) { RET(OK); }
-NET(sceNpBasicAddPlayersHistoryAsync) { if (A32(3)) st32(P(A(3)), 1); RET(OK); }
+NET(sceNpBasicAddPlayersHistoryAsync) { if (A32(3)) st32(P(A(3)), 0); RET(OK); } // request number: 0, nothing pending. The game (0x4D0550) stays online until an event ends any other
 // Lookup of another player's NP ID by name: it is made from the name alone
 static std::atomic<u32> np_id{ 1 };
 NET(sceNpLookupCreateTitleCtx) { RET(np_id++); }

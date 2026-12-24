@@ -5,6 +5,7 @@
 #include "../../runtime/src/audio_out.h"
 #include "../../runtime/src/gcm.h"
 #include "../../runtime/src/h264.h"
+#include "../../runtime/src/local_server.h"
 #include "../../runtime/src/net_settings.h"
 #include "../../runtime/src/port_settings.h"
 #include "../../runtime/src/port_text.h"
@@ -17,6 +18,7 @@
 #include <fstream>
 #include <sstream>
 #include <iterator>
+#include <winsock2.h>
 #include <windows.h>
 #include <algorithm>
 #include <atomic>
@@ -299,6 +301,7 @@ static void test_fibers() {
 static const char* only;
 // Online play against sockets of this process; only with "net" as the test's name, because the runtime decides once whether it is offline
 static u32 guest_to(u32 ip, u16 port) { u32 a = galloc(16); st8(P(a), 16); st8(P(a + 1), 2); st16(P(a + 2), port); st32(P(a + 4), ip); return a; }
+PPU_FUNC(sub_004B1118); // game_fixes.cpp
 static void test_net() {
     const u32 v = galloc(4), a = galloc(16), al = galloc(4), buf = galloc(4096), rd = galloc(128), wr = galloc(128), tv = galloc(16);
     auto err = [] { return ld32(P(lib("_sys_net_errno_loc"))); };
@@ -367,6 +370,8 @@ static void test_net() {
     CHECK(size > 0); st32(P(al), 0); CHECK(!lib("sceNpManagerGetTicket", 0, al) && ld32(P(al)) == size);
     CHECK(!lib("sceNpManagerGetTicket", buf, al)); CHECK(size == 8u + ld16(P(buf + 6)), "the length in its header");
     CHECK(ld16(P(buf)) == 0x2101, "%04X", ld16(P(buf))); CHECK(ld16(P(buf + 8)) == 0x3000);
+    { PPUContext c{}; memset(P(buf), 0, 64); st32(P(buf + 8), buf + 16); c.r[3] = buf; sub_004B1118(c, g_mem); CHECK(c.r[3] == buf, "no party left: nobody is joined, and address 0 is not read"); }
+    st32(P(al), 7); CHECK(!lib("sceNpBasicAddPlayersHistoryAsync", a, 1, 0, al) && !ld32(P(al)), "no request left open: the game would wait for its end");
     CHECK(!lib("sceNpManagerGetNpId", a) && !strcmp((char*)P(a), "Tester_1"));
 }
 // The online settings as the launcher writes them and net.cpp reads them
@@ -472,12 +477,53 @@ static void test_rpcn() {
     refused("password", [](RpcnAccount& b) { b.secret[0] ^= 1; }); refused("account", [](RpcnAccount& b) { b.user = "Nobody_77"; }); refused("certificate", [](RpcnAccount& b) { b.pin[0] = b.pin[0] == '0' ? '1' : '0'; });
     refused("no server", [](RpcnAccount& b) { b.host = "127.0.0.1:9"; }); refused("no name", [](RpcnAccount& b) { b.host = "nowhere.invalid"; });
 }
+// The server on this PC (local_server.cpp), with copies of this program in place of its two, on other ports, and of other K2XPCs that use it
+static HANDLE other_program(const std::wstring& exe, const std::wstring& args) {
+    std::wstring line = L"\"" + exe + L"\" " + args; STARTUPINFOW si{ sizeof si }; PROCESS_INFORMATION pi{}; if (!CreateProcessW(exe.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) return nullptr;
+    CloseHandle(pi.hThread); return pi.hProcess;
+}
+static int server_stand_in(int argc, char** argv) { // -1: this is the test itself
+    if (argc == 3 && !strcmp(argv[1], "--use-server")) { // another K2XPC
+        local_server_start(fs::path(argv[2])); while (local_server_state() == ServerState::starting) Sleep(20); if (local_server_state() != ServerState::on) return 3;
+        HANDLE e = OpenEventA(EVENT_MODIFY_STATE, FALSE, "Local\\K2XPC-test-user-ready"); if (e) SetEvent(e); Sleep(INFINITE); }
+    const std::string n = fs::path(argv[0]).stem().string(); if (argc != 1 || (n != "Horizon" && n != "SVO")) return -1;
+    WSADATA w; WSAStartup(MAKEWORD(2, 2), &w); { std::ofstream f("runs.txt", std::ios::app); f << "x"; } printf("%s here, %s\n", n.c_str(), getenv("DOTNET_RUNNING_IN_CONTAINER")); fflush(stdout); Sleep(300); if (getc(stdin) != EOF) return 4;
+    std::error_code ec; if (fs::exists("refuse", ec)) return 5; const int shift = atoi(getenv("KZ_SERVER_PORT_SHIFT"));
+    for (int port : n == "SVO" ? std::vector<int>{ 10060, 10061 } : std::vector<int>{ 10071, 10073, 10075, 10078 }) { SOCKET s = socket(AF_INET, SOCK_STREAM, 0); sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons((u_short)(port + shift)); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); if (bind(s, (sockaddr*)&a, sizeof a) || listen(s, 5)) return 6; }
+    while (!fs::exists("die", ec)) Sleep(50); return 7;
+}
+static void test_local_server() {
+    const fs::path root = fs_user_root() / "server test"; std::error_code ec; fs::remove_all(root, ec); _putenv_s("KZ_SERVER_PORT_SHIFT", "20000"); wchar_t me[1024]; GetModuleFileNameW(nullptr, me, 1024); std::string why;
+    CHECK(!local_server_installed(root)); CHECK(local_server_state() == ServerState::off); local_server_start(root); CHECK(local_server_state() == ServerState::missing);
+    const fs::path dir[2] = { root / "server/Horizon", root / "server/SVO" }; for (int i = 0; i < 2; i++) { fs::create_directories(dir[i]); fs::copy_file(me, dir[i] / (i ? "SVO.exe" : "Horizon.exe")); } CHECK(local_server_installed(root));
+    auto runs = [&](int i) { return fs::exists(dir[i] / "runs.txt", ec) ? (int)fs::file_size(dir[i] / "runs.txt", ec) : 0; };
+    // Installed and asked about, it stays off: only local_server_start starts it
+    local_server_stop(); for (int i = 0; i < 20; i++) { local_server_installed(root); local_server_certificate(root); CHECK(local_server_state(&why) == ServerState::off && why.empty()); Sleep(50); } CHECK(runs(0) == 0 && runs(1) == 0 && !fs::exists(root / "userdata", ec), "nothing was started");
+    auto wait = [&](ServerState s) { for (int i = 0; i < 1000 && local_server_state() == ServerState::starting; i++) Sleep(20); const bool ok = local_server_state(&why) == s; if (!ok) printf("  state %d %s\n", (int)local_server_state(), why.c_str()); return ok; };
+    WSADATA w; WSAStartup(MAKEWORD(2, 2), &w); auto open = [&](int port) { SOCKET s = socket(AF_INET, SOCK_STREAM, 0); sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons((u_short)(port + 20000)); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); const bool r = !bind(s, (sockaddr*)&a, sizeof a) && !listen(s, 1); if (r) return s; closesocket(s); return (SOCKET)INVALID_SOCKET; };
+    auto gone = [&] { for (int i = 0; i < 100; i++) { SOCKET a = open(10071), b = open(10061); const bool r = a != INVALID_SOCKET && b != INVALID_SOCKET; if (a != INVALID_SOCKET) closesocket(a); if (b != INVALID_SOCKET) closesocket(b); if (r) return true; Sleep(50); } return false; };
+    double t = seconds(); local_server_start(root); CHECK(seconds() - t < 0.1, "returns at once"); CHECK(local_server_state() == ServerState::starting); local_server_start(root); CHECK(wait(ServerState::on)); CHECK(runs(0) == 1 && runs(1) == 1);
+    t = seconds(); for (int i = 0; i < 100000; i++) local_server_state(); CHECK(seconds() - t < 0.1, "cheap for every frame"); { std::ifstream f(root / "userdata/server_svo.log"); std::string l; std::getline(f, l); CHECK(l.starts_with("SVO here, true"), "%s", l.c_str()); }
+    // Two more at once use the same one; it outlives this one's stop and the crash of one of them, and ends with the last
+    HANDLE ready = CreateEventA(nullptr, FALSE, FALSE, "Local\\K2XPC-test-user-ready"), user[2]; const std::wstring arg = L"--use-server \"" + root.wstring() + L"\""; for (auto& u : user) { u = other_program(me, arg); CHECK(u != nullptr); } for (int i = 0; i < 2; i++) CHECK(!WaitForSingleObject(ready, 15000));
+    CHECK(runs(0) == 1 && runs(1) == 1, "still one server"); local_server_stop(); CHECK(local_server_state() == ServerState::off); Sleep(300); CHECK(open(10071) == INVALID_SOCKET); TerminateProcess(user[0], 1); Sleep(300); CHECK(open(10071) == INVALID_SOCKET, "the other one still has it");
+    TerminateProcess(user[1], 1); CHECK(gone(), "ends with the last");
+    // Two started at the same moment start it once
+    for (auto& u : user) { CloseHandle(u); u = other_program(me, arg); } for (int i = 0; i < 2; i++) CHECK(!WaitForSingleObject(ready, 15000)); CHECK(runs(0) == 2 && runs(1) == 2, "%d %d", runs(0), runs(1)); for (auto& u : user) { TerminateProcess(u, 1); CloseHandle(u); } CHECK(gone()); CloseHandle(ready);
+    // Half of it dies: said, the other half ends too, and it can be started again
+    local_server_start(root); CHECK(wait(ServerState::on)); std::ofstream(dir[1] / "die") << 1; for (int i = 0; i < 100 && local_server_state() == ServerState::on; i++) Sleep(50); CHECK(wait(ServerState::failed)); CHECK(why.find("server_svo.log") != why.npos, "%s", why.c_str()); CHECK(gone()); fs::remove(dir[1] / "die"); local_server_start(root); CHECK(wait(ServerState::on)); local_server_stop(); CHECK(gone());
+    std::ofstream(dir[0] / "refuse") << 1; local_server_start(root); CHECK(wait(ServerState::failed)); CHECK(why.find("server_horizon.log") != why.npos, "%s", why.c_str()); fs::remove(dir[0] / "refuse"); CHECK(gone());
+    // A port of another program (this one), then free
+    SOCKET s = open(10075); CHECK(s != INVALID_SOCKET); local_server_start(root); CHECK(wait(ServerState::failed)); printf("  %s\n", why.c_str()); CHECK(why.find("30075") != why.npos && why.find("services_tests") != why.npos); closesocket(s); local_server_start(root); CHECK(wait(ServerState::on));
+    local_server_stop(); local_server_start(root); CHECK(wait(ServerState::on), "stopped and started at once"); local_server_start(root); local_server_stop(); CHECK(gone()); local_server_start(root); local_server_stop(); Sleep(1000); CHECK(gone() && local_server_state() == ServerState::off, "stopped while starting"); fs::remove_all(root, ec);
+}
 static PPU_FUNC(everything) {
-    struct { const char* name; void (*fn)(); } tests[] = { { "net", test_net }, { "rpcn", test_rpcn }, { "net_settings", test_net_settings }, { "store", test_store }, { "savedata", test_savedata }, { "mix", test_mix }, { "clock", test_clock }, { "ring", test_ring }, { "ac3", test_ac3 }, { "video", test_video }, { "trophies", test_trophies }, { "system", test_system }, { "fibers", test_fibers } };
+    struct { const char* name; void (*fn)(); } tests[] = { { "net", test_net }, { "rpcn", test_rpcn }, { "net_settings", test_net_settings }, { "local_server", test_local_server }, { "store", test_store }, { "savedata", test_savedata }, { "mix", test_mix }, { "clock", test_clock }, { "ring", test_ring }, { "ac3", test_ac3 }, { "video", test_video }, { "trophies", test_trophies }, { "system", test_system }, { "fibers", test_fibers } };
     for (auto& t : tests) { if (only ? strcmp(only, t.name) != 0 : t.fn == test_net || t.fn == test_rpcn) continue; int before = failures; double a = seconds(); printf("%s\n", t.name); t.fn(); printf("  %s, %.1f s\n", failures == before ? "ok" : "FAILED", seconds() - a); }
     printf("%d checks, %d failed\n", checks.load(), failures.load()); fflush(stdout); TerminateProcess(GetCurrentProcess(), failures ? 1 : 0); ctx.r[3] = 0;
 }
 int main(int argc, char** argv) {
+    if (getenv("KZ_SERVER_PORT_SHIFT")) if (const int r = server_stand_in(argc, argv); r >= 0) return r;
     if (argc < 3) return 2; setvbuf(stdout, nullptr, _IONBF, 0); only = argc > 3 ? argv[3] : nullptr;
     if (only && !strcmp(only, "net")) {
         fs::create_directories(argv[2]); const std::string c = std::string(argv[2]) + "/net.cfg"; FILE* f = fopen(c.c_str(), "w"); if (!f) return 2;

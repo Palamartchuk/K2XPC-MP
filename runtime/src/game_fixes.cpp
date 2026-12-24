@@ -84,3 +84,11 @@ PPU_FUNC(sub_009BC6C0) { // (): hands the prepared mix to the SPUs
     }
     orig_009BC6C0(ctx, base);
 }
+
+// Online: when the host of a party is gone, the game waits 3 seconds and then joins another player's (0x4B21F0, 0x4B1388). If the network went
+// down in between, the party is gone as well, and it read address 0. Without a party there is nobody to join: the network error follows by itself.
+PPU_FUNC(orig_004B1118);
+PPU_FUNC(sub_004B1118) {
+    if (!ld32(base + ld32(base + (u32)ctx.r[3] + 8) + 24)) { kz_log("online: the party is gone, nobody to join"); return; }
+    orig_004B1118(ctx, base);
+}

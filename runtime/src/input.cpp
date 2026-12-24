@@ -80,7 +80,20 @@ bool pad_xbox_prompts() {
     if (static const char* e = getenv("KZ_PROMPTS"); e) return !strcmp(e, "xbox"); // tests: KZ_PROMPTS=xbox or =ps
     if (int k = last_kind) return k == 2; static std::atomic<u64> next; static std::atomic<bool> x; if (u64 t = GetTickCount64(); t >= next) { next = t + 1000; x = dualshocks() == 0 && xinput_at(0) >= 0; } return x;
 }
+// Two players on this PC, each with a K2XPC: a controller belongs to the one whose window is in front. Alone, K2XPC reads controllers whatever is in front, as always.
+// Each copy holds a mutex with a number of its own, from the launcher on; Windows lets go of it with the program.
+static std::atomic<int> copy_no{ -1 };
+static std::wstring copy_name(int n) { return L"Local\\K2XPC-copy-" + std::to_wstring(n); }
+void pad_two_copies() { for (int n = 0; n < 8 && copy_no < 0; n++) if (HANDLE h = CreateMutexW(nullptr, FALSE, copy_name(n).c_str()); h && GetLastError() != ERROR_ALREADY_EXISTS) copy_no = n; else if (h) CloseHandle(h); }
+void pad_rumble_stop();
+static bool pad_mine() {
+    static std::atomic<u64> next; static std::atomic<bool> other, mine{ true }; const int own = copy_no; if (own < 0) return true;
+    if (const u64 t = GetTickCount64(); t >= next) { next = t + 1000; bool o = false; for (int n = 0; n < 8 && !o; n++) if (n != own) if (HANDLE h = OpenMutexW(SYNCHRONIZE, FALSE, copy_name(n).c_str())) { o = true; CloseHandle(h); } other = o; }
+    DWORD pid = 0; if (other) GetWindowThreadProcessId(GetForegroundWindow(), &pid); const bool m = !other || pid == GetCurrentProcessId();
+    if (mine.exchange(m) && !m) pad_rumble_stop(); return m;
+}
 static bool port_read2(int port, PadState& p) {
+    if (!pad_mine()) { PadState q; const int n = dualshocks(); return port < n ? ds4_get(port, q) : xinput_at(port - n) >= 0; } // still connected, nothing pressed
     int n = dualshocks(); if (port < n) { const bool r = ds4_get(port, p); if (r && doing(p)) last_kind = 1; return r; }
     int u = xinput_at(port - n); const bool r = u >= 0 && xinput_read(u, p); if (r && doing(p)) last_kind = 2; return r;
 }
@@ -123,7 +136,7 @@ HLE(cellPadGetData) { // (port, {s32 length, u16 button[64]}*)
 // VIBRATION OFF (PC SETTINGS > CONTROLLER): the motors stay still; the game is told it worked.
 void pad_rumble_stop() { for (int i = 0; i < 4; i++) { ds4_rumble(i, 0, 0); XINPUT_VIBRATION v{}; XInputSetState(i, &v); } }
 HLE(cellPadSetActDirect) { // (port, {u8 small motor on/off, u8 large motor 0..255}*)
-    if (!pad_on) RET(PAD_UNINIT); u32 port = A32(0); if (port > 6) RET(PAD_PARAM); u8* p = P(A(1)); int n = dualshocks(); u8 off[2] = { 0, 0 }; if (!port_settings().vibration) p = off;
+    if (!pad_on) RET(PAD_UNINIT); u32 port = A32(0); if (port > 6) RET(PAD_PARAM); u8* p = P(A(1)); int n = dualshocks(); u8 off[2] = { 0, 0 }; if (!port_settings().vibration || !pad_mine()) p = off;
     if ((int)port < n) { ds4_rumble((int)port, p[0], p[1]); RET(OK); }
     int u = xinput_at((int)port - n); if (u < 0) RET(PAD_NODEV);
     XINPUT_VIBRATION v{ (WORD)(p[1] * 257), (WORD)(p[0] ? 65535 : 0) }; RET(XInputSetState(u, &v) == ERROR_SUCCESS ? OK : PAD_NODEV);

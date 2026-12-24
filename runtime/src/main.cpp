@@ -9,6 +9,7 @@
 #include "port_menu.h"
 #include "port_settings.h"
 #include "services.h"
+void pad_two_copies(); // input.cpp
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -16,6 +17,7 @@
 #include <cstring>
 #include <io.h>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -55,18 +57,33 @@ static void keep_logs(const std::filesystem::path& dir) {
     fs::rename(aside, nth(1), ec);
 }
 #endif
+// --player 2: a second player on this PC. The built game, the update and the player's files are shared; settings, saves, log and the driver's cache are in
+// userdata/player2, which starts with the first player's settings, in a window. The launcher writes its online settings.
+static std::filesystem::path player_folder() { const auto u = game_install_root() / "userdata"; return launcher_player == 2 ? u / "player2" : u; }
+static void second_player_setup() {
+    namespace fs = std::filesystem; const fs::path from = game_install_root() / "userdata", to = player_folder(); std::error_code ec; fs::create_directories(to, ec);
+    auto once = [&](const char* name) { std::error_code e; if (!fs::exists(to / name, e)) fs::copy_file(from / name, to / name, e); };
+    once("controls.txt");
+    if (!fs::exists(to / "port_settings.txt", ec)) {
+        std::ifstream in(from / "port_settings.txt"); std::ofstream out(to / "port_settings.txt"); out << "display 0\n"; for (std::string l; std::getline(in, l);) if (l.rfind("display ", 0)) out << l << "\n";
+    }
+    if (!fs::exists(to / "gpu/driver_cache.bin", ec)) { // the shaders prepared for the first player
+        fs::create_directories(to / "gpu", ec); for (fs::directory_iterator i(from / "gpu", ec), end; !ec && i != end; i.increment(ec)) { std::error_code e; if (i->is_regular_file(e)) fs::copy_file(i->path(), to / "gpu" / i->path().filename(), fs::copy_options::overwrite_existing, e); }
+    }
+}
 int main(int argc, char** argv) {
+    for (int i = 1; i + 1 < argc; i++) if (!strcmp(argv[i], "--player")) { if (!strcmp(argv[i + 1], "2")) launcher_player = 2; for (int k = i; k + 2 <= argc; k++) argv[k] = argv[k + 2]; argc -= 2; break; }
     if (argc == 2 && (!strcmp(argv[1], "--ps3-setup") || !strcmp(argv[1], "--ps3-undo"))) { // started by the launcher as administrator, for the PS3 controller's driver and nothing else
         const auto log = game_install_root() / "userdata" / "ps3_controller.log"; std::error_code ec; std::filesystem::create_directories(log.parent_path(), ec); return argv[1][6] == 's' ? ps3_setup(log.c_str()) : ps3_undo(log.c_str());
     }
 #ifdef K2XPC_GUI
-    // K2XPC.exe is a windowed program: started from Explorer it has nowhere to print, so its log goes to <install>/userdata/k2xpc.log.
+    // K2XPC.exe is a windowed program: started from Explorer it has nowhere to print, so its log goes to <install>/userdata/k2xpc.log (the second player's to userdata/player2).
     // Given somewhere (a redirected file, or the pipe of the launcher's own --prepare-shaders), it keeps it; --build-game from a
     // terminal prints there.
     if (HANDLE e = GetStdHandle(STD_ERROR_HANDLE); !e || e == INVALID_HANDLE_VALUE) {
         if (argc >= 3 && !strcmp(argv[1], "--build-game") && AttachConsole(ATTACH_PARENT_PROCESS)) { FILE* x; freopen_s(&x, "CONOUT$", "w", stdout); freopen_s(&x, "CONOUT$", "w", stderr); }
         else {
-            const auto dir = game_install_root() / "userdata"; std::error_code ec; std::filesystem::create_directories(dir, ec); keep_logs(dir);
+            const auto dir = player_folder(); std::error_code ec; std::filesystem::create_directories(dir, ec); keep_logs(dir);
             FILE* x; if (!_wfreopen_s(&x, (dir / "k2xpc.log").c_str(), L"w", stderr)) { setvbuf(stderr, nullptr, _IONBF, 0); _dup2(_fileno(stderr), _fileno(stdout)); }
         }
     }
@@ -78,15 +95,16 @@ int main(int argc, char** argv) {
     std::string eboot_path, user_path; const bool direct = argc == 2 && !strcmp(argv[1], "--play"); // the skip-launcher exe
     if (argc < 2 || direct) {
         DWORD ids[2]; if (GetConsoleProcessList(ids, 2) == 1) ShowWindow(GetConsoleWindow(), SW_HIDE); // started from Explorer: nobody reads this console
+        if (launcher_player == 2) second_player_setup(); pad_two_copies();
         const LaunchChoice c = launcher_run(direct); if (!c.play) return 0;
-        eboot_path = c.eboot.string(); user_path = c.user.string();
+        eboot_path = c.eboot.string(); user_path = player_folder().string();
         for (int n = 1; n <= 9; n++) fs_set_dlc(n, c.dlc[n]);
         const auto root = game_install_root(); // the player's shaders (game_build.cpp), unless named otherwise
         if (!getenv("KZ_DISC") && !c.disc.empty()) _putenv_s("KZ_DISC", c.disc.string().c_str()); // the disc the update goes with (fs.cpp)
         if (!getenv("KZ_NET") && !c.online.empty()) _wputenv_s(L"KZ_NET", c.online.c_str()); // online play (net.cpp)
         if (!getenv("KZ_PROGRAMS")) _putenv_s("KZ_PROGRAMS", (root / "game/shaders/programs.bin").string().c_str());
-        if (!getenv("KZ_BUGS")) _putenv_s("KZ_BUGS", (c.user / "bug_reports").string().c_str()); // F9: a picture and a recording of two frames (rsx_main.cpp)
-        if (!getenv("KZ_GPU_CACHE")) _putenv_s("KZ_GPU_CACHE", (c.user / "gpu").string().c_str());
+        if (!getenv("KZ_BUGS")) _putenv_s("KZ_BUGS", (player_folder() / "bug_reports").string().c_str()); // F9: a picture and a recording of two frames (rsx_main.cpp)
+        if (!getenv("KZ_GPU_CACHE")) _putenv_s("KZ_GPU_CACHE", (player_folder() / "gpu").string().c_str());
     } else { eboot_path = argv[1]; user_path = argc > 2 ? argv[2] : "userdata"; }
     FILE* f = fopen(eboot_path.c_str(), "rb");
     if (!f) { fprintf(stderr, "cannot open %s\n", eboot_path.c_str()); return 1; }

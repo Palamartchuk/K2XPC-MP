@@ -1,5 +1,7 @@
 # Online play (experimental, off by default)
 
+To try it: [ONLINE-SETUP.md](ONLINE-SETUP.md).
+
 The game brings its own online client: Sony's Medius for lobbies and matches, and web-like menu pages (SVO). What it needs from the console is small:
 sockets, "the network is up" and a signed-in identity. `runtime/src/net.cpp` has these. Unless it is switched on nothing of it is
 used and `offline.cpp` answers as before (SERVICES.md, "Offline").
@@ -52,6 +54,17 @@ at an RPCN server, the stand-in for PSN of the RPCS3 project. `rpcn.cpp` signs i
 **Ask first.** Neither the public RPCN server nor a public game server was tried, and nobody who runs one has been asked yet. RPCN's author gives no support for
 programs other than RPCS3.
 
+#
+
+## The server on this PC
+A package can carry a game server in `server/` (`Horizon/` and `SVO/`; `SERVER=` of `make_package.sh`). The normal package has none, and then the launcher does
+not offer it. With one, SERVER on the ONLINE page asks: ANOTHER ADDRESS or HOST ON THIS PC (`online_server` in k2xpc.cfg: `address` or `host`). Nothing is chosen
+at first, and the server never starts unless the player chose to host and ONLINE PLAY is on. It has no window, listens on 127.0.0.1 only, and ends with the last
+K2XPC that uses it (`local_server.cpp`).
+
+SECOND PLAYER starts `K2XPC.exe --player 2 --play`. The built game, the update and the player's files are shared; settings, saves, log and the driver's cache are
+in `userdata/player2`. While two K2XPC run, a controller acts only on the one in front (`pad_mine`, input.cpp).
+
 ## The way into a match
 Ports are the server's: universe 10071, sign-in 10075, lobby 10078, matches 10073 (TCP) and 50000 up (UDP), address check 10070 (UDP), menus 10060
 (http) and 10061 (https).
@@ -63,6 +76,11 @@ Ports are the server's: universe 10071, sign-in 10075, lobby 10078, matches 1007
 - For the match the game takes UDP ports from 6000 to 6999, and gives up (network error 5015) when one is in use, as with two copies on one PC. `net.cpp` then
   gives it a free one. The game does not learn the other number, so this needs a server that answers to where a packet came from, as MultiServer3 does.
 - `game/tempgame.jsp` belongs to the statistics. Without it the game offers to play without them.
+- The game hands the players it met to the console's list (`sceNpBasicAddPlayersHistoryAsync`) and keeps the number of that request until it is told that it is
+  done. It does not leave the network while another player waits to be handed over. `net.cpp` answers with 0, "nothing pending". A number that was never
+  finished left some players at "DISCONNECTING FROM THE NETWORK..." or kept WARZONE from opening again.
+- When the host of a party leaves, the game waits 3 seconds and joins another player's. If the server went down in between, the party was gone and the game
+  read address 0 and closed. `game_fixes.cpp` (0x4B1118) leaves that step out when there is no party. Seen once in play; checked by calling the function without a party.
 
 ## The server
 Tried with [MultiServer3](https://github.com/GitHubProUser67/MultiServer3) (commit eec8fdc, 14 December 2026) on the same PC. As it is, it does not get
@@ -82,6 +100,8 @@ two players into a match. It needed these changes, which are not in this reposit
 And these settings. With the defaults the game stays at "LOGGING IN...":
 
 - `static/svo.json`: `https_bypass` false and `certificate_hashing_algorithm` `SHA1`. Each was tried without the other; both are needed.
+- `static/MultiServerLibrary.json` of both servers: the address given to the players (`fallback_server_ip`), with `enable_server_ip_auto_negotiation` and
+  `use_public_ip` false.
 - Only for a server in a container on the same PC: `NATIp` in `static/medius.json` must be a name that has no IPv6 address. With 127.0.0.1 the server finds
   `::1` first and the game is told 0.0.0.1.
 
@@ -97,7 +117,6 @@ These three also apply with online play off:
 `rpcn` checks the sign-in and needs an RPCN server with a test account: `KZ_TEST_RPCN="host user password"`. `KZ_NET_BUSY=1` makes the game find its ports in use.
 
 ## Missing
-- Once in 14 times a player whose match server went down stayed at "DISCONNECTING FROM THE NETWORK..." for good. It did not happen again and the cause is not known.
 - The consent of the people who run public servers, and a try with one (see "Sign-in").
 - The changes to the server, published where its players can use them.
 - The statistics (`game/tempgame.jsp`).

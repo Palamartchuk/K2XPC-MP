@@ -62,6 +62,7 @@ enum : u32 { T_ALREADY_INIT = 0x80022901, T_NOT_INIT = 0x80022902, T_NOT_REGISTE
 static std::mutex lock; static bool on; static u32 next_id = 1; struct Ctx { std::string set; bool ready = false; TrophyStore store; }; static std::map<u32, Ctx> ctxs; static std::map<u32, bool> handles; // handle -> aborted
 static std::mutex note_lock; static std::deque<TrophyNotice> notes;
 static std::condition_variable note_cv;
+void notice_online(const char* text) { static u64 last = 0; const u64 t = GetTickCount64(); std::lock_guard g(note_lock); if (last && t - last < 6000) return; last = t; notes.push_back({ -1, 'N', text, "", {} }); note_cv.notify_one(); } // pressed again while it is there: once
 bool trophy_wait_notice(TrophyNotice& o, unsigned ms) { std::unique_lock g(note_lock); if (!note_cv.wait_for(g, std::chrono::milliseconds(ms), [] { return !notes.empty(); })) return false; o = std::move(notes.front()); notes.pop_front(); return true; }
 bool trophy_take_notice(TrophyNotice& o) { std::lock_guard g(note_lock); if (notes.empty()) return false; o = std::move(notes.front()); notes.pop_front(); return true; }
 // Where the sets lie: update 1.29 brings its own (84 trophies with those of the map packs, the disc's has 52), and the console takes that one. The numbers are the same, so progress carries over.

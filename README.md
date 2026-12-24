@@ -2,7 +2,7 @@
 
 > **This is a fork of [dodoflump/K2XPC](https://github.com/dodoflump/K2XPC)** that works on online multiplayer. It is an experiment for developers: two copies
 > of the game have played in one Warzone match, on one PC, against a modified test server. There is no public server to join and no
-> download here. What works, what doesn't and how it was tried: [docs/ONLINE.md](docs/ONLINE.md).
+> download here. What works, what doesn't and how it was tried: [docs/ONLINE.md](docs/ONLINE.md). Step by step: [docs/ONLINE-SETUP.md](docs/ONLINE-SETUP.md).
 >
 > **To play the campaign or Skirmish, get the original [K2XPC](https://github.com/dodoflump/K2XPC/releases/latest).** Everything below is its README, and all of that
 > work is dodoflump's.

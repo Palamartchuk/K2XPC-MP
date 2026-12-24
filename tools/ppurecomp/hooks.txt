@@ -32,3 +32,4 @@ C49B0 hints: the words, before they are laid out
 66F688 a view: matrices and planes of a frustum (aspect.cpp)
 27FB88 HUD: draws it (aspect.cpp)
 2D93B8 script: is the joystick idle (the palace courtyard starts when it is not)
+4B1118 online: leaves the party and joins another player's (game_fixes.cpp)

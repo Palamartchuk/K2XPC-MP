@@ -113,6 +113,7 @@ the log went to `userdata/k2xpc.log`, the first launch built the game code and s
     sdk/shaders/pipelines.k2x     tools/shaders/prepare.py, extract.py, sho.py    tools/psarc/psarc.py
     toolchain/python/             Python's embeddable package, whole (python.exe, python312.zip, its modules, LICENSE.txt)
     THIRD_PARTY.txt               what of others is included, and where its licence is
+    server/                       only with SERVER=folder: the game server for online play on this PC (ONLINE.md)
     game/                         written on first launch
 
 173 MB as shipped, about 300 MB after the first launch (the game module, the program pack and the driver's cache). The install folder
