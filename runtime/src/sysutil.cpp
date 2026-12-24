@@ -4,6 +4,7 @@
 #include "services.h"
 #include "sysutil.h"
 #include "dialogs.h"
+#include "net.h"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -51,6 +52,7 @@ HLE(cellSysutilCheckCallback) {
         { std::lock_guard g(lock); if (queue.empty()) break; p = queue.front(); queue.pop_front(); for (int i = 0; i < 4; i++) { fn[i] = callbacks[i].fn; arg[i] = callbacks[i].arg; } }
         GuestFrame f(ctx, 16); kz_log("system event %llX", p.status); for (int i = 0; i < 4; i++) if (fn[i]) guest_fn(ctx, fn[i], p.status, p.param, (u64)arg[i]);
     }
+    net_callbacks(ctx);
     RET(OK);
 }
 // Music from the console's own menu has no counterpart here: other Windows programs play next to the game whatever it asks for.

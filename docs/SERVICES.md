@@ -11,6 +11,7 @@ the engine's own code; the addresses are in the comments of each file. "From mem
 | `trophy_store.h`, `trophy.*` | definitions, local progress, notices; sceNpTrophy |
 | `sysutil.*` | system events, on-screen keyboard, libc heaps, cellRtc, brightness, console id |
 | `offline.cpp` | network, PSN, browser, microphone, voice chat, keyboard, mouse |
+| `net.*` | experimental online play, off unless `KZ_NET` is set (ONLINE.md) |
 | `fiber.cpp` | host stacks for the engine's own cooperative threads |
 | `dialogs.*` | native text field and "choose a save to delete" |
 

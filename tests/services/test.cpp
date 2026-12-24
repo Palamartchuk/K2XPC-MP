@@ -293,13 +293,80 @@ static void test_fibers() {
 }
 
 static const char* only;
+// Online play against sockets of this process; only with "net" as the test's name, because the runtime decides once whether it is offline
+static u32 guest_to(u32 ip, u16 port) { u32 a = galloc(16); st8(P(a), 16); st8(P(a + 1), 2); st16(P(a + 2), port); st32(P(a + 4), ip); return a; }
+static void test_net() {
+    const u32 v = galloc(4), a = galloc(16), al = galloc(4), buf = galloc(4096), rd = galloc(128), wr = galloc(128), tv = galloc(16);
+    auto err = [] { return ld32(P(lib("_sys_net_errno_loc"))); };
+    auto opt = [&](u32 s, u32 l, u32 o, u32 x) { st32(P(v), x); return lib("setsockopt", s, l, o, v, 4); };
+    auto wait = [&](u32 s, bool write, u32 ms) {
+        memset(P(rd), 0, 128); memset(P(wr), 0, 128); st32(P((write ? wr : rd) + (s >> 5) * 4), 1u << (s & 31));
+        st64(P(tv), ms / 1000); st64(P(tv + 8), ms % 1000 * 1000); return lib("socketselect", s + 1, rd, wr, 0, tv);
+    };
+    CHECK(!lib("cellNetCtlInit")); CHECK(!lib("cellNetCtlGetState", v) && ld32(P(v)) == 3); CHECK(!lib("cellNetCtlGetInfo", 19, buf));
+    const u32 dns = lib("inet_addr", buf); CHECK(dns == 0xC0000235, "%s", (char*)P(buf));
+    // TCP: listen, a connection that does not block, data both ways, the end of it
+    const u32 l = lib("socket", 2, 1, 0); CHECK((s32)l > 0); CHECK(!lib("bind", l, guest_to(0, 0), 16)); CHECK(!lib("listen", l, 4));
+    CHECK(!lib("getsockname", l, a, al)); const u16 port = ld16(P(a + 2));
+    CHECK(port && ld8(P(a)) == 16 && ld8(P(a + 1)) == 2 && ld32(P(al)) == 16);
+    const u32 c = lib("socket", 2, 1, 0); CHECK(!opt(c, 0xFFFF, 0x1100, 1)); CHECK(!opt(c, 6, 1, 1));
+    CHECK(lib("recv", c, buf, 10, 0) == ~0u && err() == 57, "not connected: %u", err());
+    CHECK(lib("connect", c, guest_to(0x7F000001, port), 16) == ~0u && err() == 36, "in progress: %u", err());
+    CHECK(wait(c, true, 2000) == 1); const u32 d = lib("accept", l, a, al); CHECK((s32)d > 0 && ld32(P(a + 4)) == 0x7F000001);
+    CHECK(lib("recv", c, buf, 10, 0) == ~0u && err() == 35, "nothing yet: %u", err()); CHECK(wait(c, false, 30) == 0 && !ld32(P(rd)));
+    strcpy((char*)P(buf), "killzone"); CHECK(lib("send", d, buf, 9, 0) == 9);
+    CHECK(wait(c, false, 2000) == 1 && ld32(P(rd + (c >> 5) * 4)) == 1u << (c & 31)); memset(P(buf), 0, 16);
+    CHECK(lib("recv", c, buf, 4096, 0) == 9 && !strcmp((char*)P(buf), "killzone")); CHECK(!lib("socketclose", d));
+    CHECK(wait(c, false, 2000) == 1); CHECK(lib("recv", c, buf, 10, 0) == 0, "the other side closed"); CHECK(!lib("socketclose", c));
+    CHECK(!lib("socketclose", l)); CHECK(lib("socketclose", l) == ~0u && err() == 9);
+    // nobody listens there any more: BSD shows a failed connection as writable
+    const u32 r = lib("socket", 2, 1, 0); opt(r, 0xFFFF, 0x1100, 1); lib("connect", r, guest_to(0x7F000001, port), 16);
+    CHECK(wait(r, true, 5000) == 1); CHECK(lib("send", r, buf, 1, 0) == ~0u); lib("socketclose", r);
+    // UDP, and a name asked of the console's DNS server the way the Medius library does it
+    const u32 u = lib("socket", 2, 2, 0), w = lib("socket", 2, 2, 0); CHECK(!lib("bind", u, guest_to(0, 0), 16));
+    lib("getsockname", u, a, al); const u32 to = guest_to(0x7F000001, ld16(P(a + 2))); CHECK(lib("sendto", w, buf, 100, 0, to, 16) == 100);
+    CHECK(wait(u, false, 2000) == 1); st32(P(al), 16);
+    CHECK(lib("recvfrom", u, buf, 40, 0, a, al) == 40, "a datagram is cut to the buffer");
+    auto ask = [&](const char* host) { // the address, 0 for "no such name"
+        u8* q = P(buf); memset(q, 0, 512); q[0] = 0x12; q[1] = 0x34; q[2] = 1; q[5] = 1; u32 n = 12;
+        for (const char* s = host; *s;) {
+            const char* e = strchr(s, '.'); if (!e) e = s + strlen(s);
+            q[n++] = (u8)(e - s); memcpy(q + n, s, e - s); n += (u32)(e - s); s = *e ? e + 1 : e;
+        }
+        n++; q[n + 1] = 1; q[n + 3] = 1; n += 4;
+        CHECK(lib("sendto", w, buf, n, 0, guest_to(dns, 53), 16) == n); CHECK(wait(w, false, 2000) == 1);
+        const u32 g = lib("recvfrom", w, buf, 512, 0, a, al);
+        CHECK(ld32(P(a + 4)) == dns && ld16(P(a + 2)) == 53 && q[0] == 0x12 && q[1] == 0x34, "the answer comes from who was asked");
+        return q[7] ? ld32(q + g - 4) : (q[3] & 15) == 3 ? 0u : ~0u;
+    };
+    CHECK(ask("killzoneps3.online.scee.com") == 0x7F000001); CHECK(ask("example.com") == 0, "other names are not looked up"); CHECK(ask("notscee.com") == 0);
+    CHECK(lib("sendto", w, buf, 4, 0, guest_to(0x08080808, 53), 16) == ~0u && err() == 51, "nothing leaves the local network");
+    const u32 t = lib("socket", 2, 1, 0); CHECK(lib("connect", t, guest_to(0x01010101, 80), 16) == ~0u && err() == 51);
+    lib("socketclose", t); lib("socketclose", u); lib("socketclose", w);
+    const u32 h = lib("gethostbyname", gstr("killzoneps3.online.scee.com"));
+    CHECK(h && ld32(P(h + 12)) == 4 && ld32(P(ld32(P(ld32(P(h + 16)))))) == 0x7F000001); CHECK(!lib("gethostbyname", gstr("example.com")));
+    // signing in: the ticket arrives as event 255 on the game's thread
+    u32 size = 0;
+    CHECK(!lib("sceNpManagerRegisterCallback", callback<5>([&](PPUContext& ctx) -> u64 { CHECK(ARG(0) == 255 && ARG(2) == 0x77); size = ARG(1); return 0; }), 0x77));
+    st16(P(v), 2); st16(P(v + 2), 1);
+    CHECK(!lib("sceNpManagerRequestTicket2", 0, v, gstr("EP9000-BCES00081_00"), 0, 0, 0, 0)); CHECK(!size); lib("cellSysutilCheckCallback");
+    CHECK(size > 0); st32(P(al), 0); CHECK(!lib("sceNpManagerGetTicket", 0, al) && ld32(P(al)) == size);
+    CHECK(!lib("sceNpManagerGetTicket", buf, al)); CHECK(size == 8u + ld16(P(buf + 6)), "the length in its header");
+    CHECK(ld16(P(buf)) == 0x2101, "%04X", ld16(P(buf))); CHECK(ld16(P(buf + 8)) == 0x3000);
+    CHECK(!lib("sceNpManagerGetNpId", a) && !strcmp((char*)P(a), "Tester_1"));
+}
 static PPU_FUNC(everything) {
-    struct { const char* name; void (*fn)(); } tests[] = { { "store", test_store }, { "savedata", test_savedata }, { "mix", test_mix }, { "clock", test_clock }, { "ring", test_ring }, { "ac3", test_ac3 }, { "video", test_video }, { "trophies", test_trophies }, { "system", test_system }, { "fibers", test_fibers } };
-    for (auto& t : tests) { if (only && strcmp(only, t.name)) continue; int before = failures; double a = seconds(); printf("%s\n", t.name); t.fn(); printf("  %s, %.1f s\n", failures == before ? "ok" : "FAILED", seconds() - a); }
+    struct { const char* name; void (*fn)(); } tests[] = { { "net", test_net }, { "store", test_store }, { "savedata", test_savedata }, { "mix", test_mix }, { "clock", test_clock }, { "ring", test_ring }, { "ac3", test_ac3 }, { "video", test_video }, { "trophies", test_trophies }, { "system", test_system }, { "fibers", test_fibers } };
+    for (auto& t : tests) { if (only ? strcmp(only, t.name) != 0 : t.fn == test_net) continue; int before = failures; double a = seconds(); printf("%s\n", t.name); t.fn(); printf("  %s, %.1f s\n", failures == before ? "ok" : "FAILED", seconds() - a); }
     printf("%d checks, %d failed\n", checks.load(), failures.load()); fflush(stdout); TerminateProcess(GetCurrentProcess(), failures ? 1 : 0); ctx.r[3] = 0;
 }
 int main(int argc, char** argv) {
-    if (argc < 3) return 2; setvbuf(stdout, nullptr, _IONBF, 0); only = argc > 3 ? argv[3] : nullptr; mem_init(); fs::create_directories(argv[2]); fs_init(argv[1], argv[2]); mem_commit(0xE0000000, 0x40000);
+    if (argc < 3) return 2; setvbuf(stdout, nullptr, _IONBF, 0); only = argc > 3 ? argv[3] : nullptr;
+    if (only && !strcmp(only, "net")) {
+        fs::create_directories(argv[2]); const std::string c = std::string(argv[2]) + "/net.cfg"; FILE* f = fopen(c.c_str(), "w"); if (!f) return 2;
+        fputs("# test\nserver = 127.0.0.1\nname = Tester_1\n", f); fclose(f); _putenv_s("KZ_NET", c.c_str());
+    } else _putenv_s("KZ_NET", "");
+    mem_init(); fs::create_directories(argv[2]); fs_init(argv[1], argv[2]); mem_commit(0xE0000000, 0x40000);
     std::vector<u8> elf; if (!read_file(argv[1], elf)) return 2; u64 ph = ld64(&elf[32]); // the engine's data, for the tests that run its code
     for (u32 i = 0, n = ld16(&elf[56]); i < n; i++) { u8* p = &elf[ph + i * 56]; u32 va = (u32)ld64(p + 16), msz = (u32)ld64(p + 40); if (ld32(p) == 1 && msz) { mem_commit(va, msz); memcpy(P(va), &elf[ld64(p + 8)], (u32)ld64(p + 32)); } }
     if (const char* e = kz_game_attach(nullptr)) { printf("%s\n", e); return 2; } // the game code is linked in

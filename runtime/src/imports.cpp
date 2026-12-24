@@ -1,4 +1,5 @@
 // Native replacements for lv2 system calls and sysPrxForUser. Anything absent here stops the program with its name.
+#include "net.h"
 #include "runtime.h"
 #include "hle.h"
 #include "spu.h"
@@ -260,6 +261,7 @@ static void cellSysmoduleIsLoaded(PPUContext& ctx, u8*) { std::lock_guard g(mod_
 static std::unordered_map<std::string_view, ImportFn>& registry() { static std::unordered_map<std::string_view, ImportFn> m; return m; }
 void import_register(const char* name, ImportFn fn) { if (!registry().emplace(name, fn).second) kz_fatal(nullptr, "%s is defined twice", name); }
 ImportFn import_lookup(const char* name) {
+    if (ImportFn f = net_lookup(name)) return f;
     if (auto r = registry().find(name); r != registry().end()) return r->second;
 #define E(n) { #n, n }
     static const std::unordered_map<std::string_view, ImportFn> m = {
