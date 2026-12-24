@@ -4,7 +4,7 @@
 // documented error for that state. No function in this file opens a socket or contacts anything.
 #include "services.h"
 #include "sysutil.h"
-#include "trophy.h"
+#include "gpu/notice.h"
 #include <atomic>
 #include <map>
 #include <mutex>
@@ -25,7 +25,7 @@ HLE(cellNetCtlAddHandler) { std::lock_guard g(lock); if (!ctl_on) RET(0x80130101
 HLE(cellNetCtlDelHandler) { std::lock_guard g(lock); RET(handlers.erase(A32(0)) ? OK : 0x80130104); }
 // The sign-in dialog. With no network the console tells the player so and closes: loaded, finished, and after the unload the result "cancelled".
 static std::atomic<int> dialog{ 0 };
-HLE(cellNetCtlNetStartDialogLoadAsync) { if (dialog.exchange(1)) RET(0x80130193); kz_log("offline: the game asked to go online"); notice_online("ONLINE IS OFF: TURN IT ON IN THE LAUNCHER"); sysutil_event(0x0801, 0); sysutil_event(0x0802, 0); RET(OK); }
+HLE(cellNetCtlNetStartDialogLoadAsync) { if (dialog.exchange(1)) RET(0x80130193); kz_log("offline: the game asked to go online"); rsx::notice_online("ONLINE IS OFF: TURN IT ON IN THE LAUNCHER"); sysutil_event(0x0801, 0); sysutil_event(0x0802, 0); RET(OK); }
 HLE(cellNetCtlNetStartDialogUnloadAsync) { if (!dialog.exchange(0)) RET(0x80130192); u32 o = A32(0); if (o) st32(P(o + 4), 0x80130190); sysutil_event(0x0803, 0); RET(OK); } // {u32 size, s32 result}
 
 // ---- sockets. They can be created and configured, but no packet leaves or arrives.
