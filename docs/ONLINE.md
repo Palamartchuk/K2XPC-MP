@@ -10,12 +10,15 @@ Tried on 23 December 2026: two copies on one PC in one Warzone match on Pyrrhus 
 propaganda speaker, and the other saw its marker turn red and move with the carrier. On 24 December one of them shot the other, one left the running match and
 came back, and a match went to its end and on to the next. Not tried: two PCs, more than two players.
 
+25 December 2026, two copies of the package on one PC, everything through the launcher: one hosted and made an invitation for four players, the other opened it. WARZONE listed
+three servers: one that did not answer, one without a tunnel and the host's behind its tunnel; the player went from one to the next. A match with a password refused a wrong one and let the right one in.
+
 Mouse and keyboard, 24 December 2026: one of the two players used only these, from the title screen to walking, aiming and shooting in the match
 (`KZ_KBM_LIVE`, INPUT.md). The list of matches was tried with three of them, two made by a test client.
 
 With RPCN accounts, 24 December 2026: both players signed in at an RPCN server on the same PC, the game server checked their tickets, and they met in one match.
 
-**It is not ready for players.** It was only tried with a modified game server and an RPCN server of our own, both on the same PC.
+**It is not proven for players.** It was only tried with a modified game server and an RPCN server of our own, on one PC, never over the internet.
 
 ## Settings
 The launcher's ONLINE page (`launcher_online.cpp`) lists the servers the player has added, this PC first if it hosts. PLAY uses the marked one. The other

@@ -69,6 +69,9 @@ PLAYERS removes or bans somebody at once.
 
 Keep a copy of server\data (statistics), server\Horizon\static\players.json (players), server\access.json (invitations) and
 server\SVO\static\SSL (your server's identity: private, give it to nobody). With another identity all invitations are lost.
+
+A newer version of K2XPC-MP: close K2XPC, copy its files over this folder. It has none of the four above, so they stay as they are.
+Players have to change to the newer version too.
 EOT
 fi
 cp -r "$TC/llvm/." "$O/toolchain/llvm/"; mkdir -p "$O/toolchain/python"; cp -r "$TC/python/." "$O/toolchain/python/"
@@ -115,7 +118,7 @@ missing it opens the launcher instead. Keep it in this folder; a shortcut to it 
 Online: this is K2XPC-MP, K2XPC with online play. It is off until you turn it on: press ONLINE in the launcher. OPEN INVITATION takes the
 .k2invite file a friend sent you; HOST ON THIS PC runs the server here, if this package has it. Then PLAY, and WARZONE in the game.
 
-Updates: K2XPC-MP does not update itself, and does not install the releases of the original K2XPC over itself.
+Updates: copy a newer K2XPC-MP over this folder, with K2XPC closed. K2XPC-MP does not update itself, and does not install the releases of the original K2XPC over itself.
 
 LANGUAGE is in the main menu under PC SETTINGS: 16 languages; French, Italian, German, Spanish, Polish and Russian also have voices.
 Settings are in the game: PC SETTINGS in the main menu, and PC DISPLAY, GRAPHICS, MOUSE AND KEYBOARD, CONTROLLER and CHEATS under
