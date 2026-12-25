@@ -43,7 +43,11 @@ For a report, attach `userdata/k2xpc.log`, of the second player `userdata/player
 ## Building it
 Build K2XPC ([BUILD.md](BUILD.md)), then run `tools/package/get_toolchain.sh` and `tools/package/make_package.sh`. The package is in `build/package/K2XPC`, without a server.
 
-To add the server for this PC, which is optional and needs changes to MultiServer3 that are not published yet:
-1. Publish Horizon and SVO of MultiServer3 (commit `eec8fdc`) with the changes in [ONLINE.md](ONLINE.md#the-server) into a folder: `Horizon/`, `SVO/`,
-   `LICENSE`, and the changes as `killzone2.patch`.
-2. `SERVER=that/folder bash tools/package/make_package.sh`.
+To add the server for this PC, which is optional (it is a separate program under the GPL, from a repository of its own):
+1. `python tools/package/server/server_release.py build REPO COMMIT build/server` builds it from a commit of the server's repository, never from changed files.
+2. `python tools/package/server/server_release.py release REPO build/server build/release` makes two archives: the programs with their notices, and exactly their source.
+   Give out both, side by side.
+3. Unpack the first one and give its folder to the package: `SERVER=folder tools/package/make_package.sh`.
+
+The scripts stop on private keys, logs, databases, addresses other than 127.0.0.1, libraries without a licence text, and names or folders of your PC.
+`tools/package/package_check.py FOLDER` runs the same check on any folder, `tests/package/test_release.py` tests the checks.

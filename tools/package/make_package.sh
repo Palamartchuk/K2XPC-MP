@@ -2,7 +2,9 @@
 # make_package.sh [BUILD] [OUT]: lays out K2XPC as a player gets it, from a package build (default build/pkg, configured with
 # -DK2XPC_PACKAGE=ON, made here when missing) into OUT (default build/package/K2XPC).
 # No game data and no generated code goes in: the game module is built from the player's EBOOT on first launch.
-# SERVER=folder: also takes the game server for online play on this PC (docs/ONLINE.md), as server/ (Horizon/ and SVO/). It is not part of this repository.
+# SERVER=folder: also takes the game server for online play on this PC (docs/ONLINE.md), as server/ (Horizon/ and SVO/). It is not part of this repository: the
+# folder is the unpacked archive of tools/package/server/server_release.py. Anything else is refused: a server that has run has keys, logs and players in it.
+# At the end package_check.py looks through all of it for keys, logs, game files and names or folders of this PC, and the script fails when it finds any.
 # The toolchain comes from build/toolchain (tools/package/get_toolchain.sh): clang-cl and lld-link of the LLVM project's 19.1.5 release
 # (the version of Visual Studio's, so that the game code compiles as in development) and Python's 3.12.10 embeddable package.
 cd "$(dirname "$0")/../.."; B=${1:-build/pkg}; O=${2:-build/package/K2XPC}
@@ -39,17 +41,7 @@ cp build/tools/ppurecomp.exe tools/ppurecomp/hooks.txt "$O/tools/"
 cp tools/spurecomp/spurecomp.py tools/spurecomp/regflow.py tools/spurecomp/floatrun.py tools/spurecomp/spu_isa.py tools/spurecomp/programs.py tools/spurecomp/analyze.py "$O/tools/spurecomp/"
 cp runtime/game/shaders/pipelines.k2x "$O/sdk/shaders/"     # render states and program hashes: tools/shaders/pipeline_list.py
 cp tools/shaders/prepare.py tools/shaders/extract.py tools/shaders/sho.py "$O/tools/shaders/"; cp tools/psarc/psarc.py "$O/tools/psarc/"; cp tools/versions/pspatch.py "$O/tools/versions/"
-if [ -n "$SERVER" ]; then
-  for f in Horizon/Horizon.exe SVO/SVO.exe; do [ -f "$SERVER/$f" ] || { echo "SERVER: $SERVER/$f is missing"; exit 1; }; done
-  L=$(ls "$SERVER"/LICENSE* "$SERVER"/COPYING* 2>/dev/null | head -1); [ -n "$L" ] || { echo "SERVER: its license text (GPLv3) is missing"; exit 1; }
-  mkdir -p "$O/server"; cp -r "$SERVER/." "$O/server/"
-  [ -f "$O/server/README.txt" ] || cat > "$O/server/README.txt" <<'EOT'
-The game server for online play on this PC: Horizon and SVO of MultiServer3, changed for Killzone 2. K2XPC starts and stops it.
-It is a separate program under the GNU General Public License, version 3: see LICENSE in this folder.
-Source: https://github.com/GitHubProUser67/MultiServer3, commit eec8fdc, and the changes in killzone2.patch in this folder.
-EOT
-  ls "$O/server/"*.patch >/dev/null 2>&1 || { echo "SERVER: the changes to its source (killzone2.patch) are missing"; exit 1; }
-fi
+if [ -n "$SERVER" ]; then "$TC/python/python" -B tools/package/server/server_release.py lay "$SERVER" "$O/server" || exit 1; fi
 cp -r "$TC/llvm/." "$O/toolchain/llvm/"; mkdir -p "$O/toolchain/python"; cp -r "$TC/python/." "$O/toolchain/python/"
 cat > "$O/THIRD_PARTY.txt" <<'EOT'
 K2XPC includes these programs of others, unchanged, to build the game on this PC from your own copy:
@@ -106,4 +98,5 @@ PS3 controller: plug it in with its USB cable (no Bluetooth) and press SET UP PS
 port. It then uses WinUSB, a driver that is part of Windows, and other programs cannot use it. To undo it: Device Manager, uninstall
 "PLAYSTATION(R)3 Controller", plug it in again.
 EOT
+"$TC/python/python" -B tools/package/package_check.py "$O" || { echo "NOT to be given out as it is"; exit 1; }
 du -sh "$O" | cut -f1
