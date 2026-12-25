@@ -56,9 +56,9 @@ static u32 address(Place& p) { // of a server. A name is looked up at the start;
     const bool named = !p.s.host.empty(); if (const std::string wrong = net_resolve(p.s); !wrong.empty()) { kz_log("net: %s", wrong.c_str()); p.again = GetTickCount64() + 5000; return 0; }
     if (sealed_only(p) && !net_local(p.s.server)) { kz_log("net: %s is outside the local network and has no encrypted connection: the game does not go there", p.s.server_name.empty() ? net_server_text(p.s).c_str() : p.s.server_name.c_str()); p.again = GetTickCount64() + 60000; if (named) p.s.server = 0; return 0; }
     if (named) kz_log("net: the server %s is %s", p.s.host.c_str(), net_ip_text(p.s.server).c_str()); return p.ip = p.s.server; }
-static u32 server() { Place* p = here; return p ? address(*p) : 0; }
-static Place* server_of(u32 ip) { Place* p = here; return p && ip && ip == address(*p) ? p : nullptr; } // whose address it is; null: nobody's of ours
-static bool on_this_pc() { auto is = [](Place& p) { return p.tunnel || p.ip >> 24 == 127; }; if (Place* p = here) return address(*p), is(*p); for (auto& p : places) if (!is(*p)) return false; return true; } // nothing outside is needed
+static u32 server() { Place* p = here; return p ? p->ip.load() : 0; } // never waits: only the name service does (resolve)
+static Place* server_of(u32 ip) { Place* p = here; return p && ip && ip == p->ip ? p : nullptr; } // whose address it is; null: nobody's of ours
+static bool on_this_pc() { auto is = [](Place& p) { return p.tunnel || p.ip >> 24 == 127; }; if (Place* p = here) return is(*p); for (auto& p : places) if (!is(*p)) return false; return true; } // nothing outside is needed
 static bool allowed(u32 ip) { Place* p = here; return ip && !(p && p->tunnel) && (ip == server() || net_local(ip)); }
 static void load() {
     const wchar_t* path = _wgetenv(L"KZ_NET"); if (!path || !*path) return;
@@ -138,7 +138,7 @@ NET(cellNetCtlNetStartDialogUnloadAsync) { if (!dialog.exchange(0)) RET(0x801301
 static bool ends(const std::string& s, const char* e) { const size_t n = strlen(e); return s.size() >= n && !_stricmp(s.c_str() + s.size() - n, e) && (s.size() == n || s[s.size() - n - 1] == '.'); }
 static bool resolve(const std::string& host, u32& ip) {
     if (net_ip(host, ip)) return true;
-    for (const char* e : { "scee.com", "scea.com", "sce.com", "playstation.net" }) if (ends(host, e)) { ip = server(); if (!ip) return false; kz_log("net: %s -> %s", host.c_str(), net_ip_text(ip).c_str()); return true; }
+    for (const char* e : { "scee.com", "scea.com", "sce.com", "playstation.net" }) if (ends(host, e)) { Place* p = here; ip = p ? address(*p) : 0; if (!ip) return false; kz_log("net: %s -> %s", host.c_str(), net_ip_text(ip).c_str()); return true; }
     kz_log("net: %s is not one of the game's servers: not looked up", host.c_str()); return false;
 }
 // The Medius library asks a DNS server itself, over UDP. This answers it: one question of type A, one address.
@@ -206,13 +206,14 @@ static void guest_addr(u32 a, u32 len, const sockaddr_in& h) {
     else if (ip == server()) { std::lock_guard g(who_lock); if (auto i = led.find(port); i != led.end()) ip = i->second; }
     memset(P(a), 0, 16); st8(P(a), 16); st8(P(a + 1), 2); st16(P(a + 2), port); st32(P(a + 4), ip); if (len) st32(P(len), 16); }
 static bool route(const Sock& k, sockaddr_in& h) {
-    u32 ip = ntohl(h.sin_addr.s_addr);
+    const u32 ip = ntohl(h.sin_addr.s_addr);
     if (ip == DNS_IP) { h.sin_addr.s_addr = htonl(INADDR_LOOPBACK); h.sin_port = htons(dns_port()); return true; }
     const u32 to = server(); const u16 port = ntohs(h.sin_port);
-    if (to && ip != to) for (auto& p : places) if (p.get() != here && p->ip == ip) { ip = to; h.sin_addr.s_addr = htonl(to); break; } // the game remembers names, also those of the server it was at before
-    if (Place* p = here; p && p->tunnel && (server_of(ip) || ip >> 24 == 127)) { // 127: what a server behind a tunnel tells as its address
-        if (k.connecting) { h.sin_addr.s_addr = htonl(INADDR_LOOPBACK); return true; } { std::lock_guard g(who_lock); if (ip == to) led.erase(port); else led[port] = ip; }
+    bool before = false; if (to && ip != to) for (auto& p : places) before |= p.get() != here && p->ip == ip; // the game remembers names, also those of the server it was at before
+    if (Place* p = here; p && p->tunnel && (server_of(ip) || before || ip >> 24 == 127)) { // 127: what a server behind a tunnel tells as its address
+        if (k.connecting) { h.sin_addr.s_addr = htonl(INADDR_LOOPBACK); return true; } { std::lock_guard g(who_lock); if (ip == to || before) led.erase(port); else led[port] = ip; }
         return k.type == 1 ? tunnel_tcp(p->tunnel, k.s, port, &h) : tunnel_udp(p->tunnel, k.s, port, &h); }
+    if (before) { h.sin_addr.s_addr = htonl(to); return true; }
     if (to) { std::lock_guard g(who_lock); if (ip == to) { led.erase(port); return true; }
         if (ip && (ip == told_ip() || (to >> 24 == 127 && ip >> 24 != 127 && net_local(ip) && of_this_pc(ip)))) { led[port] = ip; h.sin_addr.s_addr = htonl(to); return true; } }
     if (allowed(ip)) { std::lock_guard g(who_lock); if (spoken.size() < 64) spoken.insert(ip); return true; }

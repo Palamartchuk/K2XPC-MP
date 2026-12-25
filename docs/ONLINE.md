@@ -98,6 +98,19 @@ the player's file (`sub_004B1EC8` in `net.cpp`), so no server is asked and none 
 - A server outside the local network is used only with an encrypted connection (`tunnel`).
 - The player's key and name are the same everywhere. Each server gets only signed tickets, never the key.
 - A file that is damaged or from a newer version is not overwritten. Entries it does not know are kept.
+- The game asks for its ticket before the page opens. At the choice K2XPC replaces it with one for the server chosen (`renew_ticket` in `net.cpp`).
+- A server that is off, does not answer or has an unknown name ends in the game's error page ("DISCONNECTED FROM THE NETWORK", code -10 or 4002). From there
+  WARZONE shows the list again, and another server can be chosen. One that does not answer at all takes longest, as Windows waits for it.
+- `campaign/syncstatistics.jsp` always takes the first server of the list. This was read in the page, not tried.
+
+### Private matches
+CREATE GAME has a password under OPTIONS. The search shows such a match with a padlock, and the server compares the password when a player joins.
+
+- With a wrong one the game says "THE PASSWORD IS INVALID." and the player stays in the search. For that the server's refusal must have its full length:
+  the game drops a shorter one and reports a lost connection.
+- QUICK JOIN sends the word "password" as the password. The server refuses it like any other wrong one.
+- The keys of the match's party do not open the match.
+- The server knows the password, so whoever runs the server can read it.
 
 ### Who may send
 Datagrams are given to the game only when they come from the server, from 127.0.0.1, or from an address the game has written to. Others are dropped, and `select`
