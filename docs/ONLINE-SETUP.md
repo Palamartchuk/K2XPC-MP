@@ -36,7 +36,11 @@ One player chooses CREATE GAME, the other JOIN GAME. Both set their status to re
 
 **Private match:** CREATE GAME, OPTIONS, Password. The match is in the list with a padlock; the others need the password.
 
-**Friends:** ONLINE, FRIENDS in the launcher. Add a name, or a player you met. In the game JOIN GAME, FRIENDS shows the matches they are in.
+**Friends:** ONLINE, FRIENDS in the launcher. Add a name, or a player you met. In the game WARZONE, JOIN GAME, JOIN FRIEND shows the matches they are in.
+
+**Bots:** CREATE GAME, OPTIONS, ADD AI BOTS. The game then makes the match unranked: others find it only with RANKED MATCH set to NO in JOIN GAME.
+
+**Statistics:** points, rank, ribbons and the rankings are kept on each server, in its folder `server/data`. Another server starts you from zero.
 
 ## If it does not work
 

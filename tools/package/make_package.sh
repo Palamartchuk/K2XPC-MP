@@ -66,6 +66,9 @@ K2XPC changes neither Windows' firewall nor the router. Undo both when you no lo
 
 The connection is encrypted. You, as the host, see the players' internet addresses, and they see yours.
 PLAYERS removes or bans somebody at once.
+
+Keep a copy of server\data (statistics), server\Horizon\static\players.json (players), server\access.json (invitations) and
+server\SVO\static\SSL (your server's identity: private, give it to nobody). With another identity all invitations are lost.
 EOT
 fi
 cp -r "$TC/llvm/." "$O/toolchain/llvm/"; mkdir -p "$O/toolchain/python"; cp -r "$TC/python/." "$O/toolchain/python/"
