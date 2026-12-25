@@ -83,9 +83,10 @@ Put this folder somewhere you can write to (not Program Files).
 K2XPC Skip Launcher.exe starts the game straight away, without the launcher, once everything above is done. If something is
 missing it opens the launcher instead. Keep it in this folder; a shortcut to it can go anywhere.
 
-Updates: when it opens, the launcher asks GitHub whether there is a newer K2XPC. If there is, UPDATE TO ... appears at the top: press it and
-K2XPC downloads it, installs it, starts again and shows "what changed.txt". Your saves, settings and game files stay as they are. To switch
-the question off, add the line  update_check 0  to k2xpc.cfg. CHECK FOR UPDATES at the top asks at any time.
+Online: this is K2XPC-MP, K2XPC with online play. It is off until you turn it on: press ONLINE in the launcher. OPEN INVITATION takes the
+.k2invite file a friend sent you; HOST ON THIS PC runs the server here, if this package has it. Then PLAY, and WARZONE in the game.
+
+Updates: K2XPC-MP does not update itself, and does not install the releases of the original K2XPC over itself.
 
 LANGUAGE is in the main menu under PC SETTINGS: 16 languages; French, Italian, German, Spanish, Polish and Russian also have voices.
 Settings are in the game: PC SETTINGS in the main menu, and PC DISPLAY, GRAPHICS, MOUSE AND KEYBOARD, CONTROLLER and CHEATS under
