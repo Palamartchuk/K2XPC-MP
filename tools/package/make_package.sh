@@ -45,7 +45,7 @@ if [ -n "$SERVER" ]; then "$TC/python/python" -B tools/package/server/server_rel
   sed 's/$/\r/' > "$O/HOSTING.txt" <<'EOT'
 Hosting for other people with K2XPC-MP 0.1.0 (experimental)
 
-Read this first. It was tried on one PC only, never between two PCs or over the internet. You open a program on your PC to
+Read this first. It was tried by two players on one PC, never with players on two PCs or over the internet. You open a program on your PC to
 others: invite only people you trust, and close it again when you no longer need it.
 
 In the launcher: ONLINE, HOST ON THIS PC, WHO CAN JOIN. As long as it says "only this PC", nothing is open to the network.
@@ -134,7 +134,7 @@ K2XPC-MP 0.1.0 (experimental) - Killzone 2 on PC with online play, from your own
 Based on K2XPC 1.1.0 by dodoflump. Em portugues: LEIA-ME.txt
 
 READ THIS FIRST
-  - This is an experiment. Online play was tried on one PC only, never between two PCs or over the internet. Expect errors.
+  - This is an experiment. Online play was tried by two players on one PC, never with players on two PCs or over the internet. Expect errors.
   - Join only people you trust. Whoever runs a server sees your internet address, your name and what you do in the game.
   - There is no voice, no clans, no messages and no text chat in a match. Points and ranks are kept by each server for itself.
   - The logs and the folder userdata/bug_reports hold names and internet addresses. Look through them before you share them.
@@ -169,6 +169,8 @@ missing it opens the launcher instead. Keep it in this folder; a shortcut to it 
 Online: this is K2XPC-MP, K2XPC with online play. It is off until you turn it on: press ONLINE in the launcher. OPEN INVITATION takes the
 .k2invite file a friend sent you; HOST ON THIS PC runs the server here, if this package has it. Then PLAY, and WARZONE in the game
 (ZONA DE GUERRA in Portuguese). To host for other people, read HOSTING.txt, which is there when the server is. ONLINE, MORE, ADVANCED is for other servers.
+ESC, then ENTER, skips the opening film. JOIN FRIEND puts you in your friend's squad and team: to play against each other, leave the squad on
+the SQUADS page (key Z), then change sides under FACTIONS.
 
 Updates: copy a newer K2XPC-MP over this folder, with K2XPC closed. K2XPC-MP does not update itself, and does not install the releases of the original K2XPC over itself.
 

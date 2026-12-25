@@ -2,7 +2,7 @@
 
 You need your own copy of Killzone 2 with updates 1.28 and 1.29, set up as in the [README](../README.md#setup-on-windows).
 
-**This is an experiment.** It was tried with two copies on one PC, never between two PCs or over the internet. Join only people you trust. There is no voice, no clans, no messages and no text chat in a match.
+**This is an experiment.** It was tried with two copies of the game on one PC, with the server on that PC or on a second one at home. Never with players on two PCs, never over the internet. Join only people you trust. There is no voice, no clans, no messages and no text chat in a match.
 
 Online play is off until you choose a server: press ONLINE in the launcher. The first time it asks for your name, which the other players see.
 

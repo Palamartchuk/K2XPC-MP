@@ -2,7 +2,7 @@ K2XPC-MP 0.1.0 (experimental) - Killzone 2 no PC com jogo online
 Feito a partir do K2XPC 1.1.0, de dodoflump. Você precisa da sua própria cópia do jogo.
 
 LEIA ANTES
-  - É uma experiência. O online só foi testado em um único PC, com duas cópias do jogo. Nunca entre dois PCs nem pela internet.
+  - É uma experiência. O online foi testado com duas cópias do jogo no mesmo PC. Nunca com jogadores em dois PCs nem pela internet.
   - Jogue só com pessoas em quem você confia. Quem hospeda vê seu endereço de internet, seu nome e o que você faz no jogo.
     Quem entra no seu servidor fica sabendo o seu endereço de internet.
   - O programa não é assinado, e o Windows vai avisar. Confira o SHA-256 do arquivo que você baixou com o que a pessoa passou:
@@ -22,6 +22,7 @@ ENTRAR NO SERVIDOR DE UM AMIGO
   2. Aperte ONLINE, ABRIR CONVITE (OPEN INVITATION) e escolha o arquivo. Ou arraste o arquivo para a janela.
   3. Veja de quem é o servidor e aperte ENTRAR (JOIN). Escolha seu nome. Se já estiver em uso, escolha outro.
   4. Aperte JOGAR (PLAY). No jogo, escolha ZONA DE GUERRA (WARZONE).
+  Para pular o vídeo de abertura: ESC e depois ENTER.
   Um jogador cria a partida (CREATE GAME) e os outros entram (JOIN GAME). Todos marcam que estão prontos.
 
 HOSPEDAR
@@ -38,13 +39,15 @@ PARTIDA PRIVADA
 AMIGOS
   Aperte ONLINE, AMIGOS (FRIENDS) e adicione o nome. Os dois precisam adicionar um ao outro.
   No jogo: ZONA DE GUERRA (WARZONE), JOIN GAME, JOIN FRIEND mostra a partida do amigo.
+  Quem entra assim fica no mesmo esquadrão e no mesmo time do amigo. Para jogar um contra o outro, saia do esquadrão na página SQUADS
+  (tecla Z) e depois troque de time em FACTIONS.
 
 O QUE AINDA FALTA
   Não há voz, clãs, mensagens nem chat de texto na partida. Os pontos e a patente valem só no servidor em que você jogou.
   Algumas páginas do online aparecem em inglês.
 
 SE NÃO FUNCIONAR
-  "O anfitrião saiu ou o servidor está desligado": volte para ZONA DE GUERRA e tente de novo quando ele estiver ligado.
+  "Conexão perdida": o anfitrião saiu, o servidor está desligado ou a sua internet caiu. Volte para ZONA DE GUERRA e entre de novo.
   "Você não entrou": quem hospeda removeu ou baniu você, ou o convite acabou. Fale com essa pessoa.
 
 Killzone é uma marca da Sony Interactive Entertainment. Este é um projeto de fã, sem ligação com a Sony, a Guerrilla Games ou o autor

@@ -1,7 +1,7 @@
 <p align="center"><img src="assets/title.svg" alt="K2XPC: Killzone 2 on PC" width="760"></p>
 
 > **This is K2XPC-MP 0.1.0, an experimental fork of [dodoflump/K2XPC](https://github.com/dodoflump/K2XPC) 1.1.0 with online play.** One player runs the server on their PC
-> and sends the others an invitation; there is no public server. It was tried with two copies of the game on one PC, **never between two PCs or over the internet**.
+> and sends the others an invitation; there is no public server. It was tried with two copies of the game on one PC, with the server on that PC or on a second one at home. **Never with players on two PCs, never over the internet**.
 > Join only people you trust. No voice, clans, messages or text chat in a match. Step by step: [docs/ONLINE-SETUP.md](docs/ONLINE-SETUP.md). How it works, and what was tried:
 > [docs/ONLINE.md](docs/ONLINE.md).
 >
