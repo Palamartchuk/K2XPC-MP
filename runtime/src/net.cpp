@@ -446,23 +446,28 @@ NET(sceNpBasicAddBlockListEntry) { const std::string name = npid_name(A32(0)); c
 static void met(u32 a, u32 count) { for (u32 i = 0; i < std::min(count, 64u); i++) { const std::string name = npid_name(a + i * 36); if (name.empty() || name == cfg.name) continue; const std::string wrong = friends_met(fs_user_root(), name); SAY("met %s %s", name.c_str(), wrong.c_str()); } }
 NET(sceNpBasicAddPlayersHistory) { met(A32(0), 1); RET(OK); }
 NET(sceNpBasicAddPlayersHistoryAsync) { met(A32(0), A32(1)); if (A32(3)) st32(P(A(3)), 0); RET(OK); } // request number: 0, nothing pending. The game (0x4D0550) stays online until an event ends any other
+// The game sends a list only when it differs from the one sent before (0x4D2E68). One that is empty at the sign-in is not sent, its sender stays at "not sent yet" (0 at +4),
+// and then it never looks at the list again: the first friend or blocked player of an evening would not reach the server. 2 is "answered".
+static void empty_lists_sent() { for (auto [at, type] : { std::pair<u32, u32>{ 0xF21224, 0xFB0300 }, { 0xF21228, 0xFB02D8 } }) if (const u32 o = ld32(P(at)); o && ld32(P(o)) == type && !ld32(P(o + 4))) st32(P(o + 4), 2); }
 static void pals_callback(PPUContext& ctx) { // every two seconds; the handler only notes that there is an event, which the game then fetches
     u32 fn, arg, event; { std::lock_guard g(pals.lock); if (!pals.handler) return; if (GetTickCount64() >= pals.look) { pals.look = GetTickCount64() + 2000; pals_look(); } if (pals.events.empty()) return; fn = pals.handler; arg = pals.arg; event = pals.events.front(); }
     GuestFrame f(ctx, 16); guest_fn(ctx, fn, event, 0u, 0u, arg);
 }
 // A friend who plays: said once for each match, so that nobody has to look into JOIN FRIEND again and again. The game asks the server only while that page is
-// open, so this makes the same list as the page does (0x4B2308), reads it when the answer is there and deletes it; the game may have several at a time. Its owner, M,
+// open, so this makes the same list as the page does (0x4B2308), reads it when the answer is there and deletes it, never while the game has one (static 0xF20F84). Its owner, M,
 // is known from the object that sends the friends to the server (static 0xF21224, M at +12); static 0xF21220 is what M has at +252.
 static struct { u32 owner = 0, list = 0; ULONGLONG next = 0; std::set<std::pair<std::string, u32>> told; } watch;
 static bool in_match() { // there is a connection to the server's port for matches
     std::lock_guard g(lock); for (auto& [id, k] : socks) { sockaddr_in h{}; int l = sizeof h; if (k.type == 1 && !k.connecting && !getpeername(k.s, (sockaddr*)&h, &l) && ntohs(h.sin_port) == 10073) return true; } return false; }
 static u32 method(u32 object, u32 at) { return ld32(P(ld32(P(object)) + at)); }
 static void friends_playing(PPUContext& ctx) {
-    constexpr u32 SENDER = 0xF21224, NP = 0xF21220, OWNER_CLASS = 0xFAF948, COUNT = 0xEA1AB0, NAME = 0xEA1AD0, STATUS = 0xEA1AD8, GAME = 0xEA1AF0; enum { READY = 1, FAILED = 4, PLAYING = 2 };
+    constexpr u32 SENDER = 0xF21224, NP = 0xF21220, LIST = 0xF20F84, OWNER_CLASS = 0xFAF948, COUNT = 0xEA1AB0, NAME = 0xEA1AD0, STATUS = 0xEA1AD8, GAME = 0xEA1AF0; enum { READY = 1, FAILED = 4, PLAYING = 2 };
     if (const u32 o = ld32(P(SENDER))) if (const u32 m = ld32(P(o + 12)); m && ld32(P(m)) == OWNER_CLASS) watch.owner = m;
     const u32 m = watch.owner; if (!m) return; if (ld32(P(m)) != OWNER_CLASS || !ld32(P(NP)) || ld32(P(m + 252)) != ld32(P(NP))) { watch.owner = watch.list = 0; return; } // signed out: the lists are gone with it
+    const bool open = ld32(P(LIST)) != 0; if (!open) st64(P(m + 384), 0); // no waiting: the game asked once a minute or so, and JOIN FRIEND opened sooner stayed empty
     GuestFrame f(ctx, 16); auto state = [&](u32 o) { return (u32)guest_fn(ctx, method(o, 20), o); }; const ULONGLONG now = GetTickCount64();
-    if (!watch.list) { if (now < watch.next) return; watch.next = now + 30000; { std::lock_guard g(pals.lock); if (pals.f.friends.empty()) return; } if (in_match() || state(m) != READY) return; watch.list = (u32)guest_fn(ctx, method(m, 84), m); return; }
+    if (!watch.list) { if (now < watch.next || open) return; watch.next = now + 30000; { std::lock_guard g(pals.lock); if (pals.f.friends.empty()) return; } if (in_match() || state(m) != READY) return; watch.list = (u32)guest_fn(ctx, method(m, 84), m);
+        if (watch.list) st32(P(watch.list + 8), 0); return; } // it begins as ready, with the answer before this one (0x4B4460)
     const u32 s = state(watch.list), list = watch.list; if (s != READY && s != FAILED && now < watch.next) return; std::string who;
     if (s == READY) for (u32 i = 0, count = std::min((u32)guest_fn(ctx, COUNT, list), 100u); i < count && who.empty(); i++) {
         if ((u32)guest_fn(ctx, STATUS, list, i) != PLAYING) continue; const u32 game = (u32)guest_fn(ctx, GAME, list, i); const std::string name = npid_name((u32)guest_fn(ctx, NAME, list, i)); if (!name.empty() && watch.told.emplace(name, game).second) who = name; }
@@ -470,7 +475,7 @@ static void friends_playing(PPUContext& ctx) {
     kz_log("net: %s is playing", who.c_str()); std::string say = tr("{NAME} IS PLAYING: JOIN GAME / JOIN FRIEND"); if (const size_t at = say.find("{NAME}"); at != say.npos) say.replace(at, 6, who); rsx::notice_online(say.c_str());
 }
 void net_callbacks(PPUContext& ctx) { // from cellSysutilCheckCallback, as on the console
-    if (!on) return; ticket_callback(ctx); pals_callback(ctx); friends_playing(ctx);
+    if (!on) return; ticket_callback(ctx); empty_lists_sent(); pals_callback(ctx); friends_playing(ctx);
 }
 // Lookup of another player's NP ID by name: it is made from the name alone
 static std::atomic<u32> np_id{ 1 };
