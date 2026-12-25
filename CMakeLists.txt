@@ -138,7 +138,7 @@ foreach(t rsxreplay rsx_tests post_tests)
 endforeach()
 
 # tests/services/run.sh: save data, audio, movie decoders, trophies, system events, offline state
-add_executable(services_tests EXCLUDE_FROM_ALL tests/services/test.cpp tests/services/test_invite.cpp tests/services/test_servers.cpp ${SPURS_TEST_SRC})
+add_executable(services_tests EXCLUDE_FROM_ALL tests/services/test.cpp tests/services/test_invite.cpp tests/services/test_servers.cpp tests/services/test_tunnel.cpp ${SPURS_TEST_SRC})
 target_link_libraries(services_tests PRIVATE kz_ppu kz_spu kz_gpu winmm)
 target_compile_options(services_tests PRIVATE -O2 -EHsc -W3 -D_CRT_SECURE_NO_WARNINGS)
 target_compile_definitions(services_tests PRIVATE KZ_RUNTIME)
