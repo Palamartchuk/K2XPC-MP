@@ -47,7 +47,7 @@ unsigned build_threads = 0; // k2xpc.cfg: build_threads; THREADS in the launcher
 std::wstring threads_label() { const std::wstring n = std::to_wstring(game_build_threads()); return build_threads ? L"THREADS: " + std::to_wstring(build_threads) + L" OF " + n : L"THREADS: AUTO (" + std::to_wstring(game_build_auto_jobs()) + L" OF " + n + L")"; }
 void next_threads() { unsigned& v = build_threads; const unsigned n = game_build_threads(); v = v == 0 ? n : v == 1 ? 0 : v == 2 ? 1 : v % 2 ? v - 1 : v - 2; } // AUTO, all, then fewer down to 1
 // 1.29 and 1.28 put together where the game can use them, without changing the player's folders: <install>/userdata/update/<TITLE_ID> holds 1.29's PARAM.SFO and the
-// rest of its top level, 1.29's USRDIR (EBOOT.elf and anything else) and 1.28's data under it. Files are hard links where the drive allows (no space, no time), else copies.
+// rest of its top level, 1.29's USRDIR (EBOOT.elf and anything else) and 1.28's data and trophies under it. Files are hard links where the drive allows (no space, no time), else copies.
 // combined.txt records the sources; it is made again when they change. With `sfo` the PARAM.SFO there is written anew, as update 1.29 of the disc's region: the player's says something else, or there is none.
 std::string utf8(const fs::path& p) { const auto u = p.u8string(); return std::string(reinterpret_cast<const char*>(u.data()), u.size()); }
 std::string update_sfo_for(const std::string& title_id) { // PARAM.SFO: header, index, sorted keys, values
@@ -58,6 +58,7 @@ bool combine(const fs::path& upd, const fs::path& elf, const fs::path& data, con
     std::error_code ec; std::string sig; auto note = [&](const fs::path& f) { sig += utf8(f) + " " + std::to_string(fs::file_size(f, ec)) + " " + std::to_string(fs::last_write_time(f, ec).time_since_epoch().count()) + "\n"; };
     std::vector<std::pair<fs::path, fs::path>> files; // from, to: 1.28's data first, so that 1.29's own files of the same name win
     if (data != upd) for (auto& f : fs::recursive_directory_iterator(data / "USRDIR", ec)) if (f.is_regular_file(ec)) { const fs::path rel = fs::relative(f.path(), data / "USRDIR", ec); const std::string top = rel.begin()->string(); if (top == "added_data_ps3.psarc" || top == "patch_data_ps3") files.push_back({ f.path(), out / "USRDIR" / rel }); }
+    if (data != upd) for (auto& f : fs::recursive_directory_iterator(data / "TROPDIR", ec)) if (f.is_regular_file(ec)) files.push_back({ f.path(), out / fs::relative(f.path(), data, ec) }); // the update's trophies, with those of the map packs: the 1.29 package has only the empty folder
     for (auto& f : fs::recursive_directory_iterator(upd, ec)) if (f.is_regular_file(ec)) { const fs::path rel = fs::relative(f.path(), upd, ec); if (rel.filename() != "EBOOT.BIN" && rel != "USRDIR/EBOOT.elf" && !(rel == "PARAM.SFO" && !sfo.empty())) files.push_back({ f.path(), out / rel }); } files.push_back({ elf, out / "USRDIR/EBOOT.elf" });
     for (auto& [a, b] : files) note(a); if (!sfo.empty()) sig += "PARAM.SFO written for " + out.filename().string() + "\n"; const fs::path mark = out / "combined.txt";
     { std::ifstream m(mark, std::ios::binary); std::string old((std::istreambuf_iterator<char>(m)), {}); if (old == sig && update_has_data(out) && fs::exists(out / "USRDIR/EBOOT.elf")) return true; }

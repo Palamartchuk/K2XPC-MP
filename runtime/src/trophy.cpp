@@ -65,7 +65,7 @@ static std::condition_variable note_cv;
 bool trophy_wait_notice(TrophyNotice& o, unsigned ms) { std::unique_lock g(note_lock); if (!note_cv.wait_for(g, std::chrono::milliseconds(ms), [] { return !notes.empty(); })) return false; o = std::move(notes.front()); notes.pop_front(); return true; }
 bool trophy_take_notice(TrophyNotice& o) { std::lock_guard g(note_lock); if (notes.empty()) return false; o = std::move(notes.front()); notes.pop_front(); return true; }
 // Where the sets lie: update 1.29 brings its own (84 trophies with those of the map packs, the disc's has 52), and the console takes that one. The numbers are the same, so progress carries over.
-static std::filesystem::path sets() { std::error_code ec; if (fs_updated()) if (auto u = fs_update_root() / "TROPDIR"; std::filesystem::is_directory(u, ec)) return u; return fs_disc_root() / "PS3_GAME/TROPDIR"; }
+static std::filesystem::path sets() { std::error_code ec; if (fs_updated()) if (auto u = fs_update_root() / "TROPDIR"; std::filesystem::directory_iterator(u, ec) != std::filesystem::directory_iterator()) return u; return fs_disc_root() / "PS3_GAME/TROPDIR"; }
 
 // ---- completing one costs the game nothing: its thread only marks it. The file, the icon and the notice are the business of a thread of ours.
 static constexpr int sony[LANG_COUNT] = { 1, 2, 5, 4, 3, 6, 7, 14, 12, 15, 16, 13, 8, 0, 9, 10 }; // the console's numbers of our languages (port_text.h). The set has no Polish: English then, as on the console

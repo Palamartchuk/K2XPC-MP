@@ -143,7 +143,7 @@ European copy's data hidden). `update_has_data` checks for both: the launcher sa
 and a direct start stops with the same message instead of crashing.
 **Separate 1.28 and 1.29 folders** (as the two update packages come out when extracted): when the 1.29 folder lacks the data, the launcher looks for an
 update folder of the same title ID that has it (in the data folder, APP_VER 01.28 first), shows it as 1.28 DATA and puts both together in `userdata/update/<TITLE_ID>`
-(`combine`): 1.29's top level and USRDIR (its files win), 1.28's added_data_ps3.psarc and patch_data_ps3. Hard links where the drive allows, else
+(`combine`): 1.29's top level and USRDIR (its files win), 1.28's added_data_ps3.psarc, patch_data_ps3 and TROPDIR (its 84 trophies; the disc has 52). Hard links where the drive allows, else
 copies; `combined.txt` records the sources, and it is made again when they change. The player's folders are not changed. The game and the build use
 the combined folder's EBOOT. Folders next to the disc with the same title ID: 1.29 is taken as the update before others.
 Tested 16 December 2026 with the European update split into a 1.29 folder (PARAM.SFO, decrypted EBOOT) and a 1.28 folder (the data): none, next to
