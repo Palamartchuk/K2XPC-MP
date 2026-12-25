@@ -393,7 +393,13 @@ static struct { u32 major, minor; std::string service; } asked;
 static void renew_ticket(u32 net) { // the part of the game that connects has a copy, {size, address, room} at +72
     std::lock_guard g(np_lock); const u32 state = net ? ld32(P(net + 8)) : 0, maker = state ? ld32(P(state + 8)) : 0, n = (u32)ticket.size(); if (!maker || !n || !cfg.rpcn.host.empty()) return;
     const u32 at = ld32(P(maker + 76)); if (ld32(P(maker + 72)) != n || !at || memcmp(P(at), ticket.data(), n)) { kz_log("net: the ticket is not where it was expected: this server may refuse it"); return; }
-    std::vector<u8> t = own_ticket((u16)asked.major, (u16)asked.minor, asked.service); if (t.size() == n) { ticket = t; memcpy(P(at), t.data(), n); SAY("another ticket, for this server"); } }
+    std::vector<u8> t = own_ticket((u16)asked.major, (u16)asked.minor, asked.service); if (t.size() != n) return;
+    // The menus have a copy of their own, which signs in at the pages (SVO): every copy in the game's heap is replaced
+    const std::vector<u8> old = ticket; ticket = t; memcpy(P(at), t.data(), n); u32 more = 0; MEMORY_BASIC_INFORMATION m{};
+    const u8* const end = P(0x30000000); for (u8* a = P(0x20000000); a < end && VirtualQuery(a, &m, sizeof m); a = (u8*)m.BaseAddress + m.RegionSize) {
+        if (m.State != MEM_COMMIT || (m.Protect & (PAGE_NOACCESS | PAGE_GUARD))) continue; u8* const stop = std::min((u8*)m.BaseAddress + m.RegionSize, P(0x30000000));
+        for (u8* q = a; stop - q >= (ptrdiff_t)n && (q = (u8*)memchr(q, old[0], stop - q - n + 1)); q += 4 - ((q - P(0)) & 3)) if (!((q - P(0)) & 3) && !memcmp(q, old.data(), n)) { memcpy(q, t.data(), n); more++; } }
+    kz_log("net: another ticket, for this server; %u more copies", more); }
 NET(sceNpManagerRequestTicket2) { // (NP ID*, {u16 major, minor}*, service ID, cookie*, cookie size, entitlement, count)
     const std::string service((const char*)P(A(2)), strnlen((const char*)P(A(2)), 24)); const u32 v = A32(1); std::lock_guard g(np_lock);
     if (!cfg.rpcn.host.empty()) { // the sign-in server is asked meanwhile; the callback tells when it has answered
