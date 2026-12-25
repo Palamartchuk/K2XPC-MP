@@ -56,7 +56,7 @@ One player chooses CREATE GAME, the other JOIN GAME. Both set their status to re
 | "Not let in" in the game | The host removed or banned you, or your invitation has ended. Ask the host |
 | "The server ended the connection" (-16) | It was switched off, or the host removed you. Choose WARZONE again: it tells which |
 | "Name taken" when you join | Somebody on that server has the name, or one that looks like it. Choose another |
-| "Connection lost: the host has left, the server is off, or your internet connection failed" (-10, 4002, 5021, 3505, 20011) | One of the three; the game cannot tell which. Choose WARZONE again when the server or your connection is back |
+| "Connection lost: the host has left, the server is off, or your internet connection failed" (-10, 4002, 5021, 3505, 4512, 20011) | One of the three; the game cannot tell which. Choose WARZONE again when the server or your connection is back |
 | "The connection between you and the server was interrupted. The server answers again" | The line was cut for more than ten seconds and is back. Choose WARZONE again |
 
 Logs and `userdata/bug_reports` hold names and internet addresses: look through them before you share them. For a report, attach `userdata/k2xpc.log`, of the second player `userdata/player2/k2xpc.log`. Never attach `player.cfg` or `online.cfg`: they hold your key and your account.

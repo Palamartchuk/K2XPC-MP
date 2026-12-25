@@ -486,7 +486,7 @@ static void friends_playing(PPUContext& ctx) {
     if (watch.list && !has_list(m, watch.list)) { kz_log("net: the game has deleted the list of friends who play"); watch.list = 0; return; }
     const bool open = ld32(P(LIST)) != 0; if (!open) st64(P(m + 384), 0); // no waiting: the game asked once a minute or so, and JOIN FRIEND opened sooner stayed empty
     GuestFrame f(ctx, 16); auto state = [&](u32 o) { return (u32)guest_fn(ctx, method(o, 20), o); }; const ULONGLONG now = GetTickCount64();
-    if (watch.list && state(m) != READY) { guest_fn(ctx, method(m, 88), m, watch.list); watch.list = 0; return; } // the connection ends: not until the answer that will not come
+    if (watch.list && state(m) != READY) { kz_log("net: the connection ends, the list of friends who play is given back"); guest_fn(ctx, method(m, 88), m, watch.list); watch.list = 0; return; } // the connection ends: not until the answer that will not come
     if (!watch.list) { if (now < watch.next || open) return; watch.next = now + 30000; { std::lock_guard g(pals.lock); if (pals.f.friends.empty()) return; } if (in_match() || state(m) != READY) return; watch.list = (u32)guest_fn(ctx, method(m, 84), m);
         if (watch.list) st32(P(watch.list + 8), 0); return; } // it begins as ready, with the answer before this one (0x4B4460)
     const u32 s = state(watch.list), list = watch.list; if (s != READY && s != FAILED && now < watch.next) return; std::string who;

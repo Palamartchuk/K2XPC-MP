@@ -37,7 +37,9 @@ using u8 = uint8_t; using u16 = uint16_t; using u64 = uint64_t;
 static std::string hex(const void* p, size_t n) { std::string s; for (size_t i = 0; i < n; i++) { const u8 b = ((const u8*)p)[i]; s += "0123456789abcdef"[b >> 4]; s += "0123456789abcdef"[b & 15]; } return s; }
 static void put16(std::string& s, u16 v) { s += (char)(v >> 8); s += (char)v; }
 static u16 get16(const char* p) { return (u16)((u8)p[0] << 8 | (u8)p[1]); }
-static void nodelay(SOCKET s) { int on = 1; setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (char*)&on, sizeof on); }
+// Windows gives a connection up when what it sent has had no answer for about 20 s; the server keeps a silent player for 75 s. So a line that was cut for less than that stays
+// one connection: Windows goes on trying for 90 s. Only for connections that stand: how long a server that says nothing is waited for at first is open()'s matter (7 s).
+static void nodelay(SOCKET s) { int on = 1; setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (char*)&on, sizeof on); DWORD seconds = 90; setsockopt(s, IPPROTO_TCP, TCP_MAXRT, (char*)&seconds, sizeof seconds); }
 static sockaddr_in here(u16 port) { sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); a.sin_port = htons(port); return a; }
 static u16 port_of(SOCKET s) { sockaddr_in a{}; int n = sizeof a; return ::getsockname(s, (sockaddr*)&a, &n) ? (u16)0 : ntohs(a.sin_port); }
 static u16 own_port(SOCKET s) { if (const u16 p = port_of(s)) return p; const sockaddr_in a = here(0); ::bind(s, (const sockaddr*)&a, sizeof a); return port_of(s); }
