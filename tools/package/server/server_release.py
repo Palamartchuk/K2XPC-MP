@@ -195,7 +195,7 @@ def notices(folder, keep, src, out):
     write(out + '/licenses/source/copyright_headers.txt', '\n\n'.join('%s\n\n%s' % ('In: ' + ', '.join(fs[:3]) + (' and %d more files' % (len(fs) - 3) if len(fs) > 3 else ''), b) for b, fs in heads) + '\n')
     write(out + '/NOTICES.txt', 'The game server (Horizon and SVO) is under the GNU General Public License, version 3: LICENSE. What was changed: CHANGES.txt.\nIt contains these works of others. Their texts are in licenses/<name>/; those of parts taken over in source form in licenses/source/.\n\n'
         + ''.join('%s %s\n    %s%s\n' % (a, v, l, '\n    ' + c if c else '') for a, v, l, c in rows)
-        + '\nThe .NET runtime is Microsoft\'s, unchanged. Most of it is under the MIT License. On Windows a few of its files, among them coreclr.dll and\nMicrosoft.DiaSymReader.Native.amd64.dll, and the Universal C Runtime (ucrtbase.dll, api-ms-win-*.dll) are under Microsoft\'s own terms:\n'
+        + '\nThe .NET runtime is Microsoft\'s. The .NET SDK may have cut out of its libraries what a program does not use; nothing else in it was changed. Most of it is under the MIT License. On Windows a few of its files, among them coreclr.dll and\nMicrosoft.DiaSymReader.Native.amd64.dll, and the Universal C Runtime (ucrtbase.dll, api-ms-win-*.dll) are under Microsoft\'s own terms:\n'
         'https://github.com/dotnet/core/blob/main/license-information-windows.md and https://dotnet.microsoft.com/dotnet_library_license.htm\n')
     return len(rows)
 
