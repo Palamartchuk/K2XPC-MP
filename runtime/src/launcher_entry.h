@@ -7,7 +7,7 @@
 
 namespace entry {
 struct Ask {
-    std::wstring prompt, hint, value; size_t limit = 64;
+    std::wstring prompt, hint, value; size_t limit = 64; std::string why; // why: a sentence shown at once, as if `problem` had said it: why this is asked again
     bool secret = false, spaces = false, symbols = false;          // dots instead of letters; what else can be typed than letters, digits, - _ .
     std::function<std::string(const std::string&)> problem;        // a sentence for the player; empty: right. The text is UTF-8, without spaces around it
     std::function<void(const std::string&)> done;                  // may open the next one
