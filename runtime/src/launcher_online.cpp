@@ -93,9 +93,11 @@ std::string player_named(const std::string& name) { // first use: the key is mad
     const std::string old = me.name; if (me.key.empty()) if (const std::string w = player_load(root / "userdata", me); !w.empty()) return w;
     me.name = name; const std::string w = player_save(root / "userdata", me); if (!w.empty()) { me.name = old; return w; } me_wrong = player_load(root / "userdata", me, false); return me_wrong;
 }
+std::string save_access(bool open);
 void online_load() {
     can_host = local_server_installed(root); player_first(); added_wrong = server_list_read(servers_file(), added); has_by_hand = there(by_hand_file()); by_hand = {}; by_hand_wrong = has_by_hand ? net_settings_read(by_hand_file(), by_hand) : "No server is set.";
     has_by_hand = has_by_hand && !net_server_text(by_hand).empty(); if (by_hand_wrong.empty() && by_hand.ca.empty()) by_hand_wrong = "The server's certificate is not chosen."; if (can_host) host_load();
+    if (can_host && where == Where::here && !there(access_file()) && host_wrong.empty() && !me.name.empty()) { host_wrong = save_access(false); if (host_wrong.empty()) host_load(); } // hosted here before a server had a name
     if (where == Where::here && !can_host) where = Where::none; if (where == Where::none && has_by_hand) where = Where::address; // set up before there was a choice
 }
 // What keeps the chosen server from being played on, in a sentence; empty: nothing
