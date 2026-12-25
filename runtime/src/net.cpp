@@ -205,9 +205,10 @@ static void guest_addr(u32 a, u32 len, const sockaddr_in& h) {
     else if (ip == server()) { std::lock_guard g(who_lock); if (auto i = led.find(port); i != led.end()) ip = i->second; }
     memset(P(a), 0, 16); st8(P(a), 16); st8(P(a + 1), 2); st16(P(a + 2), port); st32(P(a + 4), ip); if (len) st32(P(len), 16); }
 static bool route(const Sock& k, sockaddr_in& h) {
-    const u32 ip = ntohl(h.sin_addr.s_addr);
+    u32 ip = ntohl(h.sin_addr.s_addr);
     if (ip == DNS_IP) { h.sin_addr.s_addr = htonl(INADDR_LOOPBACK); h.sin_port = htons(dns_port()); return true; }
     const u32 to = server(); const u16 port = ntohs(h.sin_port);
+    if (to && ip != to) for (auto& p : places) if (p.get() != here && p->ip == ip) { ip = to; h.sin_addr.s_addr = htonl(to); break; } // the game remembers names, also those of the server it was at before
     if (Place* p = here; p && p->tunnel && (server_of(ip) || ip >> 24 == 127)) { // 127: what a server behind a tunnel tells as its address
         if (k.connecting) { h.sin_addr.s_addr = htonl(INADDR_LOOPBACK); return true; } { std::lock_guard g(who_lock); if (ip == to) led.erase(port); else led[port] = ip; }
         return k.type == 1 ? tunnel_tcp(p->tunnel, k.s, port, &h) : tunnel_udp(p->tunnel, k.s, port, &h); }
