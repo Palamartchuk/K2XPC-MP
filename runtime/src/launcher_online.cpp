@@ -244,8 +244,10 @@ void change_reach(int who) {
     auto ask = [who, mine, here] { type({ .prompt = L"THE ADDRESS OTHERS USE TO REACH THIS PC", .hint = L"In your home: " + (here.empty() ? L"the address of this PC" : here) + L". Over the internet: the public address of your connection, or a name for it.", .value = wide(mine), .limit = 253, .problem = [](const std::string& s) { uint32_t ip; return net_ip(s, ip) && ip >> 24 == 127 && !getenv("KZ_TUNNEL_HERE") ? std::string("That address is only for this PC itself.") : net_server_problem(s); }, .done = [who](const std::string& s) { set_reach(who, s); } }); };
     if (who == 2) ask_first(L"Anybody who gets the file can come in, also people you do not know. They learn the address of this PC. You can remove and ban players (PLAYERS), and nobody else does that for you. Let anybody in?", L"YES, ANYBODY", [ask] { page = Page::here; ask(); }); else ask();
 }
+ULONGLONG made_late = 0; // the tunnel opens, and writes its key, a moment after the server answers
+bool server_made() { return there(local_server_certificate(root)) && (!reach.tunnel || !tunnel_own(root / "server").empty()); }
 void with_server_made(std::function<void()> then) { // the certificate and the tunnel's key exist from the server's first run on
-    if (there(local_server_certificate(root)) && (!reach.tunnel || !tunnel_own(root / "server").empty())) { then(); return; } made_on = server_up(); server_wrong.clear(); when_made = std::move(then); local_server_start(root); host.refresh(L"");
+    if (server_made()) { then(); return; } made_late = 0; made_on = server_up(); server_wrong.clear(); when_made = std::move(then); local_server_start(root); host.refresh(L"");
 }
 void make_invitation() {
     if (told(host_wrong)) return; with_server_made([] {
@@ -375,8 +377,9 @@ void follow() {
     std::string why; const ServerState st = local_server_state(&why); static ServerState shown_as = ServerState::off; if (st != shown_as) { shown_as = st; if (open() && !entry::on()) { fill_lines(); host.refresh(L""); } } // START and STOP SERVER
     if (starting && st == ServerState::on) start_game(true);
     else if (starting && (st == ServerState::failed || st == ServerState::missing)) { starting = false; server_wrong = why.empty() ? "The server on this PC did not start." : why; kz_log("launcher: the server on this PC: %s", server_wrong.c_str()); host.refresh(L""); }
-    if (when_made && st != ServerState::starting) { // the server is not kept running for this
-        const bool ok = st == ServerState::on && there(local_server_certificate(root)) && (!reach.tunnel || !tunnel_own(root / "server").empty()); auto f = std::move(when_made); when_made = nullptr; if (!made_on || !ok) local_server_stop();
+    if (when_made && st == ServerState::on && !made_late) made_late = GetTickCount64() + 15000;
+    if (when_made && (st == ServerState::on ? server_made() || GetTickCount64() > made_late : st != ServerState::starting)) { // the server is not kept running for this
+        const bool ok = st == ServerState::on && server_made(); auto f = std::move(when_made); when_made = nullptr; if (!made_on || !ok) local_server_stop();
         if (ok) f(); else tell(why.empty() ? "The server did not make its certificate." : why); if (!entry::on()) go(page); }
     if (work && work->over) { const auto w = std::exchange(work, nullptr); w->then(); if (!entry::on()) host.refresh(L""); }
     static int news = 0; if (watch && watch->news != news) { news = watch->news; if (page == Page::home) fill_lines(); }
