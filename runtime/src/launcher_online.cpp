@@ -74,6 +74,8 @@ fs::path reach_file() { return root / "server/host.json"; }
 bool for_others() { return reach.tunnel != 0; }
 bool hosted_before() { return can_host && there(access_file()); }
 std::string second_name() { return me.name.substr(0, 14) + "-2"; }
+bool in_game() { return where == Where::list && added.use.empty() && added.servers.size() > 1; } // the game's own page in WARZONE asks which server
+bool one_name() { for (auto& e : added.servers) if (names.contains(e.id)) return false; return true; } // it signs in with the same name everywhere
 const ServerEntry* chosen() { return server_list_find(added, added.use); }
 std::string name_at(const std::string& id) { const auto i = names.find(id); return i == names.end() ? me.name : i->second; }
 
@@ -100,7 +102,7 @@ void online_load() {
 std::string problem() {
     if (where == Where::none) return "No server is chosen yet."; if (where == Where::address) return launcher_player == 2 && (!by_hand.rpcn.host.empty() || !by_hand.player_key.empty()) ? "The second player cannot use the first one's account." : by_hand_wrong;
     if (!me_wrong.empty()) return me_wrong; if (me.name.empty()) return "Choose your name first."; if (where == Where::here) return host_wrong;
-    return !added_wrong.empty() ? added_wrong : !chosen() ? "No server is chosen yet." : launcher_player == 2 ? "The second player can only join the server on this PC." : "";
+    return !added_wrong.empty() ? added_wrong : !chosen() && !in_game() ? "No server is chosen yet." : launcher_player == 2 ? "The second player can only join the server on this PC." : "";
 }
 // Who plays on this PC is in its server's list as well
 std::string enter_here(Player& p) {
@@ -157,6 +159,7 @@ void fill_lines() {
         if (hosted_before() && launcher_player == 1) { const ServerState s = local_server_state(); lines.push_back({ "here", L"This PC   \x00B7   " + std::wstring(s == ServerState::on || runs_elsewhere ? L"running" : s == ServerState::starting ? L"starting\x2026" : L"starts when you play"), 1 }); }
         for (auto& e : added.servers) { std::wstring t = wide(e.name) + (e.open ? L"   \x00B7   open to everybody" : L"   \x00B7   by invitation"); Known k; if (watch) { std::lock_guard g(watch->m); if (auto i = watch->known.find(e.id); i != watch->known.end()) k = i->second; }
             if (!k.asked) t += L"   \x00B7   looking\x2026"; else if (!k.wrong.empty()) t += L"   \x00B7   no answer"; else if (k.info.version != kServerVersion) t += k.info.version > kServerVersion ? L"   \x00B7   newer than this K2XPC" : L"   \x00B7   older than this K2XPC"; else if (k.info.players >= 0) t += L"   \x00B7   " + std::to_wstring(k.info.players) + L" online"; lines.push_back({ e.id, t, 2 }); }
+        if (added.servers.size() > 1 && one_name()) lines.push_back({ "ask", L"Choose in the game, in WARZONE", 4 });
         if (has_by_hand) lines.push_back({ "address", wide(net_server_text(by_hand)) + L"   \x00B7   entered by hand", 3 }); break;
     case Page::files: for (auto& f : files) lines.push_back({ std::to_string(lines.size()), f.filename().wstring() + L"   \x00B7   " + f.parent_path().filename().wstring() }); break;
     case Page::players: for (auto& p : players) lines.push_back({ p.name, wide(p.name) + (!me.key.empty() && p.key == player_key_public(me.key) ? L"   \x00B7   you" : L"") + (p.banned ? L"   \x00B7   banned" : p.enabled ? L"" : L"   \x00B7   switched off") + L"   \x00B7   " + wide(player_key_mark(p.key)), p.key == (me.key.empty() ? "" : player_key_public(me.key)) ? 1 : p.banned ? 3 : 2 }); break;
@@ -300,7 +303,7 @@ void play() {
     if (online_on && !problem().empty()) { if (launcher_player == 1) { if (where != Where::address && me.name.empty() && me_wrong.empty() && where != Where::none) named([] { play(); }); else { const std::string w = problem(); go(Page::home); tell(w); } } return; }
     server_wrong.clear(); if (online_on && where == Where::here) { local_server_start(root); starting = true; host.refresh(L""); } else start_game(online_on);
 }
-void main_buttons(const Add& add) { if (!server_wrong.empty()) add(L"PLAY OFFLINE", [] { start_game(false); }); if (launcher_player == 1) add(L"ONLINE", [] { message.clear(); go(Page::home); if (where == Where::here) select("here"); else if (where == Where::address) select("address"); else select(added.use); }); }
+void main_buttons(const Add& add) { if (!server_wrong.empty()) add(L"PLAY OFFLINE", [] { start_game(false); }); if (launcher_player == 1) add(L"ONLINE", [] { message.clear(); go(Page::home); if (where == Where::here) select("here"); else if (where == Where::address) select("address"); else select(in_game() ? "ask" : added.use); }); }
 int buttons(const Add& add, const std::wstring& keep) {
     if (page == Page::none && !starting && !entry::on()) return -1; int n = 0, focus = -1; static int pressed = 0; static Page of = Page::none; if (page != of) pressed = 0; of = page; // a button that changed its label keeps the focus by its place
     auto put = [&](const std::wstring& l, std::function<void()> f) { if (l == keep) focus = n; add(l, [f = std::move(f), at = n] { pressed = at; message.clear(); f(); }); n++; };
@@ -310,7 +313,7 @@ int buttons(const Add& add, const std::wstring& keep) {
     switch (page) {
     case Page::question: put(L"NO", [] { go(question.from); }); put(question.yes, [] { const auto f = question.act; page = question.from; f(); }); break;
     case Page::home:
-        if (l) put(L"PLAY", [id, kind] { if (kind == 1) choose(Where::here); else if (kind == 3) choose(Where::address); else { added.use = id; if (told(server_list_write(servers_file(), added))) return; choose(Where::list); } if (!host.ready()) { go(Page::none); return; } named([] { online::play(); }); });
+        if (l) put(L"PLAY", [id, kind] { if (kind == 1) choose(Where::here); else if (kind == 3) choose(Where::address); else { added.use = kind == 4 ? "" : id; if (told(server_list_write(servers_file(), added))) return; choose(Where::list); } if (!host.ready()) { go(Page::none); return; } named([] { online::play(); }); });
         put(L"OPEN INVITATION", [] { find_files(); go(Page::files); }); if (can_host) put(L"HOST ON THIS PC", [] { named([] { go(Page::here); }); }); put(L"FRIENDS", [] { go(Page::friends); });
         if (kind == 2 || kind == 3) put(L"REMOVE", [id, kind] { ask_first(kind == 3 ? L"Forget the server entered by hand?" : L"Take this server off your list? To come back you need an invitation again, or its file if it is open to everybody.", L"REMOVE", [id, kind] {
             std::string w; if (kind == 3) { std::error_code ec; fs::remove(by_hand_file(), ec); if (where == Where::address) choose(Where::none, false); } else { ServerList s; w = server_list_read(servers_file(), s); if (w.empty()) { server_list_remove(s, id); w = server_list_write(servers_file(), s); } if (where == Where::list && added.use == id) choose(Where::none, false); } names.erase(id); host.save(); go(Page::home); told(w); }); });
@@ -395,7 +398,7 @@ void texts(const Row& row, const Say& say, const entry::Cell& cell, float& y) {
         draw_lines(cell, y, 7); if (const Line* l = line(); l && l->kind == 2) if (const ServerEntry* e = server_list_find(added, l->id)) { Known k; if (watch) { std::lock_guard g(watch->m); if (auto i = watch->known.find(e->id); i != watch->known.end()) k = i->second; }
             say((e->who.empty() ? L"" : L"Run by " + wide(e->who) + L". ") + std::wstring(L"You play there as ") + wide(name_at(e->id)) + L"." + (k.asked && k.wrong.empty() && k.info.matches >= 0 ? L" Matches now: " + std::to_wstring(k.info.matches) + L"." : L""), SOFT); if (k.asked && !k.wrong.empty()) say(wide(k.wrong), WARN);
             if (k.asked && k.wrong.empty() && k.info.version != kServerVersion) say(k.info.version > kServerVersion ? L"This server is newer than your K2XPC-MP: get the newer K2XPC-MP to play there." : L"This server is older than your K2XPC-MP: its host has to update.", WARN); }
-        say(L"PLAY starts the game with the chosen server. In the game, choose WARZONE.", SOFT); break;
+        say(line()->kind == 4 ? L"PLAY starts the game. WARZONE shows your servers, and you choose one there." : L"PLAY starts the game with the chosen server. In the game, choose WARZONE.", SOFT); break;
     case Page::files: note(); if (lines.empty()) say(L"No invitation was found in your Downloads folder or on your desktop. Use OTHER FILE\x2026, or drop the file on this window.", WHITE); else { say(L"Invitations in your Downloads folder and on your desktop:", SOFT); draw_lines(cell, y, 8); } break;
     case Page::invitation: { const bool old = invitation.version == 1; const ServerEntry& e = invitation.entry; const std::string& n = old ? invitation.server_name : e.name;
         note(); row(L"SERVER", n.empty() ? L"without a name" : wide(n), WHITE); row(L"ADDRESS", wide(old ? invitation.server : e.address), WHITE); if (!old && !e.who.empty()) row(L"RUN BY", wide(e.who), WHITE); if (!old) row(L"OPEN TO", e.open ? L"everybody" : L"those who have an invitation", WHITE); if (!old && !e.rules.empty()) row(L"RULES", wide(e.rules), WHITE); if (old || !me.name.empty()) row(L"YOUR NAME", wide(old ? invitation.player : me.name), WHITE);
@@ -420,6 +423,6 @@ void texts(const Row& row, const Say& say, const entry::Cell& cell, float& y) {
 }
 void main_texts(const Row& row) {
     if (!message.empty()) row(L"NOTE", message, message_good ? GOOD : BAD); if (!online_on) return; if (const std::string w = problem(); !w.empty()) { row(L"ONLINE", wide(w), WARN); return; }
-    const ServerEntry* e = chosen(); row(L"ONLINE", (where == Where::here ? L"this PC's server" : where == Where::list ? wide(e->name) : wide(net_server_text(by_hand))) + L", as " + wide(launcher_player == 2 ? second_name() : where == Where::list ? name_at(e->id) : where == Where::address ? by_hand.name : me.name), WHITE); if (where == Where::here) { uint32_t c; const std::wstring w = server_words(c); row(L"SERVER", w, c); }
+    const ServerEntry* e = chosen(); row(L"ONLINE", (where == Where::here ? L"this PC's server" : where == Where::list ? e ? wide(e->name) : L"the server you choose in WARZONE" : wide(net_server_text(by_hand))) + L", as " + wide(launcher_player == 2 ? second_name() : where == Where::list && e ? name_at(e->id) : where == Where::address ? by_hand.name : me.name), WHITE); if (where == Where::here) { uint32_t c; const std::wstring w = server_words(c); row(L"SERVER", w, c); }
 }
 }
