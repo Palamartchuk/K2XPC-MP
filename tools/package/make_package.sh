@@ -43,26 +43,29 @@ cp runtime/game/shaders/pipelines.k2x "$O/sdk/shaders/"     # render states and 
 cp tools/shaders/prepare.py tools/shaders/extract.py tools/shaders/sho.py "$O/tools/shaders/"; cp tools/psarc/psarc.py "$O/tools/psarc/"; cp tools/versions/pspatch.py "$O/tools/versions/"
 if [ -n "$SERVER" ]; then "$TC/python/python" -B tools/package/server/server_release.py lay "$SERVER" "$O/server" || exit 1
   sed 's/$/\r/' > "$O/HOSTING.txt" <<'EOT'
-Letting other people play on the server on your PC
+Hosting for other people with K2XPC-MP
 
-In K2XPC press ONLINE, HOST ON THIS PC, INVITE A PLAYER. It asks for the address the others use, then makes a file for one player.
-Send it to that player in a private message.
+In the launcher: ONLINE, HOST ON THIS PC, WHO CAN JOIN. As long as it says "only this PC", nothing is open to the network.
 
-Which address?
-  - Somebody in the same house: the address of this PC at home. K2XPC suggests it.
-  - Somebody over the internet: your public address, which your router or your internet provider shows.
+1. The address
+   It asks for the address the others use to reach this PC.
+   - In your home: the one it suggests, usually 192.168.x.x.
+   - Over the internet: your public address. Your router's page shows it as WAN or internet address. If it is another one than a
+     "what is my IP" page shows, your provider shares one address among many customers, and nobody can reach you from outside.
+     A rented server helps then.
+   Providers change addresses. A name from a dynamic DNS service avoids new invitations.
 
-What has to let them through. K2XPC changes neither of these:
-  - Windows. It may ask whether Horizon and SVO may use the network: allow it, or nobody else gets in.
-  - Your router, only for the internet. Forward these ports to this PC (often called "port forwarding" or "virtual server"):
+2. Windows
+   Windows may ask whether SVO may use the network. Allow private networks for your home; for the internet it depends on how
+   your network is set in Windows. Without it nobody gets in.
 
-      TCP  10060, 10061, 10071, 10073, 10075, 10078
-      UDP  50000 to 50063
+3. The router, only for friends over the internet
+   Pass port 10443, TCP and UDP, on to this PC. Routers call it port forwarding or virtual server. Nothing else has to be open.
 
-    They belong to the server alone and are open only while it runs. Port 10077 is the server's own: do not forward it.
+K2XPC changes neither Windows' firewall nor the router. Undo both when you no longer host.
 
-The server runs while K2XPC or the game is open on this PC. To remove somebody while you play, open K2XPC again: ONLINE,
-HOST ON THIS PC, PLAYERS.
+The connection is encrypted. You, as the host, see the players' internet addresses, and they see yours.
+PLAYERS removes or bans somebody at once.
 EOT
 fi
 cp -r "$TC/llvm/." "$O/toolchain/llvm/"; mkdir -p "$O/toolchain/python"; cp -r "$TC/python/." "$O/toolchain/python/"

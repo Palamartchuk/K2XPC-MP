@@ -2,57 +2,54 @@
 
 You need your own copy of Killzone 2 with updates 1.28 and 1.29, set up as in the [README](../README.md#setup).
 
-Online play is off until you choose a server: in the launcher press ONLINE. The button ONLINE PLAY switches it off and on again.
+Online play is off until you choose a server: press ONLINE in the launcher. The first time it asks for your name, which the other players see.
 
 ## Joining a server
-**With an invitation** (a `.k2invite` file from the person who runs the server): drop it on K2XPC.exe, or press ONLINE, OPEN INVITATION. Check the server and press PLAY.
-Keep the file to yourself: whoever has it can play under your name.
+You need its invitation, a `.k2invite` file. A friend sends you one, or somebody with an open server posts it.
 
-**Without one:** press ONLINE, ENTER AN ADDRESS, USE AN ADDRESS, then fill in:
+1. Press ONLINE, OPEN INVITATION and choose the file, or drop it on the launcher.
+2. Look at whose server it is and press JOIN.
+3. Press PLAY. In the game choose WARZONE.
 
-- ADDRESS: the server's address or name.
-- YOUR NAME: 3 to 16 letters, digits, `-` or `_`; a different one for each player.
-- CERTIFICATE: the server's root certificate. With MultiServer3 it is `MultiServer_rootca.pem` in `static/SSL` of SVO.
-- SIGN-IN: only for a server that asks for an RPCN account.
-
-Press PLAY and choose WARZONE in the game. Two PCs have not been tried yet.
+The server stays on your list (at most ten), with the number of players online. An invitation can end: its maker sets for how many players and how many days it is good.
+A server that is open to everybody can also be found by its address: ONLINE, MORE, ADD BY ADDRESS. Compare the server code with the one its host sees.
 
 ## Hosting on this PC
-Only in a K2XPC that was packed with a server (see "Building it"). The server answers this PC only, until you change WHO CAN JOIN.
+Only in a K2XPC-MP that was packed with a server (see "Building it").
 
 1. Press ONLINE, HOST ON THIS PC, HOST HERE. Nothing runs before you choose this.
-2. Press PLAY. K2XPC starts the server, then the game, and stops the server when the last game closes.
-3. In the game choose WARZONE. The first time, accept the license page of the server and choose a region.
+2. WHO CAN JOIN: ONLY THIS PC (as it starts), PLAYERS I INVITE, or ANYBODY. For the last two it asks for the address the others use.
+3. INVITE: choose for how many players and days, MAKE THE FILE, then COPY FILE and paste it into a private message.
+   On a server open to everybody one file does for all.
+4. Press PLAY. K2XPC starts the server, then the game, and stops the server when the last game closes.
 
-**Second player:** press ONLINE, SECOND PLAYER, then BACK and PLAY. The second game opens in a window, with its own name, settings and saves.
+PLAYERS removes or bans somebody, also while you play: open K2XPC again for it. A removed player can come back with a new invitation, a banned one cannot.
+
+For others to reach you, Windows and your router have to let port 10443 (TCP and UDP) through to this PC. See HOSTING.txt in the package. K2XPC changes neither.
+The connection is encrypted. This has not been tried between two real PCs yet.
+
+**Second player on this PC:** press ONLINE, MORE, SECOND PLAYER, then BACK and PLAY. The second game opens in a window, with its own name, settings and saves.
 A controller, keyboard or mouse plays in the window you clicked last.
-
-**Other people** (not tried yet with two PCs):
-
-1. On the same page press INVITE A PLAYER. The first time it asks for the address the others use: this PC's address at home, or your public address for the
-   internet. WHO CAN JOIN changes it, or lets only this PC in again.
-2. Windows may ask whether Horizon and SVO may use the network. For the internet, your router has to pass these ports on to this PC: TCP 10060, 10061, 10071, 10073,
-   10075 and 10078, UDP 50000 to 50063. K2XPC changes neither Windows' firewall nor the router.
-3. Enter the friend's name and save the file. Send it privately; every player needs one of their own.
-   The first time, K2XPC starts the server for a moment to make its certificate.
-
-PLAYERS lists who can join. REMOVE ends an invitation, also while you play: open K2XPC again for it.
 
 ## Meeting in a match
 One player chooses CREATE GAME, the other JOIN GAME. Both set their status to ready.
+
+**Private match:** CREATE GAME, OPTIONS, Password. The match is in the list with a padlock; the others need the password.
+
+**Friends:** ONLINE, FRIENDS in the launcher. Add a name, or a player you met. In the game JOIN GAME, FRIENDS shows the matches they are in.
 
 ## If it does not work
 
 | What you see | What to do |
 |---|---|
 | The launcher says the server did not start | It says why; often another program uses its ports. PLAY OFFLINE starts the game without it |
-| Stays at "LOGGING IN..." with another server | See [its settings](ONLINE.md#the-server) |
-| Error -10 or 20011 | The server is not running, or ADDRESS is wrong |
-| Error 3505 during a match | The server stopped. Start it and choose WARZONE again |
-| Error -2147309046 | The sign-in failed. Press SIGN-IN in the launcher: it tells the reason |
-| "Statistics can not be logged" | Normal. The server has no statistics for this game yet: choose CONTINUE |
+| "no answer" beside a server | It is off, or its host's router or Windows does not let port 10443 through |
+| "newer" or "older than this K2XPC" | You and the host need the same version |
+| "The server did not accept your invitation" in the game | You were removed or banned, or your name changed. Ask the host |
+| Error -10 or 20011 | The server is not running |
+| Error 3505 during a match | The server stopped. Choose WARZONE again when it is back |
 
-For a report, attach `userdata/k2xpc.log`, of the second player `userdata/player2/k2xpc.log`. Never attach `online.cfg`: it can hold your account.
+For a report, attach `userdata/k2xpc.log`, of the second player `userdata/player2/k2xpc.log`. Never attach `player.cfg` or `online.cfg`: they hold your key and your account.
 
 ## Building it
 Build K2XPC ([BUILD.md](BUILD.md)), then run `tools/package/get_toolchain.sh` and `tools/package/make_package.sh`. The package is in `build/package/K2XPC`, without a server.
