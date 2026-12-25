@@ -6,3 +6,4 @@ bool pad_mine() { return true; }
 PPU_FUNC(orig_004CA098); PPU_FUNC(sub_004CA098); PPU_FUNC(sub_004CA098) { orig_004CA098(ctx, base); } // the answer to the sign-in
 PPU_FUNC(orig_004B1EC8); PPU_FUNC(sub_004B1EC8); PPU_FUNC(sub_004B1EC8) { orig_004B1EC8(ctx, base); } // the list of servers
 PPU_FUNC(orig_004B1FA0); PPU_FUNC(sub_004B1FA0); PPU_FUNC(sub_004B1FA0) { orig_004B1FA0(ctx, base); } // the server that was chosen
+PPU_FUNC(orig_00082CB8); PPU_FUNC(sub_00082CB8); PPU_FUNC(sub_00082CB8) { orig_00082CB8(ctx, base); } // the group of ranks

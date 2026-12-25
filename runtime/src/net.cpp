@@ -490,6 +490,9 @@ PPU_FUNC(sub_004CA098) {
 // ---- the list of servers. WARZONE has a page for it, up to ten names, which the game skips when there is one. The closed servers sent the list; here it is made from the
 // servers the player has added, so nobody is asked and no server can put another one into it. The object is the game's own of its offline mode, with five invented entries, in
 // place of the one that asks a server. At +4 is its state (1: ready), at +8 its entries, which are {name, address, address of the menus, 2 more, u32, number}, 28 bytes. An address is "s<id>.k2xpc.scee.com" (the game takes one that starts with a digit for numbers), which leads to the server chosen.
+// The menus let only players of one group of ranks into a match, unless both sides change that setting. With the few players of an own server that would keep friends
+// apart, so online everybody is in one group. The rank itself stays as it is.
+PPU_FUNC(orig_00082CB8); PPU_FUNC(sub_00082CB8); PPU_FUNC(sub_00082CB8) { if (on) ctx.r[3] = 0; else orig_00082CB8(ctx, base); }
 PPU_FUNC(orig_004B1EC8); PPU_FUNC(sub_004B1EC8); PPU_FUNC(orig_004B1FA0); PPU_FUNC(sub_004B1FA0);
 PPU_FUNC(sub_004B0378); PPU_FUNC(sub_00060D78); PPU_FUNC(sub_004A6138); PPU_FUNC(sub_000112B0); PPU_FUNC(sub_00010AC0);                    // leaves a server; new; that list; memory
 PPU_FUNC(sub_00025FE0); PPU_FUNC(sub_000274F0); PPU_FUNC(sub_00024E88); PPU_FUNC(sub_00011A88); PPU_FUNC(sub_0001CA50); PPU_FUNC(sub_00010BC8); // two kinds of text: made, set, let go
