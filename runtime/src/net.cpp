@@ -51,8 +51,8 @@ static u32 address(Place& p) { // of a server. A name is looked up at the start;
     const bool named = !p.s.host.empty(); if (const std::string wrong = net_resolve(p.s); !wrong.empty()) { kz_log("net: %s", wrong.c_str()); p.again = GetTickCount64() + 5000; return 0; }
     if (!p.id.empty() && !net_local(p.s.server)) { kz_log("net: %s is outside the local network and has no encrypted connection: the game does not go there", p.s.server_name.c_str()); p.again = GetTickCount64() + 60000; if (named) p.s.server = 0; return 0; }
     if (named) kz_log("net: the server %s is %s", p.s.host.c_str(), net_ip_text(p.s.server).c_str()); return p.ip = p.s.server; }
-static u32 server() { Place* p = here; return p ? address(*p) : 0; }
-[[maybe_unused]] static Place* server_of(u32 ip) { Place* p = here; return p && ip && ip == address(*p) ? p : nullptr; } // whose address it is; null: nobody's of ours
+static u32 server() { Place* p = here; return p ? p->ip.load() : 0; } // never waits: only the name service does (resolve)
+[[maybe_unused]] static Place* server_of(u32 ip) { Place* p = here; return p && ip && ip == p->ip ? p : nullptr; } // whose address it is; null: nobody's of ours
 static bool on_this_pc() { if (here) return server() >> 24 == 127; for (auto& p : places) if (p->ip >> 24 != 127) return false; return true; } // nothing outside is needed
 static bool allowed(u32 ip) { return ip && (ip == server() || net_local(ip)); }
 static void load() {
@@ -134,7 +134,7 @@ NET(cellNetCtlNetStartDialogUnloadAsync) { if (!dialog.exchange(0)) RET(0x801301
 static bool ends(const std::string& s, const char* e) { const size_t n = strlen(e); return s.size() >= n && !_stricmp(s.c_str() + s.size() - n, e) && (s.size() == n || s[s.size() - n - 1] == '.'); }
 static bool resolve(const std::string& host, u32& ip) {
     if (net_ip(host, ip)) return true;
-    for (const char* e : { "scee.com", "scea.com", "sce.com", "playstation.net" }) if (ends(host, e)) { ip = server(); if (!ip) return false; kz_log("net: %s -> %s", host.c_str(), net_ip_text(ip).c_str()); return true; }
+    for (const char* e : { "scee.com", "scea.com", "sce.com", "playstation.net" }) if (ends(host, e)) { Place* p = here; ip = p ? address(*p) : 0; if (!ip) return false; kz_log("net: %s -> %s", host.c_str(), net_ip_text(ip).c_str()); return true; }
     kz_log("net: %s is not one of the game's servers: not looked up", host.c_str()); return false;
 }
 // The Medius library asks a DNS server itself, over UDP. This answers it: one question of type A, one address.
