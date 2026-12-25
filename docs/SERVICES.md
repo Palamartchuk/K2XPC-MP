@@ -64,7 +64,7 @@ functions that wait for jobs in turn. The recompiler now recognises the save and
 
 ## Diagnosis
 `KZ_PAD="12:cross,15.5:down*3"` presses buttons at given seconds, `60:quit` asks the game to quit (real controllers are left alone unless `KZ_PAD_REAL` is set), `70:walk~8` holds a stick or button for 8 s (walk, back, stepl, stepr, lookl, lookr, looku, lookd);
-`KZ_PAD_LIVE=file` holds the words that stand in the file (walk, lookr, start ...), to steer a running game;
+`KZ_PAD_LIVE=file` holds the words that stand in the file (walk, lookr, start ...), to steer a running game; `KZ_TEXT_LIVE=file` answers the text window with its first line;
 `KZ_PROFILE="60,20,file"` samples all threads from 60 s on for 20 s; `KZ_STACKS=20` writes every thread's guest call stack after 20 s; `KZ_DUMP_MEM=1` adds
 the memory that registers point to when the program stops.
 

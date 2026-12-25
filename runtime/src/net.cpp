@@ -54,9 +54,9 @@ static u32 address(Place& p) { // of a server. A name is looked up at the start;
     const bool named = !p.s.host.empty(); if (const std::string wrong = net_resolve(p.s); !wrong.empty()) { kz_log("net: %s", wrong.c_str()); p.again = GetTickCount64() + 5000; return 0; }
     if (sealed_only(p) && !net_local(p.s.server)) { kz_log("net: %s is outside the local network and has no encrypted connection: the game does not go there", p.s.server_name.empty() ? net_server_text(p.s).c_str() : p.s.server_name.c_str()); p.again = GetTickCount64() + 60000; if (named) p.s.server = 0; return 0; }
     if (named) kz_log("net: the server %s is %s", p.s.host.c_str(), net_ip_text(p.s.server).c_str()); return p.ip = p.s.server; }
-static u32 server() { Place* p = here; return p ? address(*p) : 0; }
-static Place* server_of(u32 ip) { Place* p = here; return p && ip && ip == address(*p) ? p : nullptr; } // whose address it is; null: nobody's of ours
-static bool on_this_pc() { auto is = [](Place& p) { return p.tunnel || p.ip >> 24 == 127; }; if (Place* p = here) return address(*p), is(*p); for (auto& p : places) if (!is(*p)) return false; return true; } // nothing outside is needed
+static u32 server() { Place* p = here; return p ? p->ip.load() : 0; } // never waits: only the name service does (resolve)
+static Place* server_of(u32 ip) { Place* p = here; return p && ip && ip == p->ip ? p : nullptr; } // whose address it is; null: nobody's of ours
+static bool on_this_pc() { auto is = [](Place& p) { return p.tunnel || p.ip >> 24 == 127; }; if (Place* p = here) return is(*p); for (auto& p : places) if (!is(*p)) return false; return true; } // nothing outside is needed
 static bool allowed(u32 ip) { Place* p = here; return ip && !(p && p->tunnel) && (ip == server() || net_local(ip)); }
 static void load() {
     const wchar_t* path = _wgetenv(L"KZ_NET"); if (!path || !*path) return;
@@ -136,7 +136,7 @@ NET(cellNetCtlNetStartDialogUnloadAsync) { if (!dialog.exchange(0)) RET(0x801301
 static bool ends(const std::string& s, const char* e) { const size_t n = strlen(e); return s.size() >= n && !_stricmp(s.c_str() + s.size() - n, e) && (s.size() == n || s[s.size() - n - 1] == '.'); }
 static bool resolve(const std::string& host, u32& ip) {
     if (net_ip(host, ip)) return true;
-    for (const char* e : { "scee.com", "scea.com", "sce.com", "playstation.net" }) if (ends(host, e)) { ip = server(); if (!ip) return false; kz_log("net: %s -> %s", host.c_str(), net_ip_text(ip).c_str()); return true; }
+    for (const char* e : { "scee.com", "scea.com", "sce.com", "playstation.net" }) if (ends(host, e)) { Place* p = here; ip = p ? address(*p) : 0; if (!ip) return false; kz_log("net: %s -> %s", host.c_str(), net_ip_text(ip).c_str()); return true; }
     kz_log("net: %s is not one of the game's servers: not looked up", host.c_str()); return false;
 }
 // The Medius library asks a DNS server itself, over UDP. This answers it: one question of type A, one address.
@@ -207,9 +207,11 @@ static bool route(const Sock& k, sockaddr_in& h) {
     const u32 ip = ntohl(h.sin_addr.s_addr);
     if (ip == DNS_IP) { h.sin_addr.s_addr = htonl(INADDR_LOOPBACK); h.sin_port = htons(dns_port()); return true; }
     const u32 to = server(); const u16 port = ntohs(h.sin_port);
-    if (Place* p = here; p && p->tunnel && (server_of(ip) || ip >> 24 == 127)) { // 127: what a server behind a tunnel tells as its address
-        if (k.connecting) { h.sin_addr.s_addr = htonl(INADDR_LOOPBACK); return true; } { std::lock_guard g(who_lock); if (ip == to) led.erase(port); else led[port] = ip; }
+    bool before = false; if (to && ip != to) for (auto& p : places) before |= p.get() != here && p->ip == ip; // the game remembers names, also those of the server it was at before
+    if (Place* p = here; p && p->tunnel && (server_of(ip) || before || ip >> 24 == 127)) { // 127: what a server behind a tunnel tells as its address
+        if (k.connecting) { h.sin_addr.s_addr = htonl(INADDR_LOOPBACK); return true; } { std::lock_guard g(who_lock); if (ip == to || before) led.erase(port); else led[port] = ip; }
         return k.type == 1 ? tunnel_tcp(p->tunnel, k.s, port, &h) : tunnel_udp(p->tunnel, k.s, port, &h); }
+    if (before) { h.sin_addr.s_addr = htonl(to); return true; }
     if (to) { std::lock_guard g(who_lock); if (ip == to) { led.erase(port); return true; }
         if (ip && (ip == told_ip() || (to >> 24 == 127 && ip >> 24 != 127 && net_local(ip) && of_this_pc(ip)))) { led[port] = ip; h.sin_addr.s_addr = htonl(to); return true; } }
     if (allowed(ip)) { std::lock_guard g(who_lock); if (spoken.size() < 64) spoken.insert(ip); return true; }
@@ -374,9 +376,15 @@ NET(sceNpManagerGetChatRestrictionFlag) { st32(P(A(0)), 0); RET(OK); }
 bool net_refused(s32 status) { return status == -995 && !cfg.player_key.empty(); } // MediusLoginFailed, to an invitation
 static std::vector<u8> own_ticket(u32 major, u32 minor, const std::string& service) {
     const s64 now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); const bool invited = !cfg.player_key.empty();
-    std::vector<u8> t = ticket_make({ cfg.name, cfg.region, service, invited ? "K2MP" : "TEST", invited ? "" : "K2XPC-TEST", now - 60000, now + 900000, major, minor }, invited ? cfg.player_key : cfg.key);
+    std::vector<u8> t = ticket_make({ cfg.name, cfg.region, service, invited ? "K2MP" : "TEST", invited ? "" : "K2XPC-TEST", invited ? server_id(here ? here.load()->s.ca : places.empty() ? cfg.ca : places[0]->s.ca) : "", now - 60000, now + 900000, major, minor }, invited ? cfg.player_key : cfg.key);
     if (t.empty()) kz_log("net: the ticket could not be signed"); return t;
 }
+// The game asks for its ticket before it shows the servers, and a ticket is for one of them only: at the choice another takes its place in the game's memory, as long as the first
+static struct { u32 major, minor; std::string service; } asked;
+static void renew_ticket(u32 net) { // the part of the game that connects has a copy, {size, address, room} at +72
+    std::lock_guard g(np_lock); const u32 state = net ? ld32(P(net + 8)) : 0, maker = state ? ld32(P(state + 8)) : 0, n = (u32)ticket.size(); if (!maker || !n || !cfg.rpcn.host.empty()) return;
+    const u32 at = ld32(P(maker + 76)); if (ld32(P(maker + 72)) != n || !at || memcmp(P(at), ticket.data(), n)) { kz_log("net: the ticket is not where it was expected: this server may refuse it"); return; }
+    std::vector<u8> t = own_ticket((u16)asked.major, (u16)asked.minor, asked.service); if (t.size() == n) { ticket = t; memcpy(P(at), t.data(), n); SAY("another ticket, for this server"); } }
 NET(sceNpManagerRequestTicket2) { // (NP ID*, {u16 major, minor}*, service ID, cookie*, cookie size, entitlement, count)
     const std::string service((const char*)P(A(2)), strnlen((const char*)P(A(2)), 24)); const u32 v = A32(1); std::lock_guard g(np_lock);
     if (!cfg.rpcn.host.empty()) { // the sign-in server is asked meanwhile; the callback tells when it has answered
@@ -386,7 +394,7 @@ NET(sceNpManagerRequestTicket2) { // (NP ID*, {u16 major, minor}*, service ID, c
             if (wrong.empty()) kz_log("net: signed in at %s, ticket for %s, %u bytes", a.host.c_str(), service.c_str(), (u32)t.size()); else kz_log("net: no sign-in: %s", wrong.c_str());
             std::lock_guard g(np_lock); ticket.assign(t.begin(), t.end()); ticket_new = true; ticket_busy = false; }).detach();
         RET(OK); }
-    ticket = own_ticket(v ? ld16(P(v)) : 2, v ? ld16(P(v + 2)) : 1, service);
+    asked = { v ? ld16(P(v)) : 2u, v ? ld16(P(v + 2)) : 1u, service }; ticket = own_ticket((u16)asked.major, (u16)asked.minor, service);
     ticket_new = true;
     kz_log("net: ticket for %s, %u bytes, %s", service.c_str(), (u32)ticket.size(), !cfg.player_key.empty() ? "signed with the key of the invitation" : cfg.key.empty() ? "not signed" : "signed with the key of the settings"); RET(OK);
 }
@@ -432,7 +440,7 @@ PPU_FUNC(sub_004CA098) {
 
 // ---- the list of servers. WARZONE has a page for it, up to ten names, which the game skips when there is one. The closed servers sent the list; here it is made from the
 // servers the player has added, so nobody is asked and no server can put another one into it. The object is the game's own of its offline mode, with five invented entries, in
-// place of the one that asks a server; its entries are {name, address, address of the menus, 2 more, u32, number}, 28 bytes. An address is "<id>.k2xpc.scee.com", which leads to the server chosen.
+// place of the one that asks a server. At +4 is its state (1: ready), at +8 its entries, which are {name, address, address of the menus, 2 more, u32, number}, 28 bytes. An address is "s<id>.k2xpc.scee.com" (the game takes one that starts with a digit for numbers), which leads to the server chosen.
 PPU_FUNC(orig_004B1EC8); PPU_FUNC(sub_004B1EC8); PPU_FUNC(orig_004B1FA0); PPU_FUNC(sub_004B1FA0);
 PPU_FUNC(sub_004B0378); PPU_FUNC(sub_00060D78); PPU_FUNC(sub_004A6138); PPU_FUNC(sub_000112B0); PPU_FUNC(sub_00010AC0);                    // leaves a server; new; that list; memory
 PPU_FUNC(sub_00025FE0); PPU_FUNC(sub_000274F0); PPU_FUNC(sub_00024E88); PPU_FUNC(sub_00011A88); PPU_FUNC(sub_0001CA50); PPU_FUNC(sub_00010BC8); // two kinds of text: made, set, let go
@@ -449,12 +457,13 @@ PPU_FUNC(sub_004B1EC8) { // (network*, which kind of server)
     for (u32 i = 0; all && i < n; i++) {
         const u32 e = item(i); memset(P(e), 0, 28); game(sub_00025FE0, ctx, base, e); for (u32 k = 4; k <= 16; k += 4) game(sub_00011A88, ctx, base, e + k);
         std::string name = places[i]->s.server_name; for (char& c : name) if (c == '<' || c == '>') c = ' '; // the page would read them as its own signs
-        const std::string host = places[i]->id + kPlaceName; put(sub_000274F0, e, name); put(sub_0001CA50, e + 4, host + ":10075"); put(sub_0001CA50, e + 8, "http://" + host + ":10060/KILLZONEPS3_SVML/start.jsp "); st32(P(e + 24), i); st32(P(l + 8), i + 1); }
-    st32(P(state + 12), l); kz_log("net: the list of servers has %u", n); ctx.r[3] = l;
+        const std::string host = "s" + places[i]->id + kPlaceName; put(sub_000274F0, e, name); put(sub_0001CA50, e + 4, host + ":10075"); put(sub_0001CA50, e + 8, "http://" + host + ":10060/KILLZONEPS3_SVML/start.jsp"); st32(P(e + 24), i); st32(P(l + 8), i + 1); }
+    st32(P(l + 4), 1); st32(P(state + 12), l); st32(P(maker + 24), l); kz_log("net: the list of servers has %u", n); // the maker keeps it at +24, and frees that one
+    ctx.r[3] = l;
 }
 PPU_FUNC(sub_004B1FA0) { // (network*, address, name, password)
     const char* to = (const char*)P(A(1)); if (on) { const std::string url(to, strnlen(to, 255)); SAY("goes to %s", url.c_str());
-        for (auto& p : places) if (!p->id.empty() && url.starts_with(p->id + kPlaceName) && here != p.get()) {
-            here = p.get(); { std::lock_guard g(who_lock); led.clear(); spoken.clear(); } kz_log("net: the player goes to %s (%s)", p->s.server_name.c_str(), net_server_text(p->s).c_str()); } }
+        for (auto& p : places) if (!p->id.empty() && url.starts_with("s" + p->id + kPlaceName) && here != p.get()) {
+            here = p.get(); renew_ticket(A(0)); { std::lock_guard g(who_lock); led.clear(); spoken.clear(); } kz_log("net: the player goes to %s (%s)", p->s.server_name.c_str(), net_server_text(p->s).c_str()); } }
     orig_004B1FA0(ctx, base);
 }

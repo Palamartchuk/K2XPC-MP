@@ -36,6 +36,7 @@ For tests, `KZ_NET=C:\test\net.cfg` names another file, whatever the launcher sa
 | `rpcn`, `rpcn_user` | RPCN server and the name of the account there; empty: no sign-in |
 | `rpcn_secret`, `rpcn_token` | what that server gets for the password, and the token from its mail; encrypted for this Windows user (DPAPI) |
 | `rpcn_cert` | SHA-256 of the RPCN server's certificate; needed for a sign-in |
+| `servers` | file with the servers the player has added (see "Several servers"). With any in it they take the place of `server`, `ca` and `server_name` |
 | `log` | 1: most network calls in the log, one line each |
 
 ### The certificate
@@ -45,21 +46,64 @@ MultiServer3 has the key of this root in its public source, the same for everyon
 It may be any RSA root of up to 2048 bits. The game's TLS knows nothing newer than SHA-1, so `net.cpp` (`set_root`) hands it the root without the check of the
 root's signature of itself. The certificate the server shows must be signed with SHA-1 (see "The server").
 
-### Invitations
-The host's launcher makes a key pair (P-256) for each player. The server gets the public half in `server/Horizon/static/players.json`; the private one goes to the
-player in `<player>.k2invite`, with the server's address, the player's name and the root certificate. The file lets anybody who has it play as that player:
-send it privately. To take it back, the host disables or removes the player.
+### Players
+`userdata/player.cfg` (the second player: `userdata/player2/player.cfg`) has the player's own key, P-256, made on this PC when it is first needed and encrypted
+for this Windows user. It is the same for every server; a server only gets the public half. People compare keys by the mark, `AB12-CD34`, the start of its
+SHA-256. A file from another PC cannot be read; `player_renew` makes a new key and keeps the old file, but names at servers belong to the old key.
 
-- `runtime/src/invite.h` has all of it: keys, the file, `players.json`, `host.json` (where the server listens, what address players are told) and the tickets.
-- The file is JSON, at most 16 KB, and is refused whole if anything in it is wrong: an unknown entry, a key whose halves do not belong together, a damaged
+### Entering a server
+`join.h` asks a server who it is (`GET /k2mp/info`) and enters the player there (`POST /k2mp/join`), at the port of the game's https, 10061, with TLS 1.2 or later.
+The certificate must be signed by the root the player has from the invitation, before anything is sent. The request has the name, the public key and the
+invitation's code, and is signed with the key over the server's id and the time, so it is of no use at another server. Asked with an address only
+(`server_look`), the root comes from the server itself: whoever is in between then could give their own.
+
+The ticket the game signs in with names its server too: its serial begins with the server's id (the first 8 bytes of the SHA-256 of its root), and a server takes
+no others. Client and server have to be new enough together: the server refuses an older client.
+
+### Invitations
+A `.k2invite` file, version 2, has the server (name, address, root certificate, rules), a code and an end date. One code can be for one player or a group. The
+code lets in whoever has it as long as it counts, but it does not let anybody play as somebody else: the key stays on the player's PC. The server
+keeps only the code's SHA-256, in `server/access.json`, with the uses left.
+- `runtime/src/invite.h` has the file, the host's `players.json`, `access.json` and `host.json` (where the server listens, what address players are told) and
+  the tickets. Launcher, `k2mp-admin` and server can change the lists at the same time: each holds `<file>.lock` meanwhile. Entries of newer versions stay.
+- The file is JSON, at most 16 KB, and is refused whole if anything in it is wrong: an unknown entry, a damaged
   certificate, an address that is not one, a server name with invisible characters.
-- `invite_accept` puts it into `online.cfg` in place of the server, the name and the sign-in, or changes nothing if that fails.
+- Version 1 is still read: it is for one player and has the private key in it, so whoever has the file plays as that player.
 - The tickets have "K2MP" as their signer, otherwise they are like the test tickets. A server that knows the key is needed. The key itself is never sent.
 - With a key the server may be outside the local network, but then only through its tunnel.
 - A refused invitation: the game itself only says "check network connection". `net.cpp` (0x4CA098, the game's function for the answer to the sign-in) shows a
   notice when the server answers `MediusLoginFailed` (-995), and only then. The server has to send the whole answer, as for a success: the game drops a shorter one.
+- `services_tests enter <file or address> <name> <folder>` does what the launcher does with an invitation; `KZ_NET=<folder>/online.cfg` then plays there.
+  `KZ_TEST_JOIN="<address>|<server folder>"` lets the test `join` try all answers of a running server.
 
 `KZ_TEST_VECTORS=<folder>` with the test `invite` writes tickets, good and bad, to try a server's check with.
+
+### Several servers
+A player can add up to ten servers (`userdata/servers.json`, `server_list.h`). K2XPC has none built in. The game has a page for the choice,
+`universeselect.jsp`, which shows up to ten names and skips itself when there is one. The closed servers sent that list. Now the game makes it from
+the player's file (`sub_004B1EC8` in `net.cpp`), so no server is asked and none can put another one into it.
+
+- The address in the list is `s<id>.k2xpc.scee.com`. When the game goes there (`sub_004B1FA0`), K2XPC takes that server's address and root certificate. The game's
+  sockets reach only the server chosen, until another is chosen.
+- `use` in the file names the server to go to without asking. When it is empty and there are several, the page asks.
+- `id` is the start of the SHA-256 of the root certificate, so a server that changes its certificate is another server.
+- Names and rules are text of other people: length, control characters and letters that turn the line around are checked, and `<` and `>` do not reach the page.
+- A server outside the local network is used only with an encrypted connection (`tunnel`).
+- The player's key and name are the same everywhere. Each server gets only signed tickets, never the key.
+- A file that is damaged or from a newer version is not overwritten. Entries it does not know are kept.
+- The game asks for its ticket before the page opens. At the choice K2XPC replaces it with one for the server chosen (`renew_ticket` in `net.cpp`).
+- A server that is off, does not answer or has an unknown name ends in the game's error page ("DISCONNECTED FROM THE NETWORK", code -10 or 4002). From there
+  WARZONE shows the list again, and another server can be chosen. One that does not answer at all takes longest, as Windows waits for it.
+- `campaign/syncstatistics.jsp` always takes the first server of the list. This was read in the page, not tried.
+
+### Private matches
+CREATE GAME has a password under OPTIONS. The search shows such a match with a padlock, and the server compares the password when a player joins.
+
+- With a wrong one the game says "THE PASSWORD IS INVALID." and the player stays in the search. For that the server's refusal must have its full length:
+  the game drops a shorter one and reports a lost connection.
+- QUICK JOIN sends the word "password" as the password. The server refuses it like any other wrong one.
+- The keys of the match's party do not open the match.
+- The server knows the password, so whoever runs the server can read it.
 
 ### Who may send
 Datagrams are given to the game only when they come from the server, from 127.0.0.1, or from an address the game has written to. Others are dropped, and `select`
@@ -164,7 +208,7 @@ These three also apply with online play off:
 - `ppu_thread_join` returns ESRCH for a thread that was joined before, and for a detached one that has ended. The voice library joins until it gets that.
 
 ## Tests
-`services_tests <EBOOT.elf> <empty folder> net` checks the sockets, the name service and the ticket within its own process. It runs only by name, and so do `rpcn` and `strangers`. `strangers` sends datagrams from 127.0.0.2 and checks that the game never sees them. `invite` checks invitations (also 6000 damaged ones), the host's files and the tickets. `net_settings` checks the settings file and the certificates.
+`services_tests <EBOOT.elf> <empty folder> net` checks the sockets, the name service and the ticket within its own process. It runs only by name, and so do `rpcn` and `strangers`. `servers` checks the list of servers and what may be in an entry. `strangers` sends datagrams from 127.0.0.2 and checks that the game never sees them. `invite` checks invitations (also 6000 damaged ones), the host's files and the tickets. `net_settings` checks the settings file and the certificates.
 `tunnel` checks the sealed packets by itself; with `KZ_TEST_TUNNEL="<address> <key>[:port]"` also a gateway that has `tools/net/echo.py` behind it.
 `rpcn` checks the sign-in and needs an RPCN server with a test account: `KZ_TEST_RPCN="host user password"`. `KZ_NET_BUSY=1` makes the game find its ports in use.
 

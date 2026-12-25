@@ -16,7 +16,9 @@ static void random_bytes(void* d, size_t n) { BCryptGenRandom(nullptr, (PUCHAR)d
 #include "hashes.h"
 #endif
 #include <atomic>
+#include <algorithm>
 #include <deque>
+#include <fstream>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -75,7 +77,8 @@ HLE(cellOskDialogLoadAsync) { // (container, {panel flags, first panel, f32 x, y
     size_t lim = ld32(P(q + 8)); if (!lim || lim > 512) RET(0x8002B105); auto wide = [](const std::u16string& s) { return std::wstring(s.begin(), s.end()); };
     std::wstring msg = wide(guest_text(ld32(P(q)), 256)), init = wide(guest_text(ld32(P(q + 4)), lim)); osk_open = true; osk_done = false; osk_limit = lim; sysutil_event(0x0502, 0);
     std::thread([msg, init, lim] {
-        std::wstring t = init; TextResult r = dialog_text(msg.c_str(), t, lim);
+        std::wstring t = init; TextResult r; if (const char* f = getenv("KZ_TEXT_LIVE")) { std::ifstream in(f); std::string s; std::getline(in, s); t.assign(s.begin(), s.begin() + (ptrdiff_t)std::min(s.size(), lim)); r = TextResult::ok; } // for tests, in place of the window
+        else r = dialog_text(msg.c_str(), t, lim);
         { std::lock_guard g(osk_lock); osk_text = r == TextResult::ok ? std::u16string(t.begin(), t.end()) : u""; osk_result = r == TextResult::ok ? (t.empty() ? 3 : 0) : r == TextResult::cancelled ? 1 : 2; osk_done = true; }
         sysutil_event(0x0503, 0);
     }).detach(); RET(OK);
