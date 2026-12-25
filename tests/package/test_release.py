@@ -44,8 +44,11 @@ caught('program that names no commit', 'does not name commit', lambda d: put(d, 
 caught('no notices', 'NOTICES.txt is missing', lambda d: os.remove(d + '/NOTICES.txt'))
 
 # a package: game code, saves
-def package(f, b): d = '%s/p%d' % (tmp, len(os.listdir(tmp))); put(d, 'K2XPC.exe', 'MZ'); os.makedirs(d + '/game'); f and put(d, f, b); return {w for _, w, _ in pc.check(d)}
+def package(f, b): d = '%s/p%d' % (tmp, len(os.listdir(tmp))); put(d, 'K2XPC.exe', 'MZ'); put(d, 'LICENSE.txt', open(ROOT + '/LICENSE', 'rb').read()); os.makedirs(d + '/game'); f and put(d, f, b); return {w for _, w, _ in pc.check(d)}
 result('a clean package goes through', not package('', ''))
+result('the name in the license only there', bool(package('README.txt', open(ROOT + '/LICENSE', 'rb').read())))
+result('package with another license', bool(package('LICENSE.txt', 'x')))
+d = '%s/nolicense' % tmp; put(d, 'K2XPC.exe', 'MZ'); result('package without the license', any(f == 'LICENSE.txt' for f, _, _ in pc.check(d)))
 for f in ('game/k2xpc_game.dll', 'x/EBOOT.elf', 'x/added_data_ps3.psarc', 'userdata/save.bin', 'k2xpc.cfg'): result('package with ' + f, bool(package(f, 'x')))
 
 # a library without a licence

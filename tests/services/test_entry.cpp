@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <string>
 #include "../../runtime/src/launcher_entry.h"
+#include "../../runtime/src/launcher_text.h"
 
 void test_entry(std::atomic<int>& checks, std::atomic<int>& failures) {
     auto check = [&](bool ok, const char* what) { checks++; if (!ok) { failures++; printf("FAILED entry: %s\n", what); } };
@@ -16,5 +17,11 @@ void test_entry(std::atomic<int>& checks, std::atomic<int>& failures) {
     { float y = 100; int cells = 0; float cx = 0, cy = 0; ask({ .prompt = L"SERVER", .spaces = true, .symbols = true }); entry::draw([&](const std::wstring&, uint32_t) { y += 20; }, [&](const std::wstring& t, float x0, float y0, float x1, float y1, int) { cells++; if (t == L"m") cx = (x0 + x1) / 2, cy = (y0 + y1) / 2; }, y); check(cells == 1 + 40 + 4, "all keys are drawn");
       check(entry::click(cx, cy, true) && entry::click(cx, cy, false), "a click is on its key"); entry::click(cx, cy, true); entry::click(cx + 70, cy, false); check(!entry::click(10, 10, true), "beside them it is not"); Sleep(160); type("y PC! "); entry::accept(); check(got == "my PC!", "with spaces inside, none around"); }
     const int before = done; ask({ .prompt = L"PASSWORD", .secret = true }); type("secret"); { float y = 0; bool shown = false; entry::draw([](const std::wstring&, uint32_t) {}, [&](const std::wstring& t, float, float, float, float, int) { shown |= t.find(L"secret") != std::wstring::npos; }, y); check(!shown, "a password is not shown"); } entry::cancel(); check(gone == 1 && done == before && !entry::on(), "cancelled");
+    ask({ .prompt = L"NAME", .value = L"Anna", .why = "Taken." }); check(entry::state().find(L"Taken.") != std::wstring::npos, "why it is asked again"); entry::letter(L'x'); check(entry::state().find(L"Taken.") == std::wstring::npos, "until something is typed"); entry::close();
+    // the ONLINE pages in Portuguese (launcher_text.h)
+    check(!launcher_text_check(), "the table is whole"); auto pt = [](const wchar_t* t) { return launcher_say(t, true); }; check(launcher_say(L"PLAY", false) == L"PLAY" && launcher_say(L"@SERVER", false) == L"SERVER" && pt(L"PLAY") == L"JOGAR" && pt(L"Something else") == L"Something else" && pt(L"").empty(), "a text of the table, and one that is not in it");
+    check(pt(L"FOR 16 PLAYERS") == L"PARA 16 JOGADORES" && pt(L"no players") == L"no players", "a number is a number"); check(pt(L"@SERVER NAME") == L"NOME" && pt(L"SERVER NAME") == L"NOME DO SERVIDOR" && pt(L"@UNKNOWN") == L"UNKNOWN", "names of rows are short");
+    check(pt(L"This PC   \x00B7   running") == L"Este PC   \x00B7   ligado" && pt(L"Bob   \x00B7   by invitation   \x00B7   2 online") == L"Bob   \x00B7   por convite   \x00B7   2 online", "a line of a list, piece by piece");
+    check(pt(L"Run by Zo\x00EB. You play there as Anna. Matches now: 3.") == L"Servidor de Zo\x00EB. L\x00E1 voc\x00EA joga como Anna. Partidas agora: 3." && pt(L"This invitation cannot be used: its code is damaged. Ask the host for a new one.").find(L"o c\x00F3") != std::wstring::npos, "names stay, reasons are looked up");
     ask({ .prompt = L"ONE" }); entry::close(); ask({ .prompt = L"ONE", .value = L"1" }); entry::accept(); check(got == "1" && gone == 1, "closed without a word");
 }

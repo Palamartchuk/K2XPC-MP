@@ -1,0 +1,51 @@
+K2XPC-MP 0.1.0 (experimental) - Killzone 2 no PC com jogo online
+Feito a partir do K2XPC 1.1.0, de dodoflump. Você precisa da sua própria cópia do jogo.
+
+LEIA ANTES
+  - É uma experiência. O online só foi testado em um único PC, com duas cópias do jogo. Nunca entre dois PCs nem pela internet.
+  - Jogue só com pessoas em quem você confia. Quem hospeda vê seu endereço de internet, seu nome e o que você faz no jogo.
+    Quem entra no seu servidor fica sabendo o seu endereço de internet.
+  - O programa não é assinado, e o Windows vai avisar. Confira o SHA-256 do arquivo que você baixou com o que a pessoa passou:
+      certutil -hashfile ARQUIVO.zip SHA256
+    Se for diferente, ou se você não confia, não abra.
+  - Os logs e a pasta userdata\bug_reports têm nomes e endereços de internet. Olhe antes de mandar para alguém.
+
+PREPARAR O JOGO
+  1. Ponha a pasta do K2XPC-MP em um lugar onde você pode gravar (não em Arquivos de Programas).
+  2. Ponha o jogo e as atualizações 1.28 e 1.29 na pasta UPDATE AND GAME DATA HERE. O arquivo dentro dela mostra como.
+  3. Abra K2XPC.exe e aperte BUILD GAME CODE. É só na primeira vez e leva alguns minutos.
+
+As páginas ONLINE ficam em português se o seu Windows estiver em português. Abaixo, o nome em inglês vem entre parênteses.
+
+ENTRAR NO SERVIDOR DE UM AMIGO
+  1. Peça a ele o arquivo de convite (.k2invite).
+  2. Aperte ONLINE, ABRIR CONVITE (OPEN INVITATION) e escolha o arquivo. Ou arraste o arquivo para a janela.
+  3. Veja de quem é o servidor e aperte ENTRAR (JOIN). Escolha seu nome. Se já estiver em uso, escolha outro.
+  4. Aperte JOGAR (PLAY). No jogo, escolha ZONA DE GUERRA (WARZONE).
+  Um jogador cria a partida (CREATE GAME) e os outros entram (JOIN GAME). Todos marcam que estão prontos.
+
+HOSPEDAR
+  1. Aperte ONLINE, HOSPEDAR NESTE PC (HOST ON THIS PC), HOSPEDAR AQUI (HOST HERE).
+  2. Em QUEM PODE ENTRAR (WHO CAN JOIN), escolha QUEM EU CONVIDAR (PLAYERS I INVITE).
+  3. Aperte CONVIDAR (INVITE), CRIAR O ARQUIVO (MAKE THE FILE), COPIAR ARQUIVO (COPY FILE) e cole em uma mensagem particular.
+  4. Aperte JOGAR (PLAY). O servidor liga com o jogo e desliga quando o último jogo fecha.
+  Para os outros chegarem até você, leia HOSTING.txt antes: ele fala do firewall do Windows e do roteador. O K2XPC não mexe neles.
+  Para tirar alguém: HOSPEDAR NESTE PC, JOGADORES (PLAYERS), REMOVER ou BANIR.
+
+PARTIDA PRIVADA
+  Em CREATE GAME, OPTIONS, ponha uma senha em Password. Passe a senha só para quem vai jogar. O dono do servidor também pode ver.
+
+AMIGOS
+  Aperte ONLINE, AMIGOS (FRIENDS) e adicione o nome. Os dois precisam adicionar um ao outro.
+  No jogo: ZONA DE GUERRA (WARZONE), JOIN GAME, JOIN FRIEND mostra a partida do amigo.
+
+O QUE AINDA FALTA
+  Não há voz, clãs, mensagens nem chat de texto na partida. Os pontos e a patente valem só no servidor em que você jogou.
+  Algumas páginas do online aparecem em inglês.
+
+SE NÃO FUNCIONAR
+  "O anfitrião saiu ou o servidor está desligado": volte para ZONA DE GUERRA e tente de novo quando ele estiver ligado.
+  "Você não entrou": quem hospeda removeu ou baniu você, ou o convite acabou. Fale com essa pessoa.
+
+Killzone é uma marca da Sony Interactive Entertainment. Este é um projeto de fã, sem ligação com a Sony, a Guerrilla Games ou o autor
+do K2XPC. Licença das mudanças: LICENSE.txt. Programas de outros: THIRD_PARTY.txt.

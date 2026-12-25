@@ -148,6 +148,11 @@ def check(folder, server='server', names=None):
             if re.match((re.escape(server) + '/' if server else '') + r'(Horizon|SVO)/static/[^/]+\.json$', rel): bad += [(rel, w, s) for w, s in settings(rel, data)]
     s = os.path.join(folder, server)
     if os.path.isdir(os.path.join(s, 'Horizon')): bad += listen_ok(s)
+    if server and os.path.isfile(os.path.join(folder, 'K2XPC.exe')):  # a player's package says under which license the fork's changes are
+        said = lambda p: open(p, 'rb').read().replace(b'\r', b'')
+        p = os.path.join(folder, 'LICENSE.txt')
+        if not os.path.isfile(p) or said(p) != said(ROOT + '/LICENSE'): bad.append(('LICENSE.txt', 'missing, or not the LICENSE of the sources', ''))
+        else: bad = [b for b in bad if b[:2] != ('LICENSE.txt', 'git user.name')]  # its copyright line names the owner, who chose to; only there, and only word for word
     g = os.path.join(folder, 'game')
     if server and os.path.isdir(g) and os.listdir(g): bad.append(('game/', 'built game code', ', '.join(os.listdir(g))[:80]))
     return bad

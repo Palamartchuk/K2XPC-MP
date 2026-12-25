@@ -4,6 +4,7 @@
 #include "launcher.h"
 #include "launcher_entry.h"
 #include "launcher_online.h"
+#include "launcher_text.h"
 #include "game_build.h"
 #include "ps3pad.h"
 #include "runtime.h"
@@ -94,7 +95,7 @@ struct Ui {
     float ends = 536; double cost = 0, cost_ribbons = 0, cost_wait = 0; int cost_n = 0, page_n = 0; // KZ_LAUNCHER_COST
     static double now() { static const double f = [] { LARGE_INTEGER q; QueryPerformanceFrequency(&q); return (double)q.QuadPart; }(); LARGE_INTEGER c; QueryPerformanceCounter(&c); return c.QuadPart / f; }
     void drop_layers() { field = {}; page_layer = {}; ribbon_picture = {}; drawn_key.clear(); }
-    WORD pad_last = 0; float stick_last = 0; double pad_look[4]{}; std::wstring own_version = wide(updater_own_version()) + (kFork ? L"  \x00B7  K2XPC-MP, the version with online play" : L"");
+    WORD pad_last = 0; float stick_last = 0; double pad_look[4]{}; std::wstring own_version = wide(updater_own_version()) + (kFork ? L" experimental  \x00B7  based on K2XPC 1.1.0 by dodoflump" : L"");
 
     void font(Com<IDWriteTextFormat>& f, const wchar_t* family, float size, DWRITE_FONT_WEIGHT w, DWRITE_TEXT_ALIGNMENT a = DWRITE_TEXT_ALIGNMENT_LEADING) {
         dw->CreateTextFormat(family, nullptr, w, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"en-us", f.put()); f->SetTextAlignment(a); f->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
@@ -257,8 +258,8 @@ struct Ui {
     void page_texts(const Info& i) {
         const UpdateState us = updater.state;
         // the brand and the clock
-        text(L"K2XPC", f_brand, { 64, 28, 400, 76 }, 0xFFFFFF); text(L"RUNS YOUR OWN COPY ON THIS PC", f_sub, { 66, 76, 600, 98 }, 0xD9D0C7);
-        if (!own_version.empty()) { uint32_t vc = 0xD9D0C7; std::wstring v = L"version " + own_version; if (us == UpdateState::newest) { v += L"  \x2713 up to date"; vc = 0x8FE6A4; } else if (us == UpdateState::unknown && asked) { v += L"  \x00B7  GitHub could not be reached"; vc = 0xFFD56A; } text(v, f_sub, { 186, 45, 640, 68 }, vc); }
+        text(kFork ? L"K2XPC-MP" : L"K2XPC", f_brand, { 64, 28, 400, 76 }, 0xFFFFFF); text(L"RUNS YOUR OWN COPY ON THIS PC", f_sub, { 66, 76, 600, 98 }, 0xD9D0C7);
+        if (!own_version.empty()) { uint32_t vc = 0xD9D0C7; std::wstring v = L"version " + own_version; if (us == UpdateState::newest) { v += L"  \x2713 up to date"; vc = 0x8FE6A4; } else if (us == UpdateState::unknown && asked) { v += L"  \x00B7  GitHub could not be reached"; vc = 0xFFD56A; } text(v, f_sub, { kFork ? 252.f : 186.f, 45, 800, 68 }, vc); }
         SYSTEMTIME st; GetLocalTime(&st); wchar_t clk[16]; swprintf(clk, 16, L"%02d:%02d", st.wHour, st.wMinute); text(clk, f_clock, { W - 200, 44, W - 64, 84 }, 0xFFFFFF);
         line({ 64, 112 }, { W - 64, 112 }, 0xFFFFFF, 0.22f);
         // the game: art and name, from the player's files
@@ -271,7 +272,7 @@ struct Ui {
         const D2D1_RECT_F box{ 520, 133, W - 64, 536 }; panel({ box.left, box.top, box.right, std::min(ends, box.bottom) }); // as high as its texts need (found by drawing them: when it was another height, draw() has the page drawn once more)
         float y = box.top + 18; const float lx = box.left + 24, vx = lx + 134, rx = box.right - 22;
         auto row = [&](const wchar_t* label, const std::wstring& v, uint32_t c = 0xF4F0EB, bool one_line = false) { const std::wstring t = one_line ? fit(v, f_value, rx - vx) : v; const float h = std::max(measure(t, f_value, rx - vx).height, 22.f); text(label, f_label, { lx, y + 3, vx - 8, y + 24 }, 0xFFB98A); text(t, f_value, { vx, y, rx, y + h + 2 }, c); y += h + 11; };
-        if (online::open()) online::texts(row, [&](const std::wstring& t, uint32_t c) { const float h = measure(t, f_small, rx - lx).height; text(t, f_small, { lx, y, rx, y + h + 2 }, c); y += h + 7; }, [&](const std::wstring& t, float x0, float y0, float x1, float y1, int look) { cell(t, { x0, y0, x1, y1 }, look); }, y);
+        if (online::open()) online::texts([&](const wchar_t* label, const std::wstring& v, uint32_t c) { const std::wstring l = label; row(launcher_say(L"@" + l).c_str(), l == L"RULES" || l == L"RUN BY" || l == L"SERVER NAME" ? v : launcher_say(v), c); } /* what others wrote stays as it is */, [&](const std::wstring& en, uint32_t c) { const std::wstring t = launcher_say(en); const float h = measure(t, f_small, rx - lx).height; text(t, f_small, { lx, y, rx, y + h + 2 }, c); y += h + 7; }, [&](const std::wstring& t, float x0, float y0, float x1, float y1, int look) { cell(look == 2 ? t : launcher_say(t), { x0, y0, x1, y1 }, look); }, y);
         else {
         auto where = [&](const fs::path& p) { if (p.empty()) return std::wstring(L"\x2717  not found"); const fs::path r = p.lexically_relative(data_folder); fs::path s = !r.empty() && *r.begin() != L".." ? r : p; if (s == L".") return std::wstring(L"\x2713  right in the DATA FOLDER"); return L"\x2713  " + s.make_preferred().wstring(); };
         const bool have_data = !i.data.empty() || (!i.update.empty() && update_has_data(i.update)), have_update = i.have_update; constexpr uint32_t WHITE = 0xF4F0EB, WARN = 0xFFD56A;
@@ -312,18 +313,19 @@ struct Ui {
         }
         ends = y + 8;
         // the actions
+        auto label = [&](const Button& b) { return online::open() && !b.top ? launcher_say(b.label) : b.label; }; // the ONLINE pages speak Portuguese too
         float bx = 64; const float by = 560, bh = 56; float pad = 26, gap = 14, least = 120; // narrower buttons when there are many
-        auto wide_as = [&](const Button& b) { return std::max(least, measure(b.label, f_button, 2000).width + 2 * pad); };
+        auto wide_as = [&](const Button& b) { return std::max(least, measure(label(b), f_button, 2000).width + 2 * pad); };
         for (int pass = 0; pass < 3; pass++) { float sum = 0; for (auto& b : buttons) if (!b.top) sum += wide_as(b) + gap; if (64 + sum - gap <= W - 64) break; least = pass ? 0 : 90; pad = pass ? 12.f : 18.f; gap = 10; }
         float top_right = W - 164; for (size_t k = 0; k < buttons.size(); k++) {
             Button& b = buttons[k]; if (b.top) { const float bw = measure(b.label, f_button, 2000).width + 44; b.r = { top_right - bw, 38, top_right, 38 + 48 }; top_right -= bw + 12; } else { const float bw = wide_as(b); b.r = { bx, by, bx + bw, by + bh }; bx += bw + gap; }
             const bool on = (int)k == focus, news = b.ps3 || (b.top && (us == UpdateState::available || us == UpdateState::failed));
             if (!on) { fill(b.r, 0x12151C, 0.94f, 7); fill(b.r, news ? 0xFF6A2B : 0xFFFFFF, news ? 0.30f : 0.07f, 7); } // the chosen one's is drawn every frame
             { Com<ID2D1SolidColorBrush> e; rt->CreateSolidColorBrush(on ? rgb(0xFFA36B, 0.95f) : news ? rgb(0xFF8A45, 0.8f) : rgb(0xFFFFFF, 0.26f), e.put()); rt->DrawRoundedRectangle(D2D1::RoundedRect(b.r, 7, 7), e, on ? 2.f : 1.f); }
-            text(b.label, f_button, { b.r.left, (b.r.top + b.r.bottom) / 2 - 12, b.r.right, b.r.bottom }, 0xFFFFFF);
+            text(label(b), f_button, { b.r.left, (b.r.top + b.r.bottom) / 2 - 12, b.r.right, b.r.bottom }, 0xFFFFFF);
         }
-        text(entry::on() ? std::wstring(by_pad ? L"\x24B6  letter     \x24CD  delete     START  done     \x24B7  cancel" : L"type it     ENTER  done     ESC  cancel") : (by_pad ? L"\x2190 \x2192  choose     \x24B6  select     \x24B7  " : L"\x2190 \x2192  choose     ENTER  select     ESC  ") + std::wstring(online::back_word()), f_small, { 64, H - 58, 640, H - 34 }, 0xD9D0C7);
-        { const std::wstring own = L"K2XPC needs your own copy of the game. It ships nothing of it."; text(own, f_small, { W - 64 - measure(own, f_small, 2000).width - 2, H - 58, W - 60, H - 34 }, 0xC4BBB2); }
+        const std::wstring keys = entry::on() ? std::wstring(by_pad ? L"\x24B6  letter     \x24CD  delete     START  done     \x24B7  cancel" : L"type it     ENTER  done     ESC  cancel") : (by_pad ? L"\x2190 \x2192  choose     \x24B6  select     \x24B7  " : L"\x2190 \x2192  choose     ENTER  select     ESC  ") + std::wstring(online::back_word()); text(online::open() ? launcher_say(keys) : keys, f_small, { 64, H - 58, 640, H - 34 }, 0xD9D0C7);
+        { const std::wstring need = L"K2XPC needs your own copy of the game. It ships nothing of it.", own = online::open() ? launcher_say(need) : need; text(own, f_small, { W - 64 - measure(own, f_small, 2000).width - 2, H - 58, W - 60, H - 34 }, 0xC4BBB2); }
     }
     bool make_target() {
         drop_layers(); rt = {}; hrt = {};
@@ -406,7 +408,7 @@ static LaunchChoice run_page(bool checked = false) {
     const UINT dpi = GetDpiForSystem(); RECT work{ 0, 0, 1920, 1080 }; SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0); const int ww = work.right - work.left, wh = work.bottom - work.top;
     // The page grows with its window: on a large screen the window takes 72 % of its height, so that the texts are not tiny on 1440 or 2160 lines without Windows' scaling
     const int ph = std::min({ std::max(MulDiv(720, dpi, 96), wh * 72 / 100), wh * 92 / 100, ww * 92 / 100 * 9 / 16 }), pw = ph * 16 / 9; RECT r{ 0, 0, pw, ph }; AdjustWindowRectExForDpi(&r, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
-    u.hwnd = CreateWindowExW(0, c.lpszClassName, L"K2XPC", WS_OVERLAPPEDWINDOW, work.left + (ww - (r.right - r.left)) / 2, work.top + std::max(0L, (wh - (r.bottom - r.top)) / 2), r.right - r.left, r.bottom - r.top, nullptr, nullptr, c.hInstance, nullptr);
+    u.hwnd = CreateWindowExW(0, c.lpszClassName, kFork ? L"K2XPC-MP" : L"K2XPC", WS_OVERLAPPEDWINDOW, work.left + (ww - (r.right - r.left)) / 2, work.top + std::max(0L, (wh - (r.bottom - r.top)) / 2), r.right - r.left, r.bottom - r.top, nullptr, nullptr, c.hInstance, nullptr);
     if (!u.hwnd) kz_log("launcher: CreateWindowExW failed (%lu)", GetLastError());
     DragAcceptFiles(u.hwnd, TRUE); u.online_attach();
     // Tests: KZ_LAUNCHER_SHOTS=folder draws off screen (no window shown) and saves the page every 2 s; KZ_LAUNCHER_KEYS="2:right,3:enter" presses keys
@@ -449,7 +451,7 @@ static LaunchChoice run_page(bool checked = false) {
 }
 
 LaunchChoice launcher_run(bool direct) {
-    root = game_install_root(); config_file = root / "k2xpc.cfg"; load_folder(); online::load();
+    root = game_install_root(); config_file = root / "k2xpc.cfg"; load_folder(); online::load(); kz_log("launcher: %s%s", kFork ? "K2XPC-MP " : "K2XPC ", updater_own_version().c_str());
     if (direct) { // the skip-launcher exe: the same checks without a window; when all is ready the game starts at once, else the launcher shows what is missing
         ensure_data_folder(); check();
         for (;;) { { std::lock_guard g(info_lock); if (info.status != Status::checking && info.status != Status::combining) { if (info.status == Status::ready && online::direct()) return online::finish(ready_choice()); break; } } Sleep(10); }

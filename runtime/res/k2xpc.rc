@@ -1,12 +1,13 @@
+// K2XPC-MP: a version of its own, not the original's (docs/K2XPC.md, "Version"). The program stays K2XPC.exe, and its folders keep their names.
 // K2XPC's icon (k2xpc.ico, drawn for K2XPC: tools/package/README in docs/K2XPC.md) and version details.
 #include <winver.h>
 1 ICON "k2xpc.ico"
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 1,1,0,0
-PRODUCTVERSION 1,1,0,0
+FILEVERSION 0,1,0,0
+PRODUCTVERSION 0,1,0,0
 FILEFLAGSMASK 0x3fL
-FILEFLAGS 0x0L
+FILEFLAGS 0x2L // VS_FF_PRERELEASE
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 FILESUBTYPE 0x0L
@@ -15,13 +16,14 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName", "K2XPC"
-            VALUE "FileDescription", "K2XPC - runs your own copy of the game on this PC"
-            VALUE "FileVersion", "1.1.0"
+            VALUE "CompanyName", "K2XPC-MP"
+            VALUE "FileDescription", "K2XPC-MP - runs your own copy of the game on this PC, with online play"
+            VALUE "FileVersion", "0.1.0 experimental"
             VALUE "InternalName", "K2XPC"
             VALUE "OriginalFilename", "K2XPC.exe"
-            VALUE "ProductName", "K2XPC"
-            VALUE "ProductVersion", "1.1.0"
+            VALUE "ProductName", "K2XPC-MP"
+            VALUE "ProductVersion", "0.1.0 experimental"
+            VALUE "Comments", "Based on K2XPC 1.1.0 by dodoflump. Killzone is a trademark of Sony Interactive Entertainment, which has nothing to do with this program."
         END
     END
     BLOCK "VarFileInfo"

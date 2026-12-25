@@ -28,7 +28,7 @@ void hit(wchar_t c) { if (c == SHIFT) upper = !upper; else if (c == MORE) marks 
 std::wstring name(wchar_t c) { return c == SHIFT ? (upper ? L"abc" : L"ABC") : c == MORE ? (marks ? L"abc" : L"#+=") : c == DEL ? L"DELETE" : c == SPACE ? L"SPACE" : std::wstring(1, c); }
 void paste() { if (!OpenClipboard(nullptr)) return; if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) if (const wchar_t* t = (const wchar_t*)GlobalLock(h)) { for (size_t n = 0; t[n] && n < 1000; n++) put(t[n]); GlobalUnlock(h); } CloseClipboard(); }
 }
-void open(Ask a) { ask = std::move(a); shown = grid = true; wrong.clear(); upper = marks = false; cx = 0; cy = 1; held = -1; since = GetTickCount64(); }
+void open(Ask a) { ask = std::move(a); shown = grid = true; wrong = ask.why; upper = marks = false; cx = 0; cy = 1; held = -1; since = GetTickCount64(); }
 void close() { shown = false; if (!ask.value.empty()) SecureZeroMemory(ask.value.data(), ask.value.size() * sizeof(wchar_t)); ask = {}; }
 bool on() { return shown; }
 bool keys_chosen() { return shown && grid; }

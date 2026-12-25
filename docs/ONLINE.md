@@ -18,12 +18,12 @@ Mouse and keyboard, 24 December 2026: one of the two players used only these, fr
 
 With RPCN accounts, 24 December 2026: both players signed in at an RPCN server on the same PC, the game server checked their tickets, and they met in one match.
 
-**It is not proven for players.** It was only tried with a modified game server and an RPCN server of our own, on one PC, never over the internet.
+**It is not proven for players.** There is no voice and no text chat in a match, and clans and messages do not work. It was only tried with a modified game server and an RPCN server of our own, on one PC, never over the internet.
 
 ## Settings
 The launcher's ONLINE page (`launcher_online.cpp`) lists the servers the player has added, this PC first if it hosts. PLAY uses the marked one. The other
 pages are OPEN INVITATION, HOST ON THIS PC, FRIENDS and MORE (name, ONLINE PLAY on or off, a K2XPC-MP server by its address, other servers with address,
-certificate and RPCN sign-in). All text is typed in the launcher (`launcher_entry.cpp`), with a drawn keyboard for the controller and the mouse.
+certificate and RPCN sign-in, under ADVANCED). The pages are in English, and in Portuguese on a Windows that is (`launcher_text.cpp`; `KZ_LAUNCHER_LANG=en` or `pt` for tests). All text is typed in the launcher (`launcher_entry.cpp`), with a drawn keyboard for the controller and the mouse.
 
 What the launcher writes, in `userdata`: `servers.json` and `online_list.cfg` for the added servers, `online_here.cfg` for the server on this PC,
 `online.cfg` for a server given by hand, or by an invitation of version 1. k2xpc.cfg has `online` (0 or 1), `online_server` (`list`, `host` or
@@ -82,7 +82,7 @@ keeps only the code's SHA-256, in `server/access.json`, with the uses left.
 - The tickets have "K2MP" as their signer, otherwise they are like the test tickets. A server that knows the key is needed. The key itself is never sent.
 - With a key the server may be outside the local network, but then only through its tunnel.
 - A refused invitation: the game itself only says "check network connection". `net.cpp` (0x4CA098, the game's function for the answer to the sign-in) shows a
-  notice when the server answers `MediusLoginFailed` (-995), and only then. The server has to send the whole answer, as for a success: the game drops a shorter one.
+  notice with the likely reasons when the server answers `MediusLoginFailed` (-995), and only then; the error page after it says the same. The server has to send the whole answer, as for a success: the game drops a shorter one.
 - `services_tests enter <file or address> <name> <folder>` does what the launcher does with an invitation; `KZ_NET=<folder>/online.cfg` then plays there.
   `KZ_TEST_JOIN="<address>|<server folder>"` lets the test `join` try all answers of a running server.
 
@@ -102,7 +102,8 @@ the player's file (`sub_004B1EC8` in `net.cpp`), so no server is asked and none 
 - The player's key and name are the same everywhere. Each server gets only signed tickets, never the key.
 - A file that is damaged or from a newer version is not overwritten. Entries it does not know are kept.
 - The game asks for its ticket before the page opens. At the choice K2XPC replaces it with one for the server chosen (`renew_ticket` in `net.cpp`).
-- A server that is off, does not answer or has an unknown name ends in the game's error page ("DISCONNECTED FROM THE NETWORK", code -10 or 4002). From there
+- A server that is off, does not answer or has an unknown name ends in the game's error page (code -10 or 4002; 5021 when the host leaves during a match; -16 when the server ended the session, also after a ban). The game
+  called that an "unrecoverable error" of the player's network; now the page says that the host has left or the server is off (`edit_error` in `port_menu.cpp`). From there
   WARZONE shows the list again, and another server can be chosen. For one that does not answer at all, a connection is given up after 7 s, and those the game tries right after it at once.
 - UPLOAD TO KILLZONE.COM in the campaign's statistics would open the first address of the list without a choice (`campaign/syncstatistics.jsp`), and crashed the game after it. A K2XPC server has no place for them:
   the button now only says that nothing was sent (`edit_upload` in `port_menu.cpp`).
@@ -206,7 +207,7 @@ Ports are the server's: universe 10071, sign-in 10075, lobby 10078, matches 1007
 - The match browser filters with "field 5 greater than 0", the field on the left.
 - For the match the game takes UDP ports from 6000 to 6999, and gives up (network error 5015) when one is in use, as with two copies on one PC. `net.cpp` then
   gives it a free one. The game does not learn the other number, so this needs a server that answers to where a packet came from, as MultiServer3 does.
-- `game/tempgame.jsp` belongs to the statistics. Without it the game offers to play without them.
+- `game/tempgame.jsp` belongs to the statistics, which the server keeps (`server/data`). On a server without that page the game offers to play without them.
 - The game hands the players it met to the console's list (`sceNpBasicAddPlayersHistoryAsync`) and keeps the number of that request until it is told that it is
   done. It does not leave the network while another player waits to be handed over. `net.cpp` answers with 0, "nothing pending". A number that was never
   finished left some players at "DISCONNECTING FROM THE NETWORK..." or kept WARZONE from opening again.
@@ -230,8 +231,7 @@ What blocking somebody does:
 
 - The two are no friends any more in this file, and neither sees whether the other is online or in which match, even if the other keeps the friendship.
 - The server does not pass on the blocked player's messages in the lobby (requests of the game's own, such as for clans).
-- It does **not** keep the blocked player out of a match, and it does not hide what they write or say **in** a match: that goes through the match server, which
-  does not know who has blocked whom. The game's own MUTE, in the list of players before the match, is there for that. The host can take an invitation back.
+- It does **not** keep the blocked player out of a match: the match server does not know who has blocked whom. The host of the server can remove or ban a player.
 
 This needs a server with the changes for it (`Killzone2/Friends.cs`): as it is, MultiServer3 takes the block list for the friend list.
 
@@ -273,5 +273,6 @@ These three also apply with online play off:
 ## Missing
 - The consent of the people who run public servers, and a try with one (see "Sign-in").
 - The changes to the server, published where its players can use them.
-- The statistics (`game/tempgame.jsp`).
-- Microphone, messages, clans.
+- A try between two PCs, and one over the internet.
+- Voice, clans, messages, and text chat in a match.
+- Statistics are there, but each server has its own: points and rank do not go along to another one. Those of the campaign are not sent anywhere.

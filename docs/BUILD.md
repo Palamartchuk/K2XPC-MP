@@ -1,6 +1,10 @@
 # Build and run (Git Bash, from port/)
 Needs VS 2022 BuildTools with the clang-cl, CMake and Windows SDK components, plus Python 3.
 
+You also need the decrypted EBOOT.elf of update 1.29 from your own copy of the game: the game's code is translated from it, and nothing here can decrypt it.
+**`env.sh` has the paths of one PC.** Change `VS`, `MSVC_VER`, `SDK_VER` and `KIT` in it to where yours are, and `VULKAN_SDK` if it is another version.
+`tools/package/get_toolchain.sh`, for the package, checks signatures with `gpg` (Git for Windows has it). The game server for online play needs the .NET SDK 10 ([ONLINE-SETUP.md](ONLINE-SETUP.md)).
+
     . ./env.sh
     mkdir -p build/tools
     clang-cl -nologo -std:c++20 -O2 -EHsc -D_CRT_SECURE_NO_WARNINGS tools/ppurecomp/main.cpp tools/ppurecomp/emit.cpp tools/ppurecomp/regs.cpp -Febuild/tools/ppurecomp.exe -Fobuild/tools/

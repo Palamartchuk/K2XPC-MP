@@ -96,7 +96,13 @@ the install. That build is the same program as development's `kz2.exe`, except:
   are kept as `k2xpc.1.log` to `k2xpc.4.log` (main.cpp, keep_logs; a run that logged nothing takes no place). Given somewhere (a redirected file, or the pipe the builder
   gives its own `--prepare-shaders`), it keeps it; `--build-game` started from a terminal attaches to it and prints there.
 - Development stays a console program, so that every script and log works as before.
-Both carry `runtime/res/k2xpc.rc`: K2XPC's icon, also on the launcher's and the game's windows, and version details (K2XPC 1.0.9).
+Both carry `runtime/res/k2xpc.rc`: K2XPC's icon, also on the launcher's and the game's windows, and version details.
+
+### Version
+K2XPC-MP has a version of its own, 0.1.0 (experimental), which says nothing about the original's: it is based on K2XPC 1.1.0. The launcher shows both. The program is still called
+K2XPC.exe, and `userdata`, `game` and `k2xpc.cfg` keep their names, so saves and settings made with K2XPC stay where they are.
+K2XPC-MP does not look for updates (`kFork` in `updater.h`): what "UPDATE" below says is about the original.
+
 The icon is drawn for K2XPC (`tools/package/make_icon.py` makes it): a dark tile with a sweep of warm light like the launcher's, and
 "K2" over "XPC" in the angular stencil letters of the GitHub page's title, "K2" alone at 16 and 24 pixels (20 December 2026; the
 earlier "K2X" in Bahnschrift is in build/snapshots/icon-before-1.0). `runtime/res/k2xpc_1024.png` is the large version.

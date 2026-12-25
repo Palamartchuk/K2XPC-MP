@@ -12,6 +12,6 @@ for f in spurecomp regflow floatrun spu_isa programs analyze; do cp tools/spurec
 C=build/linux/clang-full; mkdir -p $K/toolchain/llvm/{bin,lib,libexec}; cp $C/bin/{clang,clang-19,ld.lld,lld} $K/toolchain/llvm/bin/; cp -r $C/lib/clang $K/toolchain/llvm/lib/; cp $C/libexec/*.so* $K/toolchain/llvm/libexec/; cp -r $C/distro-info/licenses $K/licenses/clang
 P=build/linux/python-full; cp $P/bin/python3.12 $K/toolchain/python/bin/python3; cp -r $P/lib/python3.12 $K/toolchain/python/lib/; ls -d $P/lib/libpython* > /dev/null 2>&1 && cp $P/lib/libpython3.12.so.1.0 $K/toolchain/python/lib/
 (cd $K/toolchain/python/lib/python3.12 && rm -rf test idlelib tkinter lib2to3 ensurepip turtledemo turtle.py site-packages config-3.12-* pydoc_data unittest __pycache__ && find . -name __pycache__ -prune -exec rm -rf {} +)
-cp build/linux/ffmpeg/libffh264.so $K/lib/; cp linux/package/licenses/*.txt $K/licenses/; cp build/linux/python-full/lib/python3.12/LICENSE.txt $K/licenses/Python.txt; cp linux/package/THIRD_PARTY.txt $K/
+cp build/linux/ffmpeg/libffh264.so $K/lib/; cp linux/package/licenses/*.txt $K/licenses/; cp LICENSE $K/licenses/K2XPC-MP.txt; cp build/linux/python-full/lib/python3.12/LICENSE.txt $K/licenses/Python.txt; cp linux/package/THIRD_PARTY.txt $K/
 cp linux/package/AppRun linux/package/k2xpc.desktop $O/; python linux/tools/icon.py runtime/res/k2xpc_1024.png $O/k2xpc.png 256; cp $O/k2xpc.png $O/.DirIcon
 du -sm $K $K/* | sort -n
