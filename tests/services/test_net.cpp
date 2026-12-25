@@ -219,7 +219,10 @@ static void test_local_server() {
     t = seconds(); for (int i = 0; i < 100000; i++) local_server_state(); CHECK(seconds() - t < 0.1, "cheap for every frame"); { std::ifstream f(root / "userdata/server_svo.log"); std::string l; std::getline(f, l); CHECK(l.starts_with("SVO here, true"), "%s", l.c_str()); }
     // Two more at once use the same one; it outlives this one's stop and the crash of one of them, and ends with the last
     HANDLE ready = CreateEventA(nullptr, FALSE, FALSE, "Local\\K2XPC-test-user-ready"), user[2]; const std::wstring arg = L"--use-server \"" + root.wstring() + L"\""; for (auto& u : user) { u = other_program(me, arg); CHECK(u != nullptr); } for (int i = 0; i < 2; i++) CHECK(!WaitForSingleObject(ready, 15000));
-    CHECK(runs(0) == 1 && runs(1) == 1, "still one server"); local_server_stop(); CHECK(local_server_state() == ServerState::off); Sleep(300); CHECK(open(10071) == INVALID_SOCKET); TerminateProcess(user[0], 1); Sleep(300); CHECK(open(10071) == INVALID_SOCKET, "the other one still has it");
+    CHECK(runs(0) == 1 && runs(1) == 1, "still one server");
+    // A file written now is news to that server. Stopped and started here it goes on, for the others hold it
+    const fs::path news = root / "server/host.json"; CHECK(!local_server_older(root, news), "no such file"); Sleep(50); std::ofstream(news) << 1; CHECK(local_server_older(root, news)); local_server_stop(); local_server_start(root); CHECK(wait(ServerState::on)); CHECK(runs(0) == 1 && local_server_older(root, news), "still the old one");
+    local_server_stop(); CHECK(local_server_state() == ServerState::off); Sleep(300); CHECK(open(10071) == INVALID_SOCKET); TerminateProcess(user[0], 1); Sleep(300); CHECK(open(10071) == INVALID_SOCKET, "the other one still has it");
     TerminateProcess(user[1], 1); CHECK(gone(), "ends with the last");
     // Two started at the same moment start it once
     for (auto& u : user) { CloseHandle(u); u = other_program(me, arg); } for (int i = 0; i < 2; i++) CHECK(!WaitForSingleObject(ready, 15000)); CHECK(runs(0) == 2 && runs(1) == 2, "%d %d", runs(0), runs(1)); for (auto& u : user) { TerminateProcess(u, 1); CloseHandle(u); } CHECK(gone()); CloseHandle(ready);
@@ -228,7 +231,7 @@ static void test_local_server() {
     std::ofstream(dir[0] / "refuse") << 1; local_server_start(root); CHECK(wait(ServerState::failed)); CHECK(why.find("server_horizon.log") != why.npos, "%s", why.c_str()); fs::remove(dir[0] / "refuse"); CHECK(gone());
     // A port of another program (this one), then free
     SOCKET s = open(10075); CHECK(s != INVALID_SOCKET); local_server_start(root); CHECK(wait(ServerState::failed)); printf("  %s\n", why.c_str()); CHECK(why.find("30075") != why.npos && why.find("services_tests") != why.npos); closesocket(s); local_server_start(root); CHECK(wait(ServerState::on));
-    local_server_stop(); local_server_start(root); CHECK(wait(ServerState::on), "stopped and started at once"); local_server_start(root); local_server_stop(); CHECK(gone()); local_server_start(root); local_server_stop(); Sleep(1000); CHECK(gone() && local_server_state() == ServerState::off, "stopped while starting"); fs::remove_all(root, ec);
+    local_server_stop(); local_server_start(root); CHECK(wait(ServerState::on), "stopped and started at once"); { const int n = runs(0); std::ofstream(root / "server/host.json") << 2; CHECK(local_server_older(root, root / "server/host.json")); local_server_stop(); local_server_start(root); CHECK(wait(ServerState::on)); CHECK(runs(0) == n + 1 && !local_server_older(root, root / "server/host.json"), "a new one, which knows the file"); } local_server_start(root); local_server_stop(); CHECK(gone()); local_server_start(root); local_server_stop(); Sleep(1000); CHECK(gone() && local_server_state() == ServerState::off, "stopped while starting"); CHECK(!local_server_older(root, root / "server/host.json"), "none runs"); fs::remove_all(root, ec);
 }
 
 static int net_main(int argc, char** argv) { // before anything else in main; -1: go on

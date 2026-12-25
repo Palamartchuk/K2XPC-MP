@@ -19,6 +19,7 @@ namespace fs = std::filesystem;
 
 namespace {
 struct Handle { HANDLE h = nullptr; Handle(HANDLE x = nullptr) : h(x == INVALID_HANDLE_VALUE ? nullptr : x) {} ~Handle() { if (h) CloseHandle(h); } Handle(const Handle&) = delete; Handle& operator=(const Handle&) = delete; explicit operator bool() const { return h != nullptr; } };
+struct Job : Handle { static inline std::atomic<int> held{ 0 }; Job(HANDLE x) : Handle(x) { held++; } ~Job() { if (h) CloseHandle(h); h = nullptr; held--; } }; // held: a worker that was told to stop still has its own for a moment
 struct Lock { HANDLE h; bool got; Lock(HANDLE m, DWORD ms) : h(m) { const DWORD r = WaitForSingleObject(m, ms); got = r == WAIT_OBJECT_0 || r == WAIT_ABANDONED; } ~Lock() { if (got) ReleaseMutex(h); } };
 struct Program { const wchar_t* name; const wchar_t* log; std::vector<int> ports; }; // the ports that have to be free
 const Program kPrograms[2] = { { L"Horizon", L"server_horizon.log", { 10071, 10073, 10075, 10078 } }, { L"SVO", L"server_svo.log", { 10060, 10061 } } };
@@ -100,7 +101,8 @@ void work(fs::path root, unsigned me) {
     auto finish = [&](ServerState s, const std::string& why) { // the job goes with a failure, and with it what is left of the server
         std::shared_ptr<Handle> old; { std::lock_guard g(state_lock); if (!current()) return; reason = why; state = s; if (s == ServerState::failed) old.swap(job); } kz_log("server: %s", s == ServerState::on ? "ready" : why.c_str()); };
     WSADATA wsa; WSAStartup(MAKEWORD(2, 2), &wsa); Handle gate(CreateMutexW(nullptr, FALSE, object_name(root, L"start").c_str()));
-    auto j = std::make_shared<Handle>(CreateJobObjectW(nullptr, object_name(root, L"job").c_str()));
+    for (int i = 0; i < 80 && current() && Job::held; i++) Sleep(100); if (!current()) return; // stopped and started again: the old server ends first, or this would find it and keep it
+    auto j = std::make_shared<Job>(CreateJobObjectW(nullptr, object_name(root, L"job").c_str()));
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION li{}; li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     if (!gate || !*j || !SetInformationJobObject(j->h, JobObjectExtendedLimitInformation, &li, sizeof li)) return finish(ServerState::failed, "The server could not be started (Windows error " + std::to_string(GetLastError()) + ").");
     { std::lock_guard g(state_lock); if (!current()) return; job = j; }
@@ -122,6 +124,12 @@ void work(fs::path root, unsigned me) {
 
 bool local_server_installed(const fs::path& root) { std::error_code ec; return fs::is_regular_file(exe(root, kPrograms[0]), ec) && fs::is_regular_file(exe(root, kPrograms[1]), ec); }
 fs::path local_server_certificate(const fs::path& root) { return root / "server/SVO/static/SSL/MultiServer_rootca.pem"; }
+bool local_server_older(const fs::path& root, const fs::path& file) {
+    WIN32_FILE_ATTRIBUTE_DATA a; if (!GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &a)) return false;
+    Handle j(OpenJobObjectW(JOB_OBJECT_QUERY, FALSE, object_name(root, L"job").c_str())); if (!j) return false;
+    for (DWORD id : job_pids(j.h)) { Handle p(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, id)); FILETIME born, x, y, z; if (p && GetProcessTimes(p.h, &born, &x, &y, &z) && CompareFileTime(&born, &a.ftLastWriteTime) < 0) return true; }
+    return false;
+}
 ServerState local_server_state(std::string* why) { const ServerState s = state; if (why) { std::lock_guard g(state_lock); *why = s == ServerState::failed ? reason : ""; } return s; }
 void local_server_start(const fs::path& given) {
     std::error_code ec; const fs::path root = fs::absolute(given, ec).make_preferred(); std::shared_ptr<Handle> old; std::lock_guard g(state_lock);
