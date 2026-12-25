@@ -4,3 +4,5 @@ ImportFn net_lookup(const char*) { return nullptr; }
 void net_callbacks(PPUContext&) {}
 bool pad_mine() { return true; }
 PPU_FUNC(orig_004CA098); PPU_FUNC(sub_004CA098); PPU_FUNC(sub_004CA098) { orig_004CA098(ctx, base); } // the answer to the sign-in
+PPU_FUNC(orig_004B1EC8); PPU_FUNC(sub_004B1EC8); PPU_FUNC(sub_004B1EC8) { orig_004B1EC8(ctx, base); } // the list of servers
+PPU_FUNC(orig_004B1FA0); PPU_FUNC(sub_004B1FA0); PPU_FUNC(sub_004B1FA0) { orig_004B1FA0(ctx, base); } // the server that was chosen

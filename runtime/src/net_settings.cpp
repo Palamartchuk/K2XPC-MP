@@ -34,7 +34,10 @@ std::string net_server_problem(const std::string& text) {
     uint32_t ip; if (host_name(text)) return {}; if (!net_ip(text, ip)) return "The server must be an IPv4 address, like 192.168.0.10, or a name, like game.example.com.";
     if (!ip || ip >= 0xE0000000) return text + " is not the address of a server."; return {};
 }
+NetSettings net_settings_for(const NetSettings& s, const ServerEntry& e) {
+    NetSettings n = s; n.servers = {}; n.servers_file.clear(); n.ca_file.clear(); n.ca = e.root; n.server_name = e.name; net_server_set(n, e.address); if (n.server >> 24 != 127) n.told.clear(); return n; }
 std::string net_place_problem(const NetSettings& s) { // without a sign-in the tickets are test tickets: they must not go to a server of other people
+    for (auto& e : s.servers.servers) if (std::string w = net_place_problem(net_settings_for(s, e)); !w.empty()) return w; if (!s.servers.servers.empty()) return {};
     if (!s.server && s.host.empty()) return "No server is set."; if (!s.kept_key.empty() && s.player_key.empty()) return "The key of the invitation cannot be read on this PC. Open the invitation again.";
     if (!s.rpcn.host.empty() && !s.player_key.empty()) return "The settings have an invitation and a sign-in. Only one of them can be used.";
     if (s.server && s.rpcn.host.empty() && s.player_key.empty() && !net_local(s.server)) return net_server_text(s) + " is not on your local network: it needs an invitation or a sign-in (SIGN-IN)."; // a name: again when it was looked up
@@ -90,6 +93,7 @@ std::string net_settings_read(const std::filesystem::path& file, NetSettings& s)
         else if (k == "rpcn") s.rpcn.host = v; else if (k == "rpcn_user") { if (auto w = net_name_problem(v); w.empty()) s.rpcn.user = v; else fail(w); }
         else if (k == "rpcn_secret") s.rpcn.secret = rpcn_unseal(s.kept_secret = v); else if (k == "rpcn_token") s.rpcn.token = rpcn_unseal(s.kept_token = v);
         else if (k == "rpcn_cert") { s.rpcn.pin = v; for (char& c : s.rpcn.pin) if (c >= 'A' && c <= 'F') c += 32; }
+        else if (k == "servers") { s.servers_file = path(v); if (auto w = server_list_read(s.servers_file, s.servers); !w.empty()) fail(w); }
         else if (k == "log") s.log = v == "1";
         else fail("The online settings have an unknown entry: \"" + k + "\".");
     } catch (const std::exception&) { fail("The online settings have a file name that cannot be read. They must be saved as UTF-8."); }
@@ -104,6 +108,7 @@ bool net_settings_write(const std::filesystem::path& file, const NetSettings& s)
     std::error_code ec; std::filesystem::create_directories(file.parent_path(), ec); auto t = file; t += ".tmp";
     auto path = [&](const std::filesystem::path& p) { return to_utf8(p.parent_path() == file.parent_path() ? p.filename() : p); }; // beside it: only the name, so that the folder can be moved
     { std::ofstream f(t, std::ios::trunc | std::ios::binary); f << "# Online play: written by K2XPC's launcher (ONLINE). docs/ONLINE.md\n"; if (const std::string v = net_server_text(s); !v.empty()) f << "server = " << v << "\n"; if (!s.server_name.empty()) f << "server_name = " << s.server_name << "\n"; if (!s.told.empty()) f << "told = " << s.told << "\n"; if (!key.empty()) f << "player_key = " << key << "\n"; f << "name = " << s.name << "\nregion = " << s.region << "\n";
+      if (!s.servers_file.empty()) f << "servers = " << path(s.servers_file) << "\n";
       if (!s.ca_file.empty()) f << "ca = " << path(s.ca_file) << "\n"; if (!s.key_file.empty()) f << "key = " << path(s.key_file) << "\n"; if (s.log) f << "log = 1\n";
       if (!a.host.empty()) { f << "rpcn = " << a.host << "\nrpcn_user = " << a.user << "\nrpcn_secret = " << secret << "\n"; if (!token.empty()) f << "rpcn_token = " << token << "\n"; if (!a.pin.empty()) f << "rpcn_cert = " << a.pin << "\n"; } if (!f.flush()) return false; }
     std::filesystem::rename(t, file, ec); return !ec;

@@ -243,7 +243,9 @@ static int net_main(int argc, char** argv) { // before anything else in main; -1
     return -1;
 }
 void test_invite(std::atomic<int>&, std::atomic<int>&, const fs::path&); void test_join(std::atomic<int>&, std::atomic<int>&, const fs::path&); void test_strangers(std::atomic<int>&, std::atomic<int>&, const fs::path&); // test_invite.cpp
+void test_servers(std::atomic<int>&, std::atomic<int>&, const fs::path&, const std::string&); std::string test_root(); // test_servers.cpp; a certificate, test_invite.cpp
 #define NET_TESTS { "net", test_net }, { "rpcn", test_rpcn }, { "net_settings", test_net_settings }, { "local_server", test_local_server }, { "invite", [] { test_invite(checks, failures, fs_user_root()); } }, { "join", [] { test_join(checks, failures, fs_user_root()); } }, \
+    { "servers", [] { test_servers(checks, failures, fs_user_root(), test_root()); } }, \
     { "strangers", [] { if (by_name("strangers")) test_strangers(checks, failures, fs_user_root()); } },
 #else
 #define NET_TESTS

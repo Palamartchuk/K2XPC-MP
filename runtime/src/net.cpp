@@ -10,6 +10,7 @@
 //                          closed servers had: .pem or .der, RSA up to 2048 bits
 //   key = C:\test\ticket.key   signs the test tickets, for a test server that checks them with the public half: P-256, 96 bytes (x, y, d)
 //   player_key, server_name   from an invitation (invite.h): signs the tickets, encrypted for this Windows user; what the host calls the server
+//   servers = servers.json    the servers the player has added (server_list.h); with any in it they take the place of server, ca and server_name
 //   told = 203.0.113.5     another address the server gives for itself; it leads to the server as well
 //   rpcn, rpcn_user, rpcn_secret, rpcn_token, rpcn_cert   the sign-in, written by the launcher (rpcn.h); then the name is that of the account
 //   log = 1                most network calls in the log, one line each
@@ -35,22 +36,36 @@
 #include <chrono>
 #include <map>
 #include <mutex>
+#include <memory>
 #include <set>
 #include <thread>
 #include <unordered_map>
 
 // ---- settings
 static bool on; static NetSettings cfg; // addresses in host order
-static u32 server() { // its address. A name is looked up at the start; when that failed, again when the game asks, but not all the time. 0: not known
-    static std::mutex one; static std::atomic<u32> ip; static ULONGLONG again = 0; if (const u32 r = ip) return r; std::lock_guard g(one); if (ip || GetTickCount64() < again) return ip;
-    const bool named = !cfg.host.empty(); if (const std::string wrong = net_resolve(cfg); !wrong.empty()) { kz_log("net: %s", wrong.c_str()); again = GetTickCount64() + 5000; return 0; }
-    if (named) kz_log("net: the server %s is %s", cfg.host.c_str(), net_ip_text(cfg.server).c_str()); ip = cfg.server; return ip; }
+// The servers the game may go to: one of the settings, or those the player has added (server_list.h). The game is at one of them at a time, or at none yet.
+struct Place { NetSettings s; std::string id; std::mutex one; std::atomic<u32> ip{ 0 }; ULONGLONG again = 0; };
+static std::vector<std::unique_ptr<Place>> places; static std::atomic<Place*> here;
+static u32 address(Place& p) { // of a server. A name is looked up at the start; when that failed, again when the game asks, but not all the time. 0: not known
+    if (const u32 r = p.ip) return r; std::lock_guard g(p.one); if (p.ip || GetTickCount64() < p.again) return p.ip;
+    const bool named = !p.s.host.empty(); if (const std::string wrong = net_resolve(p.s); !wrong.empty()) { kz_log("net: %s", wrong.c_str()); p.again = GetTickCount64() + 5000; return 0; }
+    if (!p.id.empty() && !net_local(p.s.server)) { kz_log("net: %s is outside the local network and has no encrypted connection: the game does not go there", p.s.server_name.c_str()); p.again = GetTickCount64() + 60000; if (named) p.s.server = 0; return 0; }
+    if (named) kz_log("net: the server %s is %s", p.s.host.c_str(), net_ip_text(p.s.server).c_str()); return p.ip = p.s.server; }
+static u32 server() { Place* p = here; return p ? address(*p) : 0; }
+[[maybe_unused]] static Place* server_of(u32 ip) { Place* p = here; return p && ip && ip == address(*p) ? p : nullptr; } // whose address it is; null: nobody's of ours
+static bool on_this_pc() { if (here) return server() >> 24 == 127; for (auto& p : places) if (p->ip >> 24 != 127) return false; return true; } // nothing outside is needed
 static bool allowed(u32 ip) { return ip && (ip == server() || net_local(ip)); }
 static void load() {
     const wchar_t* path = _wgetenv(L"KZ_NET"); if (!path || !*path) return;
     if (const std::string wrong = net_settings_read(path, cfg); !wrong.empty()) kz_fatal(nullptr, "KZ_NET: %s", wrong.c_str());
     WSADATA w; if (WSAStartup(MAKEWORD(2, 2), &w)) kz_fatal(nullptr, "KZ_NET: Windows sockets do not start"); on = true;
-    kz_log("net: online play is on, server %s, name %s", net_server_text(cfg).c_str(), cfg.name.c_str()); std::thread(server).detach();
+    kz_log("net: online play is on, server %s, name %s", cfg.servers.servers.empty() ? net_server_text(cfg).c_str() : (std::to_string(cfg.servers.servers.size()) + " in the list").c_str(), cfg.name.c_str());
+    auto add = [](const NetSettings& n, const std::string& id) { places.push_back(std::make_unique<Place>()); places.back()->s = n; places.back()->id = id; if (n.host.empty() && n.told.empty() && (id.empty() || net_local(n.server))) places.back()->ip = n.server; };
+    for (auto& e : cfg.servers.servers) if (cfg.servers.use.empty() || cfg.servers.use == e.id) {
+        if (!e.tunnel.empty()) { kz_log("net: %s is left out: it wants an encrypted connection, which this K2XPC does not have", e.name.c_str()); continue; }
+        add(net_settings_for(cfg, e), e.id); }
+    if (cfg.servers.servers.empty()) add(cfg, ""); if (places.size() == 1) here = places[0].get();
+    for (auto& p : places) std::thread([p = p.get()] { address(*p); }).detach();
 }
 static std::unordered_map<std::string, ImportFn>& table() { static std::unordered_map<std::string, ImportFn> t; return t; }
 struct NetReg { NetReg(const char* n, ImportFn f) { table()[n] = f; } };
@@ -61,10 +76,10 @@ ImportFn net_lookup(const char* name) { static std::once_flag once; std::call_on
 // ---- cellNetCtl: connected, with an address. Codes 16 to 20: own address, mask, router, first and second DNS server
 static constexpr u32 DNS_IP = 0xC0000235; // 192.0.2.53, an address nobody has: questions sent there are answered below, never sent
 static u32 own_ip() { // the address this PC uses towards the server
-    static std::atomic<u32> ip; if (!ip) { const u32 to = server(); u32 r = 0x7F000001; if (!to) return r;
+    static std::atomic<u32> ip, of; if (!ip || of != server()) { const u32 to = server(); u32 r = 0x7F000001; if (!to) return r;
         SOCKET s = ::socket(AF_INET, SOCK_DGRAM, 0);
         sockaddr_in a{}; a.sin_family = AF_INET; a.sin_port = htons(9); a.sin_addr.s_addr = htonl(to); int n = sizeof a;
-        if (!::connect(s, (sockaddr*)&a, sizeof a) && !::getsockname(s, (sockaddr*)&a, &n)) r = ntohl(a.sin_addr.s_addr); closesocket(s); ip = r; }
+        if (!::connect(s, (sockaddr*)&a, sizeof a) && !::getsockname(s, (sockaddr*)&a, &n)) r = ntohl(a.sin_addr.s_addr); closesocket(s); of = to; ip = r; }
     return ip;
 }
 static std::atomic<bool> ctl_on; static std::atomic<int> handlers;
@@ -98,15 +113,16 @@ static std::atomic<int> dialog;
 static void set_root(PPUContext& ctx) {
     constexpr u32 ROOT = 0x01047560, READ = 0x00EB7848, ADD = 0x00EB7820, SIZE = 776; // the root made from the image, two function descriptors, a certificate as rt_ssl keeps it
     constexpr u32 KEEP = 32, STEP = 784; static u32 ring = 0, turn = 0; // a new one each time: a connection that is just being made may still read the last
-    static std::mutex one; std::lock_guard g(one); static u32 c = 0, d = 0; static bool failed = false; if (cfg.ca.empty() || failed || (c && ld32(P(ROOT)) == c)) return;
+    static std::mutex one; std::lock_guard g(one); static u32 c = 0, d = 0; static bool failed = false; static Place* whose = nullptr; Place* p = here;
+    if (!p || p->s.ca.empty() || failed || (c && whose == p && ld32(P(ROOT)) == c)) return;
     if (ld32(P(READ)) != 0x0070D860 || ld32(P(ADD)) != 0x0070CD04) { failed = true; kz_log("net: the root certificate is not replaced: the game's TLS is not as expected"); return; }
-    std::string der = cfg.ca; static const char rsa[] = "\x2a\x86\x48\x86\xf7\x0d\x01\x01"; // 1.2.840.113549.1.1, then 5: SHA-1, 11 to 13: SHA-256, 384 and 512
+    std::string der = p->s.ca; static const char rsa[] = "\x2a\x86\x48\x86\xf7\x0d\x01\x01"; // 1.2.840.113549.1.1, then 5: SHA-1, 11 to 13: SHA-256, 384 and 512
     for (size_t i = 0; (i = der.find(rsa, i, 8)) != der.npos && i + 8 < der.size(); i += 8) if (der[i + 8] >= 11 && der[i + 8] <= 13) der[i + 8] = 5;
-    const bool first = !c; if (first) { ring = mem_alloc(KEEP * STEP + (u32)der.size(), 16); d = ring + KEEP * STEP; if (ring) memcpy(P(d), der.data(), der.size()); } if (!ring) { failed = true; kz_log("net: no memory for the root certificate"); return; }
+    const bool first = whose != p; if (!ring) ring = mem_alloc(KEEP * STEP, 16); if (first && ring) { d = mem_alloc((u32)der.size(), 16); if (d) memcpy(P(d), der.data(), der.size()); else ring = 0; } if (!ring) { failed = true; kz_log("net: no memory for the root certificate"); return; }
     c = ring + turn++ % KEEP * STEP; memset(P(c), 0, SIZE); st32(P(c + 20), 0x80); // a root; no function to free it with (+12): it stays
     const PPUContext keep = ctx; const bool read = guest_fn(ctx, READ, c, d, (u32)der.size()) != 0; if (read) guest_fn(ctx, ADD, c); ctx = keep;
     if (!read) { failed = true; kz_log("net: the game cannot read the root certificate of the settings"); return; }
-    st32(P(c + 20), (ld32(P(c + 20)) & ~0x18u) | 0x54); st32(P(ROOT), c); // checked (4), its own issuer (40), trusted (10)
+    st32(P(c + 20), (ld32(P(c + 20)) & ~0x18u) | 0x54); st32(P(ROOT), c); whose = p; // checked (4), its own issuer (40), trusted (10)
     if (first) kz_log("net: servers are checked against the root certificate of the settings (%u bytes)", (u32)der.size());
 }
 NET(cellNetCtlNetStartDialogLoadAsync) { if (dialog.exchange(1)) RET(0x80130193);
@@ -173,6 +189,7 @@ static sockaddr_in host_addr(u32 a) { sockaddr_in h{}; h.sin_family = AF_INET; h
 // A host that plays on its own PC reaches the server by another address than the one the server tells everybody: such an address leads to the server, and what comes back
 // from that port shows it again. With the server at 127.0.0.1 these are all addresses of this PC, and "told" of the settings.
 static std::mutex who_lock; static std::map<u16, u32> led; static std::set<u32> spoken; // port: the address the game knows; addresses the game has written to
+static u32 told_ip() { Place* p = here; return p && p->ip ? p->s.told_ip : 0; }
 static bool of_this_pc(u32 ip) { // under who_lock
     static std::map<u32, bool> known; if (auto i = known.find(ip); i != known.end()) return i->second; if (known.size() > 256) known.clear();
     SOCKET s = ::socket(AF_INET, SOCK_DGRAM, 0); sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(ip); const bool r = !::bind(s, (sockaddr*)&a, sizeof a); closesocket(s); return known[ip] = r; }
@@ -188,7 +205,7 @@ static bool route(sockaddr_in& h) {
     if (ip == DNS_IP) { h.sin_addr.s_addr = htonl(INADDR_LOOPBACK); h.sin_port = htons(dns_port()); return true; }
     const u32 to = server(); const u16 port = ntohs(h.sin_port);
     if (to) { std::lock_guard g(who_lock); if (ip == to) { led.erase(port); return true; }
-        if (ip && (ip == cfg.told_ip || (to >> 24 == 127 && ip >> 24 != 127 && net_local(ip) && of_this_pc(ip)))) { led[port] = ip; h.sin_addr.s_addr = htonl(to); return true; } }
+        if (ip && (ip == told_ip() || (to >> 24 == 127 && ip >> 24 != 127 && net_local(ip) && of_this_pc(ip)))) { led[port] = ip; h.sin_addr.s_addr = htonl(to); return true; } }
     if (allowed(ip)) { std::lock_guard g(who_lock); if (spoken.size() < 64) spoken.insert(ip); return true; }
     kz_log("net: %s:%u is neither the server nor local: refused", net_ip_text(ip).c_str(), ntohs(h.sin_port));
     return false; }
@@ -254,7 +271,7 @@ NET(setsockopt) { // (socket, level, option, value*, length)
 // With the server on this PC only to 127.0.0.1, where nobody else can reach it. Otherwise to every address of the PC: one that is bound to the network card cannot reach a server on this PC. The game takes its ports for a match from the same row
 // of numbers at every start and gives up when one is in use, as with a second game on this PC. Then it gets a free one; servers answer to where a packet came from.
 NET(bind) {
-    Sock k; if (!find(A32(0), k)) return fail(ctx, "bind", A32(0), E_BADF); sockaddr_in h = host_addr(A32(1)); h.sin_addr.s_addr = server() >> 24 == 127 ? htonl(INADDR_LOOPBACK) : 0; const u16 port = ntohs(h.sin_port);
+    Sock k; if (!find(A32(0), k)) return fail(ctx, "bind", A32(0), E_BADF); sockaddr_in h = host_addr(A32(1)); h.sin_addr.s_addr = on_this_pc() ? htonl(INADDR_LOOPBACK) : 0; const u16 port = ntohs(h.sin_port);
     int kind = 0, n = sizeof kind; getsockopt(k.s, SOL_SOCKET, SO_TYPE, (char*)&kind, &n); static const bool busy = getenv("KZ_NET_BUSY") != nullptr; // tests: as if all were in use
     const bool match = kind == SOCK_DGRAM && port >= 6000 && port < 7000; int r = match && busy ? -1 : ::bind(k.s, (sockaddr*)&h, sizeof h);
     if (r && match) { h.sin_port = 0; r = ::bind(k.s, (sockaddr*)&h, sizeof h); n = sizeof h; if (!r && !::getsockname(k.s, (sockaddr*)&h, &n)) kz_log("net: port %u is in use, %u instead", port, ntohs(h.sin_port)); }
@@ -405,4 +422,33 @@ PPU_FUNC(sub_004CA098) {
     if (status) kz_log("net: the sign-in failed, status %d", status);
     if (net_refused(status)) rsx::notice_online("THE SERVER DID NOT ACCEPT YOUR INVITATION: ASK THE HOST FOR A NEW ONE");
     orig_004CA098(ctx, base);
+}
+
+// ---- the list of servers. WARZONE has a page for it, up to ten names, which the game skips when there is one. The closed servers sent the list; here it is made from the
+// servers the player has added, so nobody is asked and no server can put another one into it. The object is the game's own of its offline mode, with five invented entries, in
+// place of the one that asks a server; its entries are {name, address, address of the menus, 2 more, u32, number}, 28 bytes. An address is "<id>.k2xpc.scee.com", which leads to the server chosen.
+PPU_FUNC(orig_004B1EC8); PPU_FUNC(sub_004B1EC8); PPU_FUNC(orig_004B1FA0); PPU_FUNC(sub_004B1FA0);
+PPU_FUNC(sub_004B0378); PPU_FUNC(sub_00060D78); PPU_FUNC(sub_004A6138); PPU_FUNC(sub_000112B0); PPU_FUNC(sub_00010AC0);                    // leaves a server; new; that list; memory
+PPU_FUNC(sub_00025FE0); PPU_FUNC(sub_000274F0); PPU_FUNC(sub_00024E88); PPU_FUNC(sub_00011A88); PPU_FUNC(sub_0001CA50); PPU_FUNC(sub_00010BC8); // two kinds of text: made, set, let go
+template <class... T> static u32 game(void (*f)(PPUContext&, u8*), PPUContext& ctx, u8* base, T... a) { int i = 3; ((ctx.r[i++] = (u64)a), ...); f(ctx, base); return (u32)ctx.r[3]; }
+static const char kPlaceName[] = ".k2xpc.scee.com";
+PPU_FUNC(sub_004B1EC8) { // (network*, which kind of server)
+    const u32 net = (u32)ctx.r[3]; if (!on || cfg.servers.servers.empty() || !net || !ld32(P(net + 8))) { orig_004B1EC8(ctx, base); return; }
+    const u32 state = ld32(P(net + 8)), maker = ld32(P(state + 8)); if (const u32 old = ld32(P(state + 12))) { guest_fn(ctx, ld32(P(ld32(P(maker)) + 40)), maker, old); st32(P(state + 12), 0); }
+    game(sub_004B0378, ctx, base, net); const u32 l = game(sub_00060D78, ctx, base, 28u); if (!l) return; game(sub_004A6138, ctx, base, l, 0u);
+    auto item = [&](u32 i) { return ld32(P(l + 12)) + i * 28; }; for (u32 i = 0, n = ld32(P(l + 8)); i < n; i++) { game(sub_00024E88, ctx, base, item(i)); for (u32 k = 4; k <= 16; k += 4) game(sub_00010BC8, ctx, base, item(i) + k); }
+    if (ld32(P(l + 12))) game(sub_00010AC0, ctx, base, ld32(P(l + 12)), (s64)(s32)(ld32(P(l + 16)) * 28));
+    const u32 n = (u32)places.size(), all = game(sub_000112B0, ctx, base, 0u, 0u, std::max(n, 1u) * 28); static const u32 text = svc_alloc(256, 16); st32(P(l + 8), 0); st32(P(l + 12), all); st32(P(l + 16), all ? std::max(n, 1u) : 0);
+    auto put = [&](void (*set)(PPUContext&, u8*), u32 to, const std::string& s) { memcpy(P(text), s.c_str(), std::min<size_t>(s.size() + 1, 255)); game(set, ctx, base, to, text); };
+    for (u32 i = 0; all && i < n; i++) {
+        const u32 e = item(i); memset(P(e), 0, 28); game(sub_00025FE0, ctx, base, e); for (u32 k = 4; k <= 16; k += 4) game(sub_00011A88, ctx, base, e + k);
+        std::string name = places[i]->s.server_name; for (char& c : name) if (c == '<' || c == '>') c = ' '; // the page would read them as its own signs
+        const std::string host = places[i]->id + kPlaceName; put(sub_000274F0, e, name); put(sub_0001CA50, e + 4, host + ":10075"); put(sub_0001CA50, e + 8, "http://" + host + ":10060/KILLZONEPS3_SVML/start.jsp "); st32(P(e + 24), i); st32(P(l + 8), i + 1); }
+    st32(P(state + 12), l); kz_log("net: the list of servers has %u", n); ctx.r[3] = l;
+}
+PPU_FUNC(sub_004B1FA0) { // (network*, address, name, password)
+    const char* to = (const char*)P(A(1)); if (on) { const std::string url(to, strnlen(to, 255)); SAY("goes to %s", url.c_str());
+        for (auto& p : places) if (!p->id.empty() && url.starts_with(p->id + kPlaceName) && here != p.get()) {
+            here = p.get(); { std::lock_guard g(who_lock); led.clear(); spoken.clear(); } kz_log("net: the player goes to %s (%s)", p->s.server_name.c_str(), net_server_text(p->s).c_str()); } }
+    orig_004B1FA0(ctx, base);
 }

@@ -15,7 +15,7 @@ struct ServerEntry {           // what a client has to know of one server; also 
     bool open = false;         // anybody may enter; otherwise by invitation
     std::string who;           // "operator" in the file: who runs it, up to 40 characters, may be empty
     std::string rules;         // up to 300 characters, may be empty
-    std::string tunnel;        // SHA-256 of the tunnel's public key, 64 hex digits; empty: no tunnel, then only addresses of this PC or the local network
+    std::string tunnel;        // SHA-256 of the tunnel's public key, 64 hex digits, and ":port" for an unusual one; empty: no tunnel, then only addresses of this PC or the local network
 };
 struct ServerList {
     std::vector<ServerEntry> servers; // in the order shown
@@ -34,5 +34,5 @@ const ServerEntry* server_list_find(const ServerList& l, const std::string& id);
 std::string server_list_put(ServerList& l, const ServerEntry& e);                     // adds it, or replaces the one with its id; says no when it is full
 void server_list_remove(ServerList& l, const std::string& id);                        // `use` is emptied when it was that one
 
-// The game is told through its settings file (KZ_NET), by the line `servers = <file>` (NetSettings::servers_file). With servers in that file `server`, `ca`, `server_name` and
-// `told` of the settings are not used; name, region and player_key are, for all of them. Without the line, or with an empty list, everything is as with one server.
+// The game is told through its settings file (KZ_NET), by the line `servers = <file>` (NetSettings::servers_file). With servers in that file `server`, `ca` and
+// `server_name` of the settings are not used; name, region and player_key are, for all of them, and told for a server on this PC. Without the line, or with an empty list, everything is as with one server.
