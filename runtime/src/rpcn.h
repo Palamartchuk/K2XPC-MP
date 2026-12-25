@@ -16,6 +16,9 @@ std::string rpcn_secret(const std::string& password); // PBKDF2 as RPCS3 does it
 // Signs in, takes a ticket for the service, signs out. The result is what went wrong, in a sentence for the player; empty: nothing. An empty pin is filled in,
 // before anything of the account is sent; another certificate than the one of the pin ends it there.
 std::string rpcn_ticket(RpcnAccount& a, const std::string& service, const std::string& cookie, std::string& ticket);
+// The certificate the server shows now (SHA-256, for the pin), with nothing of the account sent: for the player to compare it before the first sign-in. Text: what went wrong
+std::string rpcn_look(const std::string& host, std::string& pin);
+std::string rpcn_pin_text(const std::string& pin); // in groups to read aloud: "3F2A 91C0 ..."
 // The secret on disk: only this Windows user on this PC can read it (DPAPI). Hex; empty: failed
 std::string rpcn_seal(const std::string& secret);
 std::string rpcn_unseal(const std::string& hex);

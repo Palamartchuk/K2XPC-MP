@@ -1,5 +1,5 @@
-// Tests of online play; part of test.cpp, whose helpers they use. "net" and "rpcn" run only when they are asked for by name: the first because the runtime decides once
-// whether it is offline, the second because it needs an account (KZ_TEST_RPCN).
+// Tests of online play; part of test.cpp, whose helpers they use. "net", "strangers" and "rpcn" run only when they are asked for by name: the first two because the runtime decides once
+// whether it is offline, the last because it needs an account (KZ_TEST_RPCN).
 #ifdef _WIN32
 #include "../../runtime/src/local_server.h"
 #include "../../runtime/src/net_settings.h"
@@ -183,7 +183,8 @@ static void test_net_settings() {
 static void test_rpcn() {
     if (!by_name("rpcn")) return;
     const char* e = getenv("KZ_TEST_RPCN"); CHECK(e != nullptr, "KZ_TEST_RPCN is not set"); if (!e) return; std::istringstream in(e); RpcnAccount a; std::string password, t; in >> a.host >> a.user >> password; a.secret = rpcn_secret(password);
-    const std::string service = "EP9000-BCES00081_00", cookie("\1\0\2", 3); std::string w = rpcn_ticket(a, service, cookie, t); CHECK(w.empty(), "%s", w.c_str()); CHECK(a.pin.size() == 64); CHECK(t.size() > 200 && t.find(service) != t.npos && t.find(a.user) != t.npos && t.find("RPCN") != t.npos && t.find(cookie) != t.npos);
+    std::string pin; CHECK(rpcn_look(a.host, pin).empty() && pin.size() == 64 && rpcn_pin_text(pin).size() == 79); CHECK(!rpcn_look("127.0.0.1:9", pin).empty() && pin.empty()); rpcn_look(a.host, pin);
+    const std::string service = "EP9000-BCES00081_00", cookie("\1\0\2", 3); std::string w = rpcn_ticket(a, service, cookie, t); CHECK(w.empty(), "%s", w.c_str()); CHECK(a.pin.size() == 64 && a.pin == pin); CHECK(t.size() > 200 && t.find(service) != t.npos && t.find(a.user) != t.npos && t.find("RPCN") != t.npos && t.find(cookie) != t.npos);
     w = rpcn_ticket(a, service, "", t); CHECK(w.empty(), "a second time at once: %s", w.c_str());
     auto refused = [&](const char* what, void (*change)(RpcnAccount&)) { RpcnAccount b = a; change(b); std::string none; const std::string r = rpcn_ticket(b, service, "", none); printf("  %s: %s\n", what, r.c_str()); CHECK(!r.empty() && none.empty(), "%s", what); };
     refused("password", [](RpcnAccount& b) { b.secret[0] ^= 1; }); refused("account", [](RpcnAccount& b) { b.user = "Nobody_77"; }); refused("certificate", [](RpcnAccount& b) { b.pin[0] = b.pin[0] == '0' ? '1' : '0'; });
@@ -238,7 +239,9 @@ static int net_main(int argc, char** argv) { // before anything else in main; -1
     } else _putenv_s("KZ_NET", "");
     return -1;
 }
-#define NET_TESTS { "net", test_net }, { "rpcn", test_rpcn }, { "net_settings", test_net_settings }, { "local_server", test_local_server },
+void test_invite(std::atomic<int>&, std::atomic<int>&, const fs::path&); void test_strangers(std::atomic<int>&, std::atomic<int>&, const fs::path&); // test_invite.cpp
+#define NET_TESTS { "net", test_net }, { "rpcn", test_rpcn }, { "net_settings", test_net_settings }, { "local_server", test_local_server }, { "invite", [] { test_invite(checks, failures, fs_user_root()); } }, \
+    { "strangers", [] { if (by_name("strangers")) test_strangers(checks, failures, fs_user_root()); } },
 #else
 #define NET_TESTS
 static int net_main(int, char**) { return -1; }
