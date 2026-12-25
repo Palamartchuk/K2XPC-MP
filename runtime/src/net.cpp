@@ -33,6 +33,8 @@
 #include "net_settings.h"
 #include "invite.h"
 #include "tunnel.h"
+#include "friends.h"
+#include "port_text.h"
 #include "gpu/notice.h"
 #include <atomic>
 #include <chrono>
@@ -395,18 +397,73 @@ NET(sceNpManagerGetTicket) { // (buffer or 0, size*)
     if (A32(0)) { if (room < n) RET(0x8002AA17); memcpy(P(A(0)), ticket.data(), n); }
     st32(P(A(1)), n); RET(OK);
 }
-void net_callbacks(PPUContext& ctx) { // from cellSysutilCheckCallback, as on the console: 255 is "the ticket is here", with its size
-    if (!on) return;
+static void ticket_callback(PPUContext& ctx) { // 255 is "the ticket is here", with its size
     u32 fn, arg, n;
     { std::lock_guard g(np_lock); if (!ticket_new || !np_callback) return; ticket_new = false; fn = np_callback; arg = np_arg; n = (u32)ticket.size(); }
     GuestFrame f(ctx, 16); guest_fn(ctx, fn, 255u, n ? n : 0x8002AA0Au, arg); // without a ticket: an error
 }
-// Friends, presence and messages: nobody is there
+// ---- Friends and blocked players, as on the console: the lists are the player's own (friends.h), the server hears both after the sign-in and says who of the friends is
+// online, and in which match. The game copies the lists only when an event tells it to: 1 for the friends, 11 for the blocked players. It has its own way of asking
+// (0x4D0B20) to add a friend, to block somebody and to note whom it has played with. Presence and messages: it never reads the one and throws the other away.
+static struct { std::mutex lock; Friends f; std::filesystem::file_time_type at{}; bool read = false; u32 handler = 0, arg = 0; std::vector<u32> events; ULONGLONG look = 0; } pals;
+static std::filesystem::path pals_file() { return fs_user_root() / "friends.json"; }
+static void pals_look() { // pals.lock is held. Has the launcher, or the other game of this player, changed the file?
+    std::error_code ec; auto at = std::filesystem::last_write_time(pals_file(), ec); if (ec) at = {}; if (pals.read && at == pals.at) return;
+    std::string wrong; Friends f = friends_read(fs_user_root(), &wrong); if (!wrong.empty()) kz_log("net: %s", wrong.c_str());
+    auto differ = [](const std::vector<Friend>& a, const std::vector<Friend>& b) { return !std::equal(a.begin(), a.end(), b.begin(), b.end(), [](auto& x, auto& y) { return x.name == y.name; }); };
+    if (pals.read && differ(f.friends, pals.f.friends)) pals.events.push_back(1); if (pals.read && differ(f.blocked, pals.f.blocked)) pals.events.push_back(11);
+    if (!pals.read || !pals.events.empty()) kz_log("net: %u friends, %u blocked players", (u32)f.friends.size(), (u32)f.blocked.size());
+    pals.f = std::move(f); pals.at = at; pals.read = true;
+}
+static const std::vector<Friend>& pals_list(bool blocked) { if (!pals.read) pals_look(); return blocked ? pals.f.blocked : pals.f.friends; }
+static std::string npid_name(u32 a) { return a ? std::string((const char*)P(a), strnlen((const char*)P(a), 16)) : std::string(); }
+static constexpr u32 NP_NO_EVENT = 0x8002A66E, NP_INVALID = 0x8002A665;
+static void entry(PPUContext& ctx, bool blocked) { std::lock_guard g(pals.lock); const auto& l = pals_list(blocked); if (A32(0) >= l.size() || !A32(1)) RET(NP_INVALID); put_npid(A32(1), l[A32(0)].name.c_str()); RET(OK); }
+static void changed(PPUContext& ctx, const char* what, const std::string& name, const std::string& wrong) { if (!wrong.empty()) kz_log("net: %s: %s", what, wrong.c_str()); else kz_log("net: %s: %s", what, name.c_str()); std::lock_guard g(pals.lock); pals_look(); RET(wrong.empty() ? OK : NP_INVALID); }
 NET(sceNpBasicSetPresence) { RET(OK); }
-NET(sceNpBasicGetFriendListEntryCount) { st32(P(A(0)), 0); RET(OK); }
-NET(sceNpBasicGetBlockListEntryCount) { st32(P(A(0)), 0); RET(OK); }
-NET(sceNpBasicAddPlayersHistory) { RET(OK); }
-NET(sceNpBasicAddPlayersHistoryAsync) { if (A32(3)) st32(P(A(3)), 0); RET(OK); } // request number: 0, nothing pending. The game (0x4D0550) stays online until an event ends any other
+NET(sceNpBasicRegisterContextSensitiveHandler) { std::lock_guard g(pals.lock); pals.handler = A32(1); pals.arg = A32(2); RET(OK); } // (communication ID*, handler, its argument)
+NET(sceNpBasicUnregisterHandler) { std::lock_guard g(pals.lock); pals.handler = 0; pals.events.clear(); RET(OK); }
+NET(sceNpBasicGetFriendListEntryCount) { std::lock_guard g(pals.lock); st32(P(A(0)), (u32)pals_list(false).size()); RET(OK); }
+NET(sceNpBasicGetBlockListEntryCount) { std::lock_guard g(pals.lock); st32(P(A(0)), (u32)pals_list(true).size()); RET(OK); }
+NET(sceNpBasicGetFriendListEntry) { entry(ctx, false); }
+NET(sceNpBasicGetBlockListEntry) { entry(ctx, true); }
+NET(sceNpBasicGetFriendPresenceByIndex) { // (index, {NP ID, online name[52], picture's address[128]}*, presence*, options): the presence says offline, the server knows better
+    std::lock_guard g(pals.lock); const auto& l = pals_list(false); if (A32(0) >= l.size() || !A32(1)) RET(NP_INVALID); const std::string& name = l[A32(0)].name;
+    memset(P(A(1)), 0, 216); put_npid(A32(1), name.c_str()); memcpy(P(A(1) + 36), name.data(), name.size()); if (A32(2)) st32(P(A(2)), 0); RET(OK);
+}
+NET(sceNpBasicGetEvent) { // (event*, from*, data*, size*)
+    std::lock_guard g(pals.lock); if (pals.events.empty()) RET(NP_NO_EVENT); st32(P(A(0)), pals.events.front()); pals.events.erase(pals.events.begin()); if (A32(1)) memset(P(A(1)), 0, 216); if (A32(3)) st32(P(A(3)), 0); RET(OK); }
+NET(sceNpBasicAddFriend) { const std::string name = npid_name(A32(0)); changed(ctx, "the game adds a friend", name, friends_add(fs_user_root(), name)); } // (NP ID*, text*, container)
+NET(sceNpBasicAddBlockListEntry) { const std::string name = npid_name(A32(0)); changed(ctx, "the game blocks", name, friends_block(fs_user_root(), name)); }
+static void met(u32 a, u32 count) { for (u32 i = 0; i < std::min(count, 64u); i++) { const std::string name = npid_name(a + i * 36); if (name.empty() || name == cfg.name) continue; const std::string wrong = friends_met(fs_user_root(), name); SAY("met %s %s", name.c_str(), wrong.c_str()); } }
+NET(sceNpBasicAddPlayersHistory) { met(A32(0), 1); RET(OK); }
+NET(sceNpBasicAddPlayersHistoryAsync) { met(A32(0), A32(1)); if (A32(3)) st32(P(A(3)), 0); RET(OK); } // request number: 0, nothing pending. The game (0x4D0550) stays online until an event ends any other
+static void pals_callback(PPUContext& ctx) { // every two seconds; the handler only notes that there is an event, which the game then fetches
+    u32 fn, arg, event; { std::lock_guard g(pals.lock); if (!pals.handler) return; if (GetTickCount64() >= pals.look) { pals.look = GetTickCount64() + 2000; pals_look(); } if (pals.events.empty()) return; fn = pals.handler; arg = pals.arg; event = pals.events.front(); }
+    GuestFrame f(ctx, 16); guest_fn(ctx, fn, event, 0u, 0u, arg);
+}
+// A friend who plays: said once for each match, so that nobody has to look into JOIN FRIEND again and again. The game asks the server only while that page is
+// open, so this makes the same list as the page does (0x4B2308), reads it when the answer is there and deletes it; the game may have several at a time. Its owner, M,
+// is known from the object that sends the friends to the server (static 0xF21224, M at +12); static 0xF21220 is what M has at +252.
+static struct { u32 owner = 0, list = 0; ULONGLONG next = 0; std::set<std::pair<std::string, u32>> told; } watch;
+static bool in_match() { // there is a connection to the server's port for matches
+    std::lock_guard g(lock); for (auto& [id, k] : socks) { sockaddr_in h{}; int l = sizeof h; if (k.type == 1 && !k.connecting && !getpeername(k.s, (sockaddr*)&h, &l) && ntohs(h.sin_port) == 10073) return true; } return false; }
+static u32 method(u32 object, u32 at) { return ld32(P(ld32(P(object)) + at)); }
+static void friends_playing(PPUContext& ctx) {
+    constexpr u32 SENDER = 0xF21224, NP = 0xF21220, OWNER_CLASS = 0xFAF948, COUNT = 0xEA1AB0, NAME = 0xEA1AD0, STATUS = 0xEA1AD8, GAME = 0xEA1AF0; enum { READY = 1, FAILED = 4, PLAYING = 2 };
+    if (const u32 o = ld32(P(SENDER))) if (const u32 m = ld32(P(o + 12)); m && ld32(P(m)) == OWNER_CLASS) watch.owner = m;
+    const u32 m = watch.owner; if (!m) return; if (ld32(P(m)) != OWNER_CLASS || !ld32(P(NP)) || ld32(P(m + 252)) != ld32(P(NP))) { watch.owner = watch.list = 0; return; } // signed out: the lists are gone with it
+    GuestFrame f(ctx, 16); auto state = [&](u32 o) { return (u32)guest_fn(ctx, method(o, 20), o); }; const ULONGLONG now = GetTickCount64();
+    if (!watch.list) { if (now < watch.next) return; watch.next = now + 30000; { std::lock_guard g(pals.lock); if (pals.f.friends.empty()) return; } if (in_match() || state(m) != READY) return; watch.list = (u32)guest_fn(ctx, method(m, 84), m); return; }
+    const u32 s = state(watch.list), list = watch.list; if (s != READY && s != FAILED && now < watch.next) return; std::string who;
+    if (s == READY) for (u32 i = 0, count = std::min((u32)guest_fn(ctx, COUNT, list), 100u); i < count && who.empty(); i++) {
+        if ((u32)guest_fn(ctx, STATUS, list, i) != PLAYING) continue; const u32 game = (u32)guest_fn(ctx, GAME, list, i); const std::string name = npid_name((u32)guest_fn(ctx, NAME, list, i)); if (!name.empty() && watch.told.emplace(name, game).second) who = name; }
+    guest_fn(ctx, method(m, 88), m, list); watch.list = 0; if (who.empty()) return;
+    kz_log("net: %s is playing", who.c_str()); std::string say = tr("{NAME} IS PLAYING: JOIN GAME / JOIN FRIEND"); if (const size_t at = say.find("{NAME}"); at != say.npos) say.replace(at, 6, who); rsx::notice_online(say.c_str());
+}
+void net_callbacks(PPUContext& ctx) { // from cellSysutilCheckCallback, as on the console
+    if (!on) return; ticket_callback(ctx); pals_callback(ctx); friends_playing(ctx);
+}
 // Lookup of another player's NP ID by name: it is made from the name alone
 static std::atomic<u32> np_id{ 1 };
 NET(sceNpLookupCreateTitleCtx) { RET(np_id++); }

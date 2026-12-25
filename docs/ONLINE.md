@@ -133,6 +133,28 @@ Ports are the server's: universe 10071, sign-in 10075, lobby 10078, matches 1007
 - When the host of a party leaves, the game waits 3 seconds and joins another player's. If the server went down in between, the party was gone and the game
   read address 0 and closed. `game_fixes.cpp` (0x4B1118) leaves that step out when there is no party. Seen once in play; checked by calling the function without a party.
 
+## Friends
+The game has a list of friends of its own: WARZONE, JOIN GAME, tab JOIN FRIEND. It shows the friends who are in a match, and CROSS joins them. On the console
+the names came from the PSN account. Here they are in `userdata/friends.json`, next to the settings of the player, and the launcher changes them (`friends.h`):
+
+`{ "version": 1, "friends": [{ "name": "Anna", "mark": "AB12-CD34" }], "blocked": [], "met": [{ "name": "Bobby", "mark": "", "when": 1798160000 }] }`
+
+- **Both have to add each other.** The server says that a player is online, and in which match, only to those whom that player has added too. Everybody else gets
+  the same answer as for a name that does not exist. The server forgets the lists when the player signs out.
+- A change to the file reaches a running game within two seconds, and the server with it.
+- While the player is online and not in a match, the game looks every 30 seconds and says once for each match: "ANNA IS PLAYING: JOIN GAME / JOIN FRIEND".
+- `met` holds the last 50 players the game reported from matches, without friends and blocked players: the source for adding a friend.
+- The console's messages are not there. The game used them only to ask for a friendship; it never sent an invitation to a match with them.
+
+What blocking somebody does:
+
+- The two are no friends any more in this file, and neither sees whether the other is online or in which match, even if the other keeps the friendship.
+- The server does not pass on the blocked player's messages in the lobby (requests of the game's own, such as for clans).
+- It does **not** keep the blocked player out of a match, and it does not hide what they write or say **in** a match: that goes through the match server, which
+  does not know who has blocked whom. The game's own MUTE, in the list of players before the match, is there for that. The host can take an invitation back.
+
+This needs a server with the changes for it (`Killzone2/Friends.cs`): as it is, MultiServer3 takes the block list for the friend list.
+
 ## The server
 Tried with [MultiServer3](https://github.com/GitHubProUser67/MultiServer3) (commit eec8fdc, 14 December 2026) on the same PC. As it is, it does not get
 two players into a match. It needed these changes, which are not in this repository and not published yet:
@@ -164,11 +186,11 @@ These three also apply with online play off:
 - `ppu_thread_join` returns ESRCH for a thread that was joined before, and for a detached one that has ended. The voice library joins until it gets that.
 
 ## Tests
-`services_tests <EBOOT.elf> <empty folder> net` checks the sockets, the name service and the ticket within its own process. It runs only by name, and so do `rpcn` and `strangers`. `strangers` sends datagrams from 127.0.0.2 and checks that the game never sees them. `invite` checks invitations (also 6000 damaged ones), the host's files and the tickets. `net_settings` checks the settings file and the certificates.
+`services_tests <EBOOT.elf> <empty folder> net` checks the sockets, the name service and the ticket within its own process. It runs only by name, and so do `rpcn` and `strangers`. `strangers` sends datagrams from 127.0.0.2 and checks that the game never sees them. `invite` checks invitations (also 6000 damaged ones), the host's files and the tickets. `net_settings` checks the settings file and the certificates. `friends` checks the list of friends, also with damaged files.
 `rpcn` checks the sign-in and needs an RPCN server with a test account: `KZ_TEST_RPCN="host user password"`. `KZ_NET_BUSY=1` makes the game find its ports in use.
 
 ## Missing
 - The consent of the people who run public servers, and a try with one (see "Sign-in").
 - The changes to the server, published where its players can use them.
 - The statistics (`game/tempgame.jsp`).
-- Microphone, friends, messages, clans.
+- Microphone, messages, clans.

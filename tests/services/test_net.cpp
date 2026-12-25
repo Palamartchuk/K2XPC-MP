@@ -3,6 +3,7 @@
 #ifdef _WIN32
 #include "../../runtime/src/local_server.h"
 #include "../../runtime/src/net_settings.h"
+#include "../../runtime/src/friends.h"
 #include <fstream>
 #include <iterator>
 #include <sstream>
@@ -83,7 +84,32 @@ static void test_net() {
     CHECK(ld16(P(buf)) == 0x2101, "%04X", ld16(P(buf))); CHECK(ld16(P(buf + 8)) == 0x3000);
     { PPUContext c{}; memset(P(buf), 0, 64); st32(P(buf + 8), buf + 16); c.r[3] = buf; sub_004B1118(c, g_mem); CHECK(c.r[3] == buf, "no party left: nobody is joined, and address 0 is not read"); }
     st32(P(al), 7); CHECK(!lib("sceNpBasicAddPlayersHistoryAsync", a, 1, 0, al) && !ld32(P(al)), "no request left open: the game would wait for its end");
+    { // friends and blocked players: from the file, and to it when the game adds or blocks somebody
+        const fs::path u = fs_user_root(); fs::remove(u / "friends.json"); std::vector<u32> told; const u32 list = buf, info = buf + 64, id = buf + 700;
+        auto npid = [&](u32 at, const char* name) { memset(P(at), 0, 36); strcpy((char*)P(at), name); return at; }; auto count = [&](const char* f) { st32(P(al), 99); lib(f, al); return ld32(P(al)); };
+        CHECK(!lib("sceNpBasicRegisterContextSensitiveHandler", 0, callback<6>([&](PPUContext& ctx) -> u64 { CHECK(ARG(3) == 0x55); told.push_back(ARG(0)); return 0; }), 0x55));
+        CHECK(count("sceNpBasicGetFriendListEntryCount") == 0 && count("sceNpBasicGetBlockListEntryCount") == 0); CHECK(lib("sceNpBasicGetFriendListEntry", 0, list), "nobody is there"); CHECK((u32)lib("sceNpBasicGetEvent", al, info, 0, 0) == 0x8002A66E);
+        CHECK(!lib("sceNpBasicAddFriend", npid(id, "Anna"), 0, 0) && !lib("sceNpBasicAddBlockListEntry", npid(id, "Troll_1"))); CHECK(count("sceNpBasicGetFriendListEntryCount") == 1 && count("sceNpBasicGetBlockListEntryCount") == 1);
+        CHECK(!lib("sceNpBasicGetFriendListEntry", 0, list) && !strcmp((char*)P(list), "Anna")); CHECK(!lib("sceNpBasicGetBlockListEntry", 0, list) && !strcmp((char*)P(list), "Troll_1")); memset(P(info), 0xEE, 400);
+        CHECK(!lib("sceNpBasicGetFriendPresenceByIndex", 0, info, info + 216, 0) && !strcmp((char*)P(info), "Anna") && !strcmp((char*)P(info + 36), "Anna") && !ld8(P(info + 88)) && !ld32(P(info + 216)) && ld8(P(info + 220)) == 0xEE); CHECK(lib("sceNpBasicGetFriendPresenceByIndex", 1, info, 0, 0));
+        lib("cellSysutilCheckCallback"); CHECK(!told.empty(), "the handler is told"); std::string events; for (int i = 0; i < 9 && !lib("sceNpBasicGetEvent", al, info, 0, 0); i++) events += std::to_string(ld32(P(al))) + " "; CHECK(events == "1 11 ", "%s", events.c_str());
+        npid(id, "Anna"); npid(id + 36, "Bobby"); npid(id + 72, "Tester_1"); CHECK(!lib("sceNpBasicAddPlayersHistoryAsync", id, 3, 0, al)); const Friends f = friends_read(u); CHECK(f.met.size() == 1 && f.met[0].name == "Bobby", "friends and the player's own name are not among those met"); }
     CHECK(!lib("sceNpManagerGetNpId", a) && !strcmp((char*)P(a), "Tester_1"));
+}
+// The file of friends, blocked players and players met: what the launcher and the game do to it
+static void test_friends() {
+    const fs::path d = fs_user_root() / fs::u8path("friends \xC3\xA1rea"), p = d / "friends.json"; fs::remove_all(d); std::string wrong = "x";
+    auto put = [&](const std::string& s) { fs::create_directories(d); FILE* o = _wfopen(p.c_str(), L"wb"); if (o) { fwrite(s.data(), 1, s.size(), o); fclose(o); } };
+    CHECK(friends_read(d, &wrong).friends.empty() && wrong.empty(), "no file: no friends, and nothing wrong");
+    CHECK(friends_met(d, "Anna", "AB12-CD34").empty() && friends_met(d, "Bobby").empty()); Friends f = friends_read(d); CHECK(f.met.size() == 2 && f.met[0].name == "Bobby" && f.met[0].when > 1700000000 && f.met[1].mark == "AB12-CD34");
+    CHECK(friends_add(d, "ANNA").empty()); f = friends_read(d); CHECK(f.friends.size() == 1 && f.friends[0].mark == "AB12-CD34" && f.met.size() == 1, "the mark comes from the players met");
+    CHECK(friends_add(d, "anna").empty() && friends_read(d).friends.size() == 1, "the same name once"); CHECK(friends_block(d, "Anna").empty()); f = friends_read(d); CHECK(f.friends.empty() && f.blocked.size() == 1 && f.blocked[0].mark == "AB12-CD34");
+    CHECK(friends_met(d, "Anna").empty() && friends_read(d).met.size() == 1, "a blocked player is not offered as met"); CHECK(!friends_remove(d, "Anna").empty() && friends_unblock(d, "Anna").empty() && !friends_unblock(d, "Anna").empty());
+    for (const char* s : { "", "ab", "12345678901234567", "a b c", "a\"b\\c", "\xC3\xA1\xC3\xA1" }) CHECK(!friends_add(d, s).empty(), "%s", s); CHECK(friends_add(d, "Carla", "no mark").empty() && friends_read(d).friends[0].mark.empty());
+    for (int i = 1; i < 100; i++) friends_add(d, "p" + std::to_string(1000 + i)); CHECK(friends_read(d).friends.size() == 100 && !friends_add(d, "one_more").empty()); for (int i = 0; i < 55; i++) friends_met(d, "m" + std::to_string(100 + i)); f = friends_read(d); CHECK(f.met.size() == 50 && f.met[0].name == "m154");
+    put("{\"version\":1,\"new\":[1,{\"a\":\"b\\\"c\"},null,-2.5e3],\"friends\":[{\"name\":\"Dora\",\"mark\":\"\",\"x\":true},{\"name\":\"bad\\u0041\"},{\"name\":\"dora\"}]}"); f = friends_read(d, &wrong); CHECK(wrong.empty() && f.friends.size() == 1 && f.friends[0].name == "Dora");
+    const std::string deep(5000, '['); for (const std::string& s : { std::string("{"), std::string("[]"), std::string("{\"friends\":[{\"name\":\"Ann"), "{\"x\":" + deep, std::string("{} x"), std::string("\0\0", 2), std::string() }) { put(s); f = friends_read(d, &wrong); CHECK(f.friends.empty() && !wrong.empty(), "%.20s", s.c_str()); }
+    put("{broken"); CHECK(friends_add(d, "Anna").empty() && fs::exists(d / "friends.json.bad") && friends_read(d, &wrong).friends.size() == 1 && wrong.empty()); fs::remove_all(d);
 }
 // The online settings as the launcher writes them and net.cpp reads them
 static void test_net_settings() {
@@ -260,6 +286,7 @@ void test_join(std::atomic<int>&, std::atomic<int>&, const fs::path&);
     { "tunnel", [] { test_tunnel(checks, failures); } }, \
     { "entry", [] { test_entry(checks, failures); } }, \
     { "join", [] { test_join(checks, failures, fs_user_root()); } }, \
+    { "friends", test_friends }, \
     { "strangers", [] { if (by_name("strangers")) test_strangers(checks, failures, fs_user_root()); } },
 #else
 #define NET_TESTS
