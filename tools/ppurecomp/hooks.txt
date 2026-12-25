@@ -34,3 +34,5 @@ C49B0 hints: the words, before they are laid out
 2D93B8 script: is the joystick idle (the palace courtyard starts when it is not)
 4B1118 online: leaves the party and joins another player's (game_fixes.cpp)
 4CA098 online: the server's answer to the sign-in (net.cpp)
+4B1EC8 online: asks for the list of servers (net.cpp)
+4B1FA0 online: goes to the server that was chosen (net.cpp)
