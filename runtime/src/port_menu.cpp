@@ -1,4 +1,3 @@
-#include "net.h"
 #include "port_menu.h"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -260,6 +259,13 @@ static std::string rule_call(const char* t) { // what follows PORTB
     const auto was = rule_now; if (r < 0) rule_now.clear(); else { const int v = atoi(set + 1), first = r >= R_WEAPON ? 1 : rules[r].first; if (v == first) rule_now.erase(r); else rule_now[r] = v; } if (rule_now == was) return " ";
     auto f = rule_file(), n = f; n += ".tmp"; { std::ofstream o(n, std::ios::trunc); for (auto& [k, v] : rule_now) o << rule_id(k) << " " << v << "\n"; if (!o.flush()) { kz_log("skirmish: cannot write %s", n.string().c_str()); return " "; } } std::error_code ec; std::filesystem::rename(n, f, ec); return " ";
 }
+// UPLOAD TO KILLZONE.COM in the campaign's statistics: the site is gone, a K2XPC server has no place for them, and the page that would send them (syncstatistics.jsp) opens the first
+// server of the list without asking and then crashes the game. The question whether they are sent already is always answered with yes, and the message says what is the case
+static bool edit_upload(std::string& s) {
+    const std::string ask = "if (gPlayerProfile:UploadedSPStats()) then", say = "\"popup.message\", \""; const size_t i = s.find(ask); if (i == s.npos || s.find(ask, i + 1) != s.npos) return false;
+    size_t a = s.find(say, i), b = a == s.npos ? a : s.find('"', a + say.size()); if (b == s.npos || a - i > 200) return false; a += say.size();
+    s.replace(a, b - a, T("NOTHING WAS SENT: CAMPAIGN STATISTICS STAY ON THIS PC")); s.replace(i, ask.size(), "if (true) then"); return true;
+}
 static bool edit_skirmish(std::string& s) {
     constexpr int ROW = 24, SPIN = 517, FIRST = 3, WEAPONS = 7, SHOWN = 16, ARMS = 12; const int extra = 108 + numbers_after(s, 107); int g = extra + 1, row = FIRST; /* The engine looks for a tag's end from the tag with that number on: a number has to stand behind as many tags at least, so the sixteenth bot gets the first */ std::string list; // three rows of the page's own; WEAPONS stands after so many of ours
     auto num = [](int v) { return std::to_string(v); }; auto item = [&](const std::string& label) { return " <_i name=\"pi" + num(row) + "\" c=\"RoundedBoxListItem\" p=\"," + num(row * ROW) + ",," + num(ROW) + "\" g=\"" + num(g) + "\" t=\"" + label + "\" /> "; };
@@ -308,7 +314,7 @@ static bool edit_skirmish(std::string& s) {
         && replace_once(s, ":SetValue(gCriteriaDescription[listbox:GetSelectedIndex()+1])" + nl, ":SetValue(gCriteriaDescription[listbox:GetSelectedIndex()+1])" + nl + "if listbox:GetSelectedIndex() == " + weapons + " or listbox:GetSelectedIndex() == " + num(reset) + " then" + nl + "gBrowserContext:SetPageValue(\"buttonlegend.ok\", \"" + change + "\")" + nl + "else" + nl + "gBrowserContext:SetPageValue(\"buttonlegend.ok\", \"" + start + "\")" + nl + "end" + nl)
         && replace_once(s, "AddAllMissions( gGameState)" + nl, (plain ? "AddAllMissions( gGameState)" + nl : "PortMissions( gGameState )" + nl + "PortRules()" + nl) + says) && (says.empty() || replace_once(s, "function SetGameState()" + nl + "gGameState:ResetGame()" + nl + "gGameState:SetMaxPlayerCount(16)", "function SetGameState()" + nl + "gGameState:ResetGame()" + nl + "PortSays(\"reset\")" + nl + "gGameState:SetMaxPlayerCount(16)"));
 }
-static const struct Page { const char* package, * file, * id; bool (*edit)(std::string&); } pages[] = { { "(no package)", "/kin/menu/startscreen.jsp", "", edit_title }, { "(no package)", "/kin/menu/intro/introfmvmov.jsp", "", edit_intro }, { "(no package)", "/kin/menu/intro/introsavewarning.jsp", "", edit_notice }, { "(no package)", "/kin/menu/options/languageselect.jsp", "", edit_language }, { "(no package)", "/kin/menu/campaign/campaigndifficultyselect.jsp", "", edit_difficulty }, { "(no package)", "/kin/menu/botzone/botzonecreategame.jsp", "", edit_skirmish }, { "CachedJspMainMenu.core", "/kin/menu/mainmenu.jsp", "kin-preparsed_menu_mainmenu", edit_page }, { "CachedJspIngameSP.core", "/kin/menu/campaign/options.jsp", "kin-preparsed_menu_campaign_options", edit_pause }, { "CachedJspIngameMP.core", "/kin/menu/online/game/options.jsp", "kin-preparsed_menu_online_game_options", edit_match_pause } };
+static const struct Page { const char* package, * file, * id; bool (*edit)(std::string&); } pages[] = { { "(no package)", "/kin/menu/startscreen.jsp", "", edit_title }, { "(no package)", "/kin/menu/intro/introfmvmov.jsp", "", edit_intro }, { "(no package)", "/kin/menu/intro/introsavewarning.jsp", "", edit_notice }, { "(no package)", "/kin/menu/options/languageselect.jsp", "", edit_language }, { "(no package)", "/kin/menu/campaign/campaigndifficultyselect.jsp", "", edit_difficulty }, { "(no package)", "/kin/menu/campaign/campaignstatistics.jsp", "", edit_upload }, { "(no package)", "/kin/menu/botzone/botzonecreategame.jsp", "", edit_skirmish }, { "CachedJspMainMenu.core", "/kin/menu/mainmenu.jsp", "kin-preparsed_menu_mainmenu", edit_page }, { "CachedJspIngameSP.core", "/kin/menu/campaign/options.jsp", "kin-preparsed_menu_campaign_options", edit_pause }, { "CachedJspIngameMP.core", "/kin/menu/online/game/options.jsp", "kin-preparsed_menu_online_game_options", edit_match_pause } };
 // The package is a dump of objects: a table with the size of each, then the objects. A page is {size of what follows, text}, the text {FE, 16-bit length, bytes}.
 static bool edit_package(std::vector<u8>& d, const Page& what, size_t blanks) {
     const std::string first = std::string("<SVML> <PAGEID name=\"") + what.id + "\""; std::string all((char*)d.data(), d.size()); size_t i = all.find(first); if (i == all.npos || i < 12 || all.find(first, i + 1) != all.npos) { kz_log("port menu: the page %s is not there exactly once", what.id); return false; }
@@ -421,7 +427,6 @@ static std::string trophy_state(const TrophyLine& l) { // "BRONZE", and when it 
 static void trace_call(PPUContext& ctx, u8* base) { // "PORTK5": row 5 of the controls is pressed, "PORTV5": its value as text, "PORTC": did one change, "PORTS10.2" and "PORTs1": slider 1 of the controls is at 0.2, where is it; "PORTv1": its value as text
     auto call = [&](u32 f) { kz_func_table[(f - kz_text_begin) / 4](ctx, base); }; const u64 state = ctx.r[3]; ctx.r[4] = 1; ctx.r[5] = 0; call(0x3FCDD0); // lua_tolstring(L, 1, nullptr)
     u32 s = (u32)ctx.r[3]; const char* t = s ? (const char*)P(s) : ""; if (strncmp(t, "PORT", 4)) { 
-        if (!strncmp(t, "status ", 7)) net_upload_asked(); // only campaign/syncstatistics.jsp says this
 #ifndef K2XPC_GUI
         if (static const bool log = getenv("KZ_LUA_LOG") != nullptr; log) kz_log("script: %s", t);
 #endif

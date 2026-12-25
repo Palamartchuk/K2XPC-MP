@@ -524,24 +524,19 @@ PPU_FUNC(sub_004B0378); PPU_FUNC(sub_00060D78); PPU_FUNC(sub_004A6138); PPU_FUNC
 PPU_FUNC(sub_00025FE0); PPU_FUNC(sub_000274F0); PPU_FUNC(sub_00024E88); PPU_FUNC(sub_00011A88); PPU_FUNC(sub_0001CA50); PPU_FUNC(sub_00010BC8); // two kinds of text: made, set, let go
 template <class... T> static u32 game(void (*f)(PPUContext&, u8*), PPUContext& ctx, u8* base, T... a) { int i = 3; ((ctx.r[i++] = (u64)a), ...); f(ctx, base); return (u32)ctx.r[3]; }
 static const char kPlaceName[] = ".k2xpc.scee.com";
-// UPLOAD TO KILLZONE.COM in the campaign's statistics opens the first server of the list, without a choice. The site is gone and a K2XPC server has no place for them, so that
-// page gets a list whose only address is the page it came from, and nothing is sent
-static std::atomic<ULONGLONG> uploading{ 0 }; void net_upload_asked() { uploading = GetTickCount64(); }
 PPU_FUNC(sub_004B1EC8) { // (network*, which kind of server)
-    const bool upload = GetTickCount64() - uploading < 1000;
-    const u32 net = (u32)ctx.r[3]; if (!on || (cfg.servers.servers.empty() && !upload) || !net || !ld32(P(net + 8))) { orig_004B1EC8(ctx, base); return; }
+    const u32 net = (u32)ctx.r[3]; if (!on || cfg.servers.servers.empty() || !net || !ld32(P(net + 8))) { orig_004B1EC8(ctx, base); return; }
     const u32 state = ld32(P(net + 8)), maker = ld32(P(state + 8)); if (const u32 old = ld32(P(state + 12))) { guest_fn(ctx, ld32(P(ld32(P(maker)) + 40)), maker, old); st32(P(state + 12), 0); }
     game(sub_004B0378, ctx, base, net); const u32 l = game(sub_00060D78, ctx, base, 28u); if (!l) return; game(sub_004A6138, ctx, base, l, 0u);
     auto item = [&](u32 i) { return ld32(P(l + 12)) + i * 28; }; for (u32 i = 0, n = ld32(P(l + 8)); i < n; i++) { game(sub_00024E88, ctx, base, item(i)); for (u32 k = 4; k <= 16; k += 4) game(sub_00010BC8, ctx, base, item(i) + k); }
     if (ld32(P(l + 12))) game(sub_00010AC0, ctx, base, ld32(P(l + 12)), (s64)(s32)(ld32(P(l + 16)) * 28));
-    const u32 n = upload ? 1 : (u32)places.size(), all = game(sub_000112B0, ctx, base, 0u, 0u, std::max(n, 1u) * 28); static const u32 text = svc_alloc(256, 16); st32(P(l + 8), 0); st32(P(l + 12), all); st32(P(l + 16), all ? std::max(n, 1u) : 0);
+    const u32 n = (u32)places.size(), all = game(sub_000112B0, ctx, base, 0u, 0u, std::max(n, 1u) * 28); static const u32 text = svc_alloc(256, 16); st32(P(l + 8), 0); st32(P(l + 12), all); st32(P(l + 16), all ? std::max(n, 1u) : 0);
     auto put = [&](void (*set)(PPUContext&, u8*), u32 to, const std::string& s) { memcpy(P(text), s.c_str(), std::min<size_t>(s.size() + 1, 255)); game(set, ctx, base, to, text); };
     for (u32 i = 0; all && i < n; i++) {
         const u32 e = item(i); memset(P(e), 0, 28); game(sub_00025FE0, ctx, base, e); for (u32 k = 4; k <= 16; k += 4) game(sub_00011A88, ctx, base, e + k);
-        if (upload) { put(sub_000274F0, e, "-"); put(sub_0001CA50, e + 4, "-"); put(sub_0001CA50, e + 8, "file:///kin/menu/campaign/campaignstatistics.jsp"); st32(P(l + 8), 1); rsx::notice_online("NOTHING WAS SENT: CAMPAIGN STATISTICS STAY ON THIS PC"); break; }
         std::string name = places[i]->s.server_name; for (char& c : name) if (c == '<' || c == '>') c = ' '; // the page would read them as its own signs
         const std::string host = "s" + places[i]->id + kPlaceName; put(sub_000274F0, e, name); put(sub_0001CA50, e + 4, host + ":10075"); put(sub_0001CA50, e + 8, "http://" + host + ":10060/KILLZONEPS3_SVML/start.jsp"); st32(P(e + 24), i); st32(P(l + 8), i + 1); }
-    st32(P(l + 4), 1); st32(P(state + 12), l); st32(P(maker + 24), l); if (upload) kz_log("net: the campaign's statistics are not sent"); else kz_log("net: the list of servers has %u", n); // the maker keeps it at +24, and frees that one
+    st32(P(l + 4), 1); st32(P(state + 12), l); st32(P(maker + 24), l); kz_log("net: the list of servers has %u", n); // the maker keeps it at +24, and frees that one
     ctx.r[3] = l;
 }
 PPU_FUNC(sub_004B1FA0) { // (network*, address, name, password)
