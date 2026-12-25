@@ -234,7 +234,9 @@ static void test_local_server() {
     local_server_stop(); local_server_start(root); CHECK(wait(ServerState::on), "stopped and started at once"); { const int n = runs(0); std::ofstream(root / "server/host.json") << 2; CHECK(local_server_older(root, root / "server/host.json")); local_server_stop(); local_server_start(root); CHECK(wait(ServerState::on)); CHECK(runs(0) == n + 1 && !local_server_older(root, root / "server/host.json"), "a new one, which knows the file"); } local_server_start(root); local_server_stop(); CHECK(gone()); local_server_start(root); local_server_stop(); Sleep(1000); CHECK(gone() && local_server_state() == ServerState::off, "stopped while starting"); CHECK(!local_server_older(root, root / "server/host.json"), "none runs"); fs::remove_all(root, ec);
 }
 
+int test_enter(const char* what, const char* name, const fs::path& folder); // test_invite.cpp
 static int net_main(int argc, char** argv) { // before anything else in main; -1: go on
+    if (argc == 5 && !strcmp(argv[1], "enter")) return test_enter(argv[2], argv[3], argv[4]);
     if (getenv("KZ_SERVER_PORT_SHIFT")) if (const int r = server_stand_in(argc, argv); r >= 0) return r;
     if (argc > 3 && !strcmp(argv[3], "net")) {
         fs::create_directories(argv[2]); const std::string c = std::string(argv[2]) + "/net.cfg"; FILE* f = fopen(c.c_str(), "w"); if (!f) return 2;
