@@ -92,3 +92,15 @@ PPU_FUNC(sub_004B1118) {
     if (!ld32(base + ld32(base + (u32)ctx.r[3] + 8) + 24)) { kz_log("online: the party is gone, nobody to join"); return; }
     orig_004B1118(ctx, base);
 }
+
+// Closing the game from the menus after a match. When a level ends (sub_0025B958) the engine notes the name of the weapon in the player's hands, for the next level: a string at +5B28
+// of the object at 011B0540 +576, with a count of its users in front of its letters. The string is a part of the weapon's data. When the whole game ends that memory is given back to
+// the system first (sys_mmapper_unmap_memory), the object later (sub_0007ABD8), and its last act is to count the string down: in memory that is gone. This is the engine's own fault and
+// not one of online play. On a console the program was being closed at that moment, so nobody saw it; here it ended in the message of a crash.
+// Nobody needs the name any more: when its memory is gone the engine's empty string (its address is at 011B0830) takes its place.
+PPU_FUNC(orig_00A6152C); PPU_FUNC(sub_00A6152C);
+PPU_FUNC(sub_00A6152C) { // (object): its end
+    const u32 at = (u32)ctx.r[3] + 0x5B28, name = ld32(base + at), empty = ld32(base + 0x011B0830);
+    if (!readable(name) && readable(empty)) { kz_log("quit: the weapon's name for the next level was at %08X, where there is nothing any more", name); st32(base + empty, ld32(base + empty) + 1); st32(base + at, empty); }
+    orig_00A6152C(ctx, base);
+}

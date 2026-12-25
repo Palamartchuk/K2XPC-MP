@@ -34,6 +34,7 @@ const char* kz_game_attach(const wchar_t* module);   // game_link.cpp: links the
 void mem_init();
 void mem_commit(u32 addr, u32 size);
 u32 mem_alloc(u32 size, u32 align);             // 0 when out of memory
+bool readable(u32 addr);                        // whether the guest can read there
 bool mem_free(u32 addr);
 void mem_info(u32& total, u32& available);
 bool mem_charge(s64 bytes);                      // memory obtained outside mem_alloc; false when over budget

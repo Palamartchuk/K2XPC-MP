@@ -37,3 +37,4 @@ C49B0 hints: the words, before they are laid out
 4B1EC8 online: asks for the list of servers (net.cpp)
 4B1FA0 online: goes to the server that was chosen (net.cpp)
 82CB8 online: the group of ranks a player belongs to (net.cpp)
+A6152C shutdown: the end of the object with the settings of a match (game_fixes.cpp)

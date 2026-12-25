@@ -29,7 +29,7 @@ void kz_log(const char* fmt, ...) {
     fflush(stderr);
 }
 
-static bool readable(u32 a) {
+bool readable(u32 a) {
     MEMORY_BASIC_INFORMATION m;
     return VirtualQuery(g_mem + a, &m, sizeof m) && m.State == MEM_COMMIT && !(m.Protect & (PAGE_NOACCESS | PAGE_GUARD));
 }
