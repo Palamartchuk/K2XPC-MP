@@ -29,7 +29,7 @@ struct Image {
 struct ImageDesc { VkFormat fmt; u32 w, h, d = 1, levels = 1, layers = 1, samples = 1; bool cube = false, mutable_fmt = false; VkImageUsageFlags usage = 0; bool shared = false; }; // shared: with another queue family (depth_test.cpp)
 
 struct Device {
-    VkInstance inst; VkPhysicalDevice phys; VkDevice dev; VkQueue queue; u32 family, families = 1; bool maker_driver = false; // maker_driver: AMD's own for Windows
+    VkInstance inst; VkPhysicalDevice phys; VkDevice dev; VkQueue queue; u32 family, families = 1; bool real_half = false; bool depth_direct = false; /* programs may read the two samples of a depth surface from the image itself */ bool maker_driver = false; // maker_driver: AMD's own for Windows
     VkPhysicalDeviceProperties props; VkPhysicalDeviceFeatures feat; VkPhysicalDeviceMemoryProperties mem;
     VkFormat depth24;                                                  // D24S8, or D32F+S8 where the former does not exist
     VkFormat depth16 = VK_FORMAT_D16_UNORM;                            // the engine's 16-bit depth; D32F on cards that read a D16 back wrongly (depth16_choose in depth_test.cpp)
@@ -86,7 +86,7 @@ struct PassBegin { VkRenderPass rp; VkFramebuffer fb; u32 w, h; u32 target, dept
 // Something laid over the frame when it is presented (trophies.cpp). page: x, y and the clip are in the menus' picture of 1280x720, which stands in the middle; otherwise it hangs top right, below the
 // FPS counter, x pixels further to the right. w, h: pixels, one to one from sx, sy of the image; fade 0 .. 1 (gone)
 struct Over { VkDescriptorSet set; bool page; float x, y, w, h, cx0, cy0, cx1, cy1; s32 sx, sy; float fade; };
-struct Present { std::vector<Over> over; Image* src = nullptr; VkRect2D rect{}; bool filter = true; Image* overlay = nullptr; VkDescriptorSet overlay_set = VK_NULL_HANDLE; VkPipeline overlay_pipe = VK_NULL_HANDLE; }; // overlay: the FPS counter (counter.cpp), top right
+struct Present { std::vector<Over> over; Image* src = nullptr; VkRect2D rect{}; bool filter = true; Image* overlay = nullptr; VkDescriptorSet overlay_set = VK_NULL_HANDLE; VkPipeline overlay_pipe = VK_NULL_HANDLE; float colours = 1; VkDescriptorSet colours_set = VK_NULL_HANDLE; VkPipeline colours_pipe = VK_NULL_HANDLE; }; // overlay: the FPS counter (counter.cpp), top right. colours: not 1: SATURATION, src is drawn and not copied (saturation.cpp)
 
 // A copy out of the game's memory into upload memory that has been put off: the recorder does it before it records the batch, so that the queue thread, which everything waits for, does
 // not have to. The game may use that memory again once a label behind the draw says so, so chores_settle() comes before every label.

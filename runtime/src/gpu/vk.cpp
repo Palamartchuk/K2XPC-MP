@@ -3,7 +3,9 @@
 #define NOMINMAX
 #include "../display_sync.h"
 #include <windows.h>
+#ifdef _WIN32
 #define VK_USE_PLATFORM_WIN32_KHR
+#endif
 #include "vk.h"
 #include <cmath>
 #include "../gcm.h"
@@ -20,6 +22,10 @@
 #include <mutex>
 #include <thread>
 
+#ifndef _WIN32
+#include "sdl_start.h"
+#include <SDL3/SDL_vulkan.h>
+#endif
 namespace rsx {
 Device vk; std::atomic<u32> vk_errors{ 0 }; Batch* cur; Buffer ring, vmem; VkDeviceSize vmem_ring_base;
 VkDescriptorSetLayout set_state, set_tex, set_capture; VkPipelineLayout pipe_layout; VkDescriptorSet state_set; u64 stat_waits, stat_wait_us;
@@ -147,12 +153,12 @@ u64 stat_gpu_ns;
 static constexpr u32 MARKS = 1024; static double marks_from, marks_for; static char marks_file[200] = "build/runs/passes.txt"; const bool marks_on = [] { const char* e = getenv("KZ_GPU_PASSES"); return e && sscanf(e, "%lf,%lf,%199s", &marks_from, &marks_for, marks_file) >= 2; }();
 struct PassTime { u64 ns = 0; u32 n = 0, draws = 0; }; static std::map<std::array<u32, 5>, PassTime> pass_times; static u64 marks_t0 = gcm_time_ns(), marks_flips; static std::map<u32, const char*>* names;
 static void marks_read(Batch& b) {
-    if (b.marks.empty()) return; const double now = (gcm_time_ns() - marks_t0) / 1e9; static bool done; if (done || now < marks_from) { if (!done) marks_flips = gcm_flips(); return; }
+    extern u64 stat_flips; if (b.marks.empty()) return; const double now = (gcm_time_ns() - marks_t0) / 1e9; static bool done; if (done || now < marks_from) { if (!done) marks_flips = stat_flips; return; }
     std::vector<u64> t(b.marks.size() + 2); if (vkGetQueryPoolResults(vk.dev, b.times, 0, (u32)t.size(), t.size() * 8, t.data(), 8, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT) != VK_SUCCESS) return;
     u64 last = t[0]; for (size_t i = 0; i < b.marks.size(); i++) {
         const u64 m = b.marks[i]; std::array<u32, 5> key{ 0, 0, 0, 0, 0 }; u32 draws = 0; if (m >> 62 == 1) { auto& w = b.fn_names[m & 0xFFFF]; key[0] = w.second; static std::map<u32, const char*> seen; seen[w.second] = w.first; names = &seen; } else if (m >> 63) { const PassBegin& p = b.passes[m & 0xFFFF]; key = { p.target, p.depth, p.w, p.h, p.formats }; draws = (u32)(m >> 16 & 0xFFFF); }
         auto& q = pass_times[key]; q.ns += (u64)((std::max(t[i + 2], last) - last) * (double)vk.props.limits.timestampPeriod); q.n++; q.draws += draws; last = std::max(last, t[i + 2]); }
-    if (now < marks_from + marks_for) return; done = true; const double frames = (double)(gcm_flips() - marks_flips); std::vector<std::pair<std::array<u32, 5>, PassTime>> v(pass_times.begin(), pass_times.end()); std::sort(v.begin(), v.end(), [](auto& x, auto& y) { return x.second.ns > y.second.ns; });
+    if (now < marks_from + marks_for) return; done = true; const double frames = (double)(stat_flips - marks_flips); std::vector<std::pair<std::array<u32, 5>, PassTime>> v(pass_times.begin(), pass_times.end()); std::sort(v.begin(), v.end(), [](auto& x, auto& y) { return x.second.ns > y.second.ns; });
     if (FILE* f = fopen(marks_file, "w")) { double all = 0; for (auto& [k, p] : v) all += p.ns; fprintf(f, "%.0f frames, %.3f ms a frame\n", frames, all / frames / 1e6); for (auto& [k, p] : v) if (!k[2] && k[0]) fprintf(f, "%7.3f ms  x%-6.2f  %s, line %u\n", p.ns / frames / 1e6, p.n / frames, names ? (*names)[k[0]] : "", k[0]); else fprintf(f, "%7.3f ms  x%-6.2f %7.1f draws  %s %08X depth %08X %ux%u, %u colour targets\n", p.ns / frames / 1e6, p.n / frames, p.draws / frames, k[2] ? "pass  " : "copies", k[0], k[1], k[2], k[3], k[4]); fclose(f); kz_log("gpu: pass times written to %s", marks_file); }
 }
 static void retire(Batch& b) {
@@ -227,14 +233,16 @@ void pre_upload(Image* i, std::vector<VkBufferImageCopy> regions) {
 }
 
 // ---- window and swapchain, owned by the recorder thread except for the message loop
-HWND window; static std::atomic<u32> win_size{ 0 }; static VkSurfaceKHR surface; static VkSwapchainKHR swap; static std::vector<VkImage> swap_images; static std::vector<VkSemaphore> sem_render; static VkSemaphore sem_acquire[BATCHES + 1]; static u32 swap_w, swap_h;
+static std::atomic<u32> win_size{ 0 }; static VkSurfaceKHR surface; static VkSwapchainKHR swap; static std::vector<VkImage> swap_images; static std::vector<VkSemaphore> sem_render; static VkSemaphore sem_acquire[BATCHES + 1]; static u32 swap_w, swap_h;
 static bool fullscreen;
 // The FPS counter is drawn over the picture in a pass of its own (counter.cpp): the swapchain's images are also attachments.
 std::atomic<u32> present_height{ 0 }; static VkRenderPass over_rp; static std::vector<VkImageView> swap_views; static std::vector<VkFramebuffer> swap_fbs;
-// DISPLAY MODE (PC SETTINGS > GRAPHICS): a window, BORDERLESS (a window over the whole monitor, which Windows still composes; quick to switch away from) or FULLSCREEN (the same window, and the swapchain
+// DISPLAY MODE (PC SETTINGS > DISPLAY): a window, BORDERLESS (a window over the whole monitor, which Windows still composes; quick to switch away from) or FULLSCREEN (the same window, and the swapchain
 // may take the monitor for itself: VK_EXT_full_screen_exclusive, ALLOWED; borderless is DISALLOWED). F11 and Alt+Enter switch between a window and the chosen kind for this run.
 static std::atomic<int> window_mode{ 0 }; static std::atomic<bool> swap_again{ false }; static bool present_free; static bool exclusive_ok; static int exclusive_told = -1;
 static PFN_vkGetPhysicalDeviceSurfaceCapabilities2KHR surface_caps2;
+#ifdef _WIN32
+HWND window;
 static constexpr UINT WM_DISPLAY_MODE = WM_APP + 7, WM_PICTURE_SHAPE = WM_APP + 8;
 static void set_fullscreen(HWND h, bool on);
 static void apply_mode(HWND h, int m) { window_mode = m; set_fullscreen(h, m != 0); swap_again = true; kz_log("display: %s", m == 0 ? "a window" : m == 1 ? "borderless" : "fullscreen"); }
@@ -281,6 +289,12 @@ static void window_main(std::atomic<bool>* up) {
     MSG m; while (GetMessageW(&m, nullptr, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageW(&m); }
 }
 void set_window_title(const char* s) { if (window) SetWindowTextA(window, s); }
+static void window_start(std::atomic<bool>* up) { std::thread(window_main, up).detach(); }
+static void surface_make() { VkWin32SurfaceCreateInfoKHR si{ VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR }; si.hinstance = GetModuleHandleW(nullptr); si.hwnd = window; VKC(vkCreateWin32SurfaceKHR(vk.inst, &si, nullptr, &surface)); }
+static void window_extensions(std::vector<const char*>& ext) { ext = { VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME }; }
+#else
+#include "window.inc"
+#endif
 // The driver may lose the window's surface (VK_ERROR_SURFACE_LOST_KHR). Vulkan's answer: a new surface for the same window and a new
 // swapchain; the frame is skipped. (A surface lost every time meant no window at all: its class was not registered, see window_main.)
 static int surface_lost_in_a_row;
@@ -288,7 +302,7 @@ static void surface_again() {
     if (++surface_lost_in_a_row > 50) kz_fatal(nullptr, "vulkan: the window's surface was lost 50 times in a row; it cannot be shown");
     vkDeviceWaitIdle(vk.dev); if (swap) { vkDestroySwapchainKHR(vk.dev, swap, nullptr); swap = VK_NULL_HANDLE; swap_images.clear(); } swap_w = swap_h = 0;
     vkDestroySurfaceKHR(vk.inst, surface, nullptr); surface = VK_NULL_HANDLE;
-    VkWin32SurfaceCreateInfoKHR si{ VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR }; si.hinstance = GetModuleHandleW(nullptr); si.hwnd = window; VKC(vkCreateWin32SurfaceKHR(vk.inst, &si, nullptr, &surface));
+    surface_make();
     kz_log("vulkan: the window's surface was lost; made again (%d)", surface_lost_in_a_row);
 }
 static void swap_create() {
@@ -296,6 +310,7 @@ static void swap_create() {
     if (cr == VK_ERROR_SURFACE_LOST_KHR) { surface_again(); cr = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(vk.phys, surface, &c); }
     if (cr == VK_ERROR_SURFACE_LOST_KHR) { surface_again(); return; } // the next frame tries again (swap is none)
     VKC(cr); swap_w = c.currentExtent.width; swap_h = c.currentExtent.height;
+    if (swap_w == ~0u) { const u32 s = win_size; swap_w = std::clamp(s & 0xFFFF, c.minImageExtent.width, c.maxImageExtent.width); swap_h = std::clamp(s >> 16, c.minImageExtent.height, c.maxImageExtent.height); } // Wayland: the window's size is ours to say
     if (!swap_w || !swap_h) return; // minimised
     u32 n = 0; vkGetPhysicalDeviceSurfacePresentModesKHR(vk.phys, surface, &n, nullptr); std::vector<VkPresentModeKHR> pm(n); vkGetPhysicalDeviceSurfacePresentModesKHR(vk.phys, surface, &n, pm.data());
     VkSwapchainCreateInfoKHR ci{ VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR }; ci.surface = surface; ci.minImageCount = c.maxImageCount ? std::min(std::max(3u, c.minImageCount), c.maxImageCount) : std::max(3u, c.minImageCount); ci.imageFormat = VK_FORMAT_B8G8R8A8_UNORM; ci.imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
@@ -305,6 +320,7 @@ static void swap_create() {
     auto has = [&](VkPresentModeKHR m) { return std::count(pm.begin(), pm.end(), m) != 0; }; present_free = port_settings().fps == -1;
     ci.presentMode = present_free && has(VK_PRESENT_MODE_IMMEDIATE_KHR) ? VK_PRESENT_MODE_IMMEDIATE_KHR : has(VK_PRESENT_MODE_MAILBOX_KHR) ? VK_PRESENT_MODE_MAILBOX_KHR : VK_PRESENT_MODE_FIFO_KHR;
     { static int told = -1; if (told != (int)ci.presentMode) { told = (int)ci.presentMode; kz_log("display: %s", told == 0 ? "each frame is shown at once (UNCAPPED)" : told == 1 ? "the newest frame is shown at each refresh" : "frames wait for the refresh"); } }
+#ifdef _WIN32
     VkSurfaceFullScreenExclusiveInfoEXT fe{ VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_INFO_EXT }; VkSurfaceFullScreenExclusiveWin32InfoEXT fw{ VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_WIN32_INFO_EXT };
     // The driver takes the monitor by itself while the window covers it and is in front (ALLOWED). Taking it explicitly (APPLICATION_CONTROLLED) was refused by NVIDIA's driver 621 with
     // VK_ERROR_INITIALIZATION_FAILED, also with the window at the monitor's size and in front.
@@ -313,14 +329,17 @@ static void swap_create() {
         if (window_mode == 2 && exclusive_told != 2) { VkPhysicalDeviceSurfaceInfo2KHR si{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SURFACE_INFO_2_KHR }; si.surface = surface; si.pNext = &fe; VkSurfaceCapabilitiesFullScreenExclusiveEXT fc{ VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_FULL_SCREEN_EXCLUSIVE_EXT }; VkSurfaceCapabilities2KHR c2{ VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_2_KHR }; c2.pNext = &fc;
             const VkFullScreenExclusiveEXT keep = fe.fullScreenExclusive; fe.fullScreenExclusive = VK_FULL_SCREEN_EXCLUSIVE_APPLICATION_CONTROLLED_EXT; if (surface_caps2 && surface_caps2(vk.phys, &si, &c2) == VK_SUCCESS) { exclusive_told = 2; kz_log("display: fullscreen; the driver %s", fc.fullScreenExclusiveSupported ? "can take the monitor for the game alone" : "cannot take the monitor for the game alone: it is borderless"); } fe.fullScreenExclusive = keep; }
     }
+#endif
     VkSwapchainKHR old = swap; const VkResult sr = vkCreateSwapchainKHR(vk.dev, &ci, nullptr, &swap);
     if (sr == VK_ERROR_SURFACE_LOST_KHR) { swap = old; surface_again(); return; } VKC(sr); if (old) vkDestroySwapchainKHR(vk.dev, old, nullptr);
     vkGetSwapchainImagesKHR(vk.dev, swap, &n, nullptr); swap_images.resize(n); vkGetSwapchainImagesKHR(vk.dev, swap, &n, swap_images.data());
-    if (!over_rp) { // after the blit (TRANSFER_DST) to the display (PRESENT_SRC)
-        VkAttachmentDescription a{}; a.format = VK_FORMAT_B8G8R8A8_UNORM; a.samples = VK_SAMPLE_COUNT_1_BIT; a.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD; a.storeOp = VK_ATTACHMENT_STORE_OP_STORE; a.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; a.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE; a.initialLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; a.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    if (!over_rp) { // after the blit to the display (PRESENT_SRC). Its dependencies are those of render_pass(), which the pipelines used in it are made with: they have to be the same
+        VkAttachmentDescription a{}; a.format = VK_FORMAT_B8G8R8A8_UNORM; a.samples = VK_SAMPLE_COUNT_1_BIT; a.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD; a.storeOp = VK_ATTACHMENT_STORE_OP_STORE; a.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; a.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE; a.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL; a.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
         VkAttachmentReference r{ 0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL }; VkSubpassDescription sd{}; sd.colorAttachmentCount = 1; sd.pColorAttachments = &r;
-        VkSubpassDependency d{ VK_SUBPASS_EXTERNAL, 0, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0 };
-        VkRenderPassCreateInfo rc{ VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO }; rc.attachmentCount = 1; rc.pAttachments = &a; rc.subpassCount = 1; rc.pSubpasses = &sd; rc.dependencyCount = 1; rc.pDependencies = &d; VKC(vkCreateRenderPass(vk.dev, &rc, nullptr, &over_rp));
+        const VkPipelineStageFlags st = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        const VkAccessFlags wr = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, rd = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+        VkSubpassDependency d[2] = { { VK_SUBPASS_EXTERNAL, 0, st, st, wr, wr | rd, 0 }, { 0, VK_SUBPASS_EXTERNAL, st, st, wr, wr | rd, 0 } };
+        VkRenderPassCreateInfo rc{ VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO }; rc.attachmentCount = 1; rc.pAttachments = &a; rc.subpassCount = 1; rc.pSubpasses = &sd; rc.dependencyCount = 2; rc.pDependencies = d; VKC(vkCreateRenderPass(vk.dev, &rc, nullptr, &over_rp));
     }
     for (auto f : swap_fbs) vkDestroyFramebuffer(vk.dev, f, nullptr); for (auto v : swap_views) vkDestroyImageView(vk.dev, v, nullptr); swap_fbs.clear(); swap_views.clear();
     for (VkImage im : swap_images) { VkImageViewCreateInfo vc{ VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO }; vc.image = im; vc.viewType = VK_IMAGE_VIEW_TYPE_2D; vc.format = VK_FORMAT_B8G8R8A8_UNORM; vc.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 }; VkImageView v; VKC(vkCreateImageView(vk.dev, &vc, nullptr, &v)); swap_views.push_back(v);
@@ -417,11 +436,17 @@ static void record(Batch& b) {
         VkClearColorValue black{}; vkCmdClearColorImage(cb, t, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &m.subresourceRange); m.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; m.oldLayout = m.newLayout; vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &m);
         auto& r = b.present.rect; float k = std::min((float)swap_w / r.extent.width, (float)swap_h / r.extent.height); s32 w = (s32)(r.extent.width * k + .5f), h = (s32)(r.extent.height * k + .5f); if (r.extent.width * 9 != r.extent.height * 16 && w * 50 >= (s32)swap_w * 49 && h * 50 >= (s32)swap_h * 49) w = (s32)swap_w, h = (s32)swap_h; /* 21:9 is 2.37, 2.39 or 2.4: a bar of a few pixels helps nobody */ const s32 x = ((s32)swap_w - w) / 2, y = ((s32)swap_h - h) / 2; // keep the picture's shape
         VkImageBlit bl{}; bl.srcSubresource = bl.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }; bl.srcOffsets[0] = { r.offset.x, r.offset.y, 0 }; bl.srcOffsets[1] = { (s32)(r.offset.x + r.extent.width), (s32)(r.offset.y + r.extent.height), 1 }; bl.dstOffsets[0] = { x, y, 0 }; bl.dstOffsets[1] = { std::min(x + w, (s32)swap_w), std::min(y + h, (s32)swap_h), 1 };
-        vkCmdBlitImage(cb, b.present.src->i, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, t, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_LINEAR); present_height = (u32)h;
+        const bool colours = b.present.colours != 1 && image < swap_fbs.size(); if (!colours) vkCmdBlitImage(cb, b.present.src->i, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, t, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_LINEAR); present_height = (u32)h;
         const Image* counter = b.present.overlay; if (counter && (counter->w + 8 >= (u32)w || counter->h + 8 >= (u32)h)) counter = nullptr;
-        if ((counter || !b.present.over.empty()) && image < swap_fbs.size()) { // the FPS counter, top right of the picture, and the trophies, all one to one
+        if (colours || ((counter || !b.present.over.empty()) && image < swap_fbs.size())) { // the FPS counter, top right of the picture, and the trophies, all one to one
             const s32 margin = std::max(4, h * 3 / 100); VkRenderPassBeginInfo bi{ VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO }; bi.renderPass = over_rp; bi.framebuffer = swap_fbs[image]; bi.renderArea = { { 0, 0 }, { swap_w, swap_h } };
-            vkCmdBeginRenderPass(cb, &bi, VK_SUBPASS_CONTENTS_INLINE); vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, b.present.overlay_pipe);
+            m.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT; m.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL; vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1, &m);
+            vkCmdBeginRenderPass(cb, &bi, VK_SUBPASS_CONTENTS_INLINE);
+            if (colours) { // the whole picture, where the copy would have put it
+                VkViewport vp{ (float)x, (float)y, (float)w, (float)h, 0, 1 }; const s32 x0 = std::max(x, 0), y0 = std::max(y, 0); VkRect2D sc{ { x0, y0 }, { (u32)(std::min(x + w, (s32)swap_w) - x0), (u32)(std::min(y + h, (s32)swap_h) - y0) } };
+                vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, b.present.colours_pipe); vkCmdSetViewport(cb, 0, 1, &vp); vkCmdSetScissor(cb, 0, 1, &sc); vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe_layout, SET_TEX, 1, &b.present.colours_set, 0, nullptr);
+                UtilPush push; push.ax = x; push.ay = y; push.flags = w; push.bit = h; push.color[0] = (float)r.extent.width; push.color[1] = (float)r.extent.height; push.color[2] = b.present.colours; vkCmdPushConstants(cb, pipe_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, &push); vkCmdDraw(cb, 3, 1, 0, 0); }
+            if (counter || !b.present.over.empty()) vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, b.present.overlay_pipe);
             auto lay = [&](VkDescriptorSet set, s32 ox, s32 oy, s32 ow, s32 oh, s32 sx, s32 sy, float fade, s32 cx0, s32 cy0, s32 cx1, s32 cy1) { // cx0 ..: inside of this only
                 cx0 = std::max({ cx0, ox, x, 0 }); cy0 = std::max({ cy0, oy, y, 0 }); cx1 = std::min({ cx1, ox + ow, x + w, (s32)swap_w }); cy1 = std::min({ cy1, oy + oh, y + h, (s32)swap_h }); if (cx1 <= cx0 || cy1 <= cy0) return;
                 VkViewport vp{ (float)cx0, (float)cy0, (float)(cx1 - cx0), (float)(cy1 - cy0), 0, 1 }; VkRect2D sc{ { cx0, cy0 }, { (u32)(cx1 - cx0), (u32)(cy1 - cy0) } }; vkCmdSetViewport(cb, 0, 1, &vp); vkCmdSetScissor(cb, 0, 1, &sc);
@@ -458,7 +483,7 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL on_message(VkDebugUtilsMessageSeverityFlag
 void vk_init(const InitOptions& o) {
     std::vector<const char*> ext, layers; u32 n = 0;
     bool caps2 = false; { u32 k = 0; vkEnumerateInstanceExtensionProperties(nullptr, &k, nullptr); std::vector<VkExtensionProperties> e(k); vkEnumerateInstanceExtensionProperties(nullptr, &k, e.data()); for (auto& x : e) caps2 |= !strcmp(x.extensionName, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME); }
-    if (o.window) { ext = { VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME }; if (caps2) ext.push_back(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME); std::atomic<bool> up{ false }; std::thread(window_main, &up).detach(); up.wait(false); }
+    if (o.window) { std::atomic<bool> up{ false }; window_start(&up); up.wait(false); window_extensions(ext); if (caps2) ext.push_back(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME); }
     if (o.validate) {
         vkEnumerateInstanceLayerProperties(&n, nullptr); std::vector<VkLayerProperties> l(n); vkEnumerateInstanceLayerProperties(&n, l.data()); bool have = false; for (auto& x : l) have |= !strcmp(x.layerName, "VK_LAYER_KHRONOS_validation");
         if (!have) kz_fatal(nullptr, "vulkan: validation was asked for, but the layer is not installed");
@@ -472,7 +497,7 @@ void vk_init(const InitOptions& o) {
         VkDebugUtilsMessengerCreateInfoEXT m{ VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT }; m.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT; m.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT; m.pfnUserCallback = on_message;
         VKC(((PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(vk.inst, "vkCreateDebugUtilsMessengerEXT"))(vk.inst, &m, nullptr, &messenger));
     }
-    if (o.window) { VkWin32SurfaceCreateInfoKHR si{ VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR }; si.hinstance = GetModuleHandleW(nullptr); si.hwnd = window; VKC(vkCreateWin32SurfaceKHR(vk.inst, &si, nullptr, &surface)); }
+    if (o.window) surface_make();
 
     vkEnumeratePhysicalDevices(vk.inst, &n, nullptr); std::vector<VkPhysicalDevice> pd(n); vkEnumeratePhysicalDevices(vk.inst, &n, pd.data()); int best = -1;
     for (auto p : pd) {
@@ -486,7 +511,10 @@ void vk_init(const InitOptions& o) {
     if (vk.props.limits.maxStorageBufferRange < MIRROR_SIZE + VRING_SIZE) kz_fatal(nullptr, "%s: storage buffers are limited to %u bytes", vk.props.deviceName, vk.props.limits.maxStorageBufferRange);
     f.textureCompressionBC = f.independentBlend = VK_TRUE; f.depthClamp = have.depthClamp; f.samplerAnisotropy = have.samplerAnisotropy; f.occlusionQueryPrecise = have.occlusionQueryPrecise; f.fillModeNonSolid = have.fillModeNonSolid; f.depthBounds = have.depthBounds; f.sampleRateShading = have.sampleRateShading; f.logicOp = have.logicOp; f.wideLines = have.wideLines; f.largePoints = have.largePoints; f.vertexPipelineStoresAndAtomics = have.vertexPipelineStoresAndAtomics; f.depthBiasClamp = VK_FALSE;
     std::vector<VkExtensionProperties> ep; vkEnumerateDeviceExtensionProperties(vk.phys, nullptr, &n, nullptr); ep.resize(n); vkEnumerateDeviceExtensionProperties(vk.phys, nullptr, &n, ep.data());
-    auto has = [&](const char* s) { for (auto& e : ep) if (!strcmp(e.extensionName, s)) return true; return false; }; ext.clear(); if (o.window) ext.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME); if (o.window && caps2 && has(VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME)) { ext.push_back(VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME); exclusive_ok = true; }
+    auto has = [&](const char* s) { for (auto& e : ep) if (!strcmp(e.extensionName, s)) return true; return false; }; ext.clear(); if (o.window) ext.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME); 
+#ifdef _WIN32
+    if (o.window && caps2 && has(VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME)) { ext.push_back(VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME); exclusive_ok = true; }
+#endif
     VkPhysicalDeviceExtendedDynamicStateFeaturesEXT ed{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT }; VkPhysicalDeviceFeatures2 f2{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 }; const char* no = getenv("KZ_NO_EDS");
     if (has(VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME) && !(no && *no == '1')) { f2.pNext = &ed; vkGetPhysicalDeviceFeatures2(vk.phys, &f2); vk.eds = ed.extendedDynamicState; } if (vk.eds) ext.push_back(VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME);
     VkPhysicalDeviceConditionalRenderingFeaturesEXT cr{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CONDITIONAL_RENDERING_FEATURES_EXT }; const char* nc = getenv("KZ_NO_CONDITIONAL");
@@ -496,7 +524,13 @@ void vk_init(const InitOptions& o) {
     VkFormatProperties fp; vkGetPhysicalDeviceFormatProperties(vk.phys, VK_FORMAT_D24_UNORM_S8_UINT, &fp); const char* d32 = getenv("KZ_D32"); bool d24 = fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT && fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT && !(d32 && *d32 == '1'); vk.depth24 = d24 ? VK_FORMAT_D24_UNORM_S8_UINT : VK_FORMAT_D32_SFLOAT_S8_UINT;
 
     float prio = 1; VkDeviceQueueCreateInfo qi{ VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO }; qi.queueFamilyIndex = vk.family; qi.queueCount = 1; qi.pQueuePriorities = &prio;
-    VkDeviceCreateInfo di{ VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO }; di.queueCreateInfoCount = 1; di.pQueueCreateInfos = &qi; di.enabledExtensionCount = (u32)ext.size(); di.ppEnabledExtensionNames = ext.data(); di.pEnabledFeatures = &f; void* chain = nullptr; if (vk.eds) { ed.pNext = chain; chain = &ed; } if (vk.conditional) { cr.pNext = chain; chain = &cr; } di.pNext = chain;
+    // Mesa on AMD cuts packHalf2x16 off where the RSX rounds to the nearest (every step a little too dark); its conversion to a real 16-bit number rounds as it should, so its shaders use that
+    VkPhysicalDeviceShaderFloat16Int8Features f16{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES }; if (vk.props.apiVersion >= VK_API_VERSION_1_2) {
+        VkPhysicalDeviceDriverProperties by{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES }; VkPhysicalDeviceProperties2 q{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2 }; q.pNext = &by; vkGetPhysicalDeviceProperties2(vk.phys, &q);
+        if (by.driverID == VK_DRIVER_ID_MESA_RADV) { f2.pNext = &f16; vkGetPhysicalDeviceFeatures2(vk.phys, &f2); vk.real_half = f16.shaderFloat16; f16.shaderInt8 = VK_FALSE; f16.pNext = nullptr; vk.depth_direct = true; } }
+    // D32S8 as well with Mesa's driver (on a Steam Deck the copies took 2.2 of 20 ms). AMD's own driver keeps the copy: it has read this depth wrongly on several cards (depth_test.cpp).
+    vk.depth_direct |= d24; if (const char* e = getenv("KZ_MS_DEPTH")) vk.depth_direct = *e != '0';
+    VkDeviceCreateInfo di{ VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO }; di.queueCreateInfoCount = 1; di.pQueueCreateInfos = &qi; di.enabledExtensionCount = (u32)ext.size(); di.ppEnabledExtensionNames = ext.data(); di.pEnabledFeatures = &f; void* chain = nullptr; if (vk.real_half) chain = &f16; if (vk.eds) { ed.pNext = chain; chain = &ed; } if (vk.conditional) { cr.pNext = chain; chain = &cr; } di.pNext = chain;
     VKC(vkCreateDevice(vk.phys, &di, nullptr, &vk.dev)); vkGetDeviceQueue(vk.dev, vk.family, 0, &vk.queue);
     if (exclusive_ok) surface_caps2 = (PFN_vkGetPhysicalDeviceSurfaceCapabilities2KHR)vkGetInstanceProcAddr(vk.inst, "vkGetPhysicalDeviceSurfaceCapabilities2KHR");
     if (vk.conditional) { vk.BeginConditional = (PFN_vkCmdBeginConditionalRenderingEXT)vkGetDeviceProcAddr(vk.dev, "vkCmdBeginConditionalRenderingEXT"); vk.EndConditional = (PFN_vkCmdEndConditionalRenderingEXT)vkGetDeviceProcAddr(vk.dev, "vkCmdEndConditionalRenderingEXT"); }

@@ -25,6 +25,7 @@ Build with `run.sh`, then start `Play Killzone 2.cmd`. F11 or Alt+Enter: window 
 ## Runtime with counts (profile-guided)
 The package exe is built with `-DKZ_PGO_RT=use` and `tools/pgo/runtime.profdata`. To renew the counts after larger changes: configure `build/rt_gen` with `-DKZ_PGO_RT=gen`, run
 `EXE=build/rt_gen/kz2.exe python tools/bench/sands.py pg KZ_PGO_OUT=build/pgo_raw/rt.profraw`, then `llvm-profdata merge --sparse -o tools/pgo/runtime.profdata build/pgo_raw/rt.profraw`. Old counts do no harm: functions that changed are built without.
+Linux has counts of its own (`tools/pgo/runtime_linux.profdata`): `KZ_PGO_RT=gen bash linux/build.sh` makes `build/linux/rt_gen/K2XPC`; on the Deck start it with `KZ_PGO_OUT=runs/pg.raw`, make `runs/pg.raw.start` when a mission runs and `runs/pg.raw.stop` 25 s later, fetch the file and merge it as above. `KZ_PGO_RT=use bash linux/build.sh` builds with them into `build/linux/rt_use`; `linux/tree.sh` does that itself.
 
 New hooks need three lists: `tools/ppurecomp/hooks.txt`, `runtime/game/k2xpc_game.def` (what the runtime calls) and `runtime/game/exe_exports.txt` (the hook itself); then run the recompiler, `cmake build/svc` and build `kz2 k2xpc_game`. `tools/bench/fnof.py ADDR` prints the recompiled function that contains an address.
 `build/ref/rsxreplay.exe` is the renderer pictures are compared with (`tools/bench/replaycmp.sh HEIGHT`); copy a known good build there before changing the renderer.

@@ -220,6 +220,7 @@ name. CHECK FOR UPDATES beside the clock asks again (with `update_check 0` too) 
 2. It is unpacked into `update.tmp/new`. Entries outside `K2XPC/` or with a path that leaves it stop the update. Files that are the same as the installed ones are left alone. `userdata`, `game`, `k2xpc.cfg` and `UPDATE AND GAME DATA HERE` are never written.
 3. The rest is swapped in, K2XPC.exe last; what was there goes to `update.tmp/old`. If a file cannot be replaced, all go back. After a power cut the next start puts back what is missing.
 4. `what changed.txt` gets the release notes of every version since the one before, as plain text, and opens; the new K2XPC starts and removes `update.tmp`. If the update changed what the game code is built from, it asks for the build as always.
+On Linux the AppImage is the only file to replace: STEAMDECK.md, "Updates". **A release for the Deck needs the file `K2XPC-x86_64.AppImage`, exactly that name.**
 The skip-launcher start does not ask GitHub. Tests: `tools/bench/updatetest.sh`; `KZ_UPDATE_AS=1.0.2` (as if it were that version), `KZ_UPDATE_FAIL_AT=N`, `KZ_UPDATE_LIST=https://..`, `KZ_NO_UPDATE=1`.
 
 ## Still to do

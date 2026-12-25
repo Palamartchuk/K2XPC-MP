@@ -5,6 +5,8 @@
 #include "spurs.h"
 #include "cpus.h"
 #include "gcm.h"
+#include "services.h"
+#include "port_settings.h"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -230,6 +232,15 @@ static void CALLBACK task_fiber(void* p) {
     Task& t = *(Task*)p; spu_run(t.spu->c, *t.program, LS_IMAGE, t.entry, TASK_RETURN);
     t.on->after = A_EXIT; SwitchToFiber(t.on->fiber);
 }
+// LEVEL OF DETAIL: elf13 (PortalZonesSPU) decides what a view shows and in which version. Every version of an object has the distance up to which it is used, and the program compares it with
+// the distance times a scale that the engine takes from the camera's angle each frame (F3B280 -> the view's block +110). The program loads its block once, from the address in its first argument,
+// so it gets a copy with another scale and the game's own memory stays as it is. Soldiers do not go by it (all there at 1 %), only scenery does. The block has the same scale once more at +F0:
+// up to which distance whole zones are shown. That one stays the game's: at a quarter it hid the soldiers and walls behind the first arch of Corinth Sands.
+static void detail_view(SpuThread& s, const SpuProgram* p) {
+    const int percent = lod_percent(); if (percent == 100 || strcmp(p->name, "elf13")) return; constexpr u32 BLOCK = 0x140; thread_local const u32 to = svc_alloc(BLOCK, 128); if (!to) return;
+    memcpy(P(to), P(spu_word0(s.c.r[3])), BLOCK); u8* at = P(to + 0x110); u32 w = ld32(at); float v; memcpy(&v, &w, 4); v *= 100.f / percent; memcpy(&w, &v, 4); st32(at, w);
+    s.c.r[3] = _mm_insert_epi32(s.c.r[3], (int)to, 3);
+}
 static void run_taskset(Worker& me, u32 wid) {
     Inst& in = *me.in; Taskset& ts = *in.w[wid].ts; int id = -1; u32 last; { std::lock_guard l(in.m); last = ts.last; }
     line_update(ts.ea, [&](u8* l) {
@@ -245,7 +256,7 @@ static void run_taskset(Worker& me, u32 wid) {
     in.tasks_run++; if (trace) kz_log("SPU %08X.%u workload %u: task %d", in.ea, me.index, wid, id);
     Set b = bit_of((u32)id); u8* info = P(ts.ea + T_INFO + id * T_INFO_SIZE); Task*& slot = ts.tasks[id]; SpuThread* ran;
     if (!slot && !ld64(info + 24)) {                         // runs to completion: no second stack or local store needed
-        u32 entry; const SpuProgram* p; ran = me.spu; task_load(*ran, me, wid, ts, (u32)id, entry, p);
+        u32 entry; const SpuProgram* p; ran = me.spu; task_load(*ran, me, wid, ts, (u32)id, entry, p); detail_view(*ran, p);
         // The engine's tasks (visible surfaces, then the lists of drawing commands) run one after the other, and the next frame cannot start before the last is done. So they come before
         // the jobs, which run beside them: Windows gives a thread of higher priority a processor at once, and one of the fast ones where there are two kinds.
         static const int prio = [] { const char* e = getenv("KZ_TPRIO"); return e ? atoi(e) : THREAD_PRIORITY_HIGHEST; }(); const bool up = prio && in.nspus > 1; if (up) SetThreadPriority(GetCurrentThread(), prio);
@@ -253,7 +264,7 @@ static void run_taskset(Worker& me, u32 wid) {
         const u64 t0 = jobs_on ? gcm_time_ns() : 0; spu_run(ran->c, *p, LS_IMAGE, entry, TASK_RETURN); if (jobs_on) { const u64 n = gcm_time_ns() - t0; if (job_stats) job_count(p->name, n); timeline(p->name, me.index | GetCurrentProcessorNumber() << 16, (u32)n); }
     } else {
         if (!slot) {
-            auto* t = new Task; t->spu = spu_new("task"); task_load(*t->spu, me, wid, ts, (u32)id, t->entry, t->program);
+            auto* t = new Task; t->spu = spu_new("task"); task_load(*t->spu, me, wid, ts, (u32)id, t->entry, t->program); detail_view(*t->spu, t->program);
             t->fiber = CreateFiberEx(0x10000, 0x800000, FIBER_FLAG_FLOAT_SWITCH, task_fiber, t);
             if (!t->fiber) kz_fatal(nullptr, "cannot create a task stack (error %lu)", GetLastError());
             slot = t;
@@ -487,7 +498,11 @@ HLE(cellSpursGetWorkloadInfo) { // (spurs, id, info[48]). The engine takes "read
     const bool wait = !w.cont && list_open(*in, i); if (w.cont) w.open_since = 0;
     st8(P(o + 32), (u8)(wait ? 1 : w.cont)); st8(P(o + 33), 1); st8(P(o + 34), (u8)w.max_cont); st8(P(o + 35), ld8(P(in->ea + S_READY + i)));
     st8(P(o + 36), (u8)w.idle_request); st8(P(o + 37), (ld16(P(in->ea + S_SIGNAL)) & 0x8000 >> i) != 0); memset(P(o + 38), 0, 10);
-    if (wait) { lock.unlock(); SwitchToThread(); } // the caller asks again at once, and the workers need the lock
+    if (wait) { lock.unlock();
+#ifndef _WIN32
+        void nap(u64 us); nap(20); RET(OK);
+#endif
+        SwitchToThread(); } // the caller asks again at once, and the workers need the lock
     RET(OK);
 }
 

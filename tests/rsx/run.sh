@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.." || exit 1
 . ./env.sh
 B=${B:-build/vk}; export QUIET=1; bad=0
 [ -f "$B/build.ninja" ] || cmake -S . -B "$B" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang-cl > /dev/null || exit 1
-ninja -C "$B" -j "${JOBS:-7}" rsx_tests | grep -E "error|FAILED"
+ninja -C "$B" -j "${JOBS:-7}" rsx_tests > "$B/rsx_build.txt" || { grep -E "error|FAILED" "$B/rsx_build.txt"; echo "renderer tests: not built"; exit 1; }
 t="$B/rsx_tests.exe"; what=${1:-all}
 if [ "$what" = scenes ] || [ "$what" = all ]; then
   "$t" scenes || bad=1

@@ -4,6 +4,7 @@
 #include "services.h"
 #include "save_store.h"
 #include "dialogs.h"
+#include "cheats.h"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -24,9 +25,9 @@ static u32 kind(const std::string& n) { // files with fixed names have their own
     static const char* f[] = { "ICON0.PNG", "ICON1.PAM", "PIC1.PNG", "SND0.AT3" }; for (u32 i = 0; i < 4; i++) if (n == f[i]) return 2 + i; return 0;
 }
 
-static u32 fill_status(u32 g, const std::string& name, u32 buf, bool& broken) { // returns an error, or 0
+static u32 fill_status(u32 g, const std::string& called, const std::string& name, u32 buf, bool& broken) { // the game's name for it and its folder. Returns an error, or 0
     st32(P(g), (u32)free_kb()); bool have = store().exists(name); SaveInfo inf; broken = have && !store().info(name, inf);
-    st32(P(g + 4), !have || broken); put_str(g + 0x20, name, 32); if (!have || broken) return 0;
+    st32(P(g + 4), !have || broken); put_str(g + 0x20, called, 32); if (!have || broken) return 0;
     WIN32_FILE_ATTRIBUTE_DATA a{}; GetFileAttributesExW(store().dir(name).c_str(), GetFileExInfoStandard, &a);
     st64(P(g + 8), unix_time(a.ftLastAccessTime)); st64(P(g + 16), unix_time(a.ftLastWriteTime)); st64(P(g + 24), unix_time(a.ftCreationTime));
     put_str(g + 0x40, inf.title, 128); put_str(g + 0xC0, inf.subtitle, 128); put_str(g + 0x140, inf.detail, 1024); st32(P(g + 0x540), inf.attribute); put_str(g + 0x548, inf.list_param, 8);
@@ -43,15 +44,15 @@ static u32 fill_status(u32 g, const std::string& name, u32 buf, bool& broken) { 
 }
 
 static const char* cb_reason(s32 r) { switch (r) { case -1: return "not enough space"; case -2: return "failure"; case -3: return "damaged"; case -4: return "no data"; case -5: return "own message"; } return "?"; }
-static u32 run(PPUContext& ctx, bool saving, const std::string& name, u32 err_dialog, u32 setbuf, u32 stat_fn, u32 file_fn, u32 user) {
-    if (!SaveStore::valid_dir(name) || !setbuf || !stat_fn || !file_fn) return SD_PARAM;
+static u32 run(PPUContext& ctx, bool saving, const std::string& called, u32 err_dialog, u32 setbuf, u32 stat_fn, u32 file_fn, u32 user) {
+    if (!SaveStore::valid_dir(called) || !setbuf || !stat_fn || !file_fn) return SD_PARAM;
     static std::mutex one; std::unique_lock l(one, std::try_to_lock); if (!l) return SD_BUSY;
-    store().recover(name);
+    cheats_saves(store(), called); const std::string name = cheats_save_dir(store(), called); store().recover(name); // with unlocked missions a campaign of its own (cheats.cpp)
     GuestFrame f(ctx, 0x900); u32 res = f.at, get = res + 0x20, set = get + STAT_GET, fget = set + 0x10, fset = fget + 0x50;
     auto call = [&](u32 fn, u32 a, u32 b) { memset(P(res), 0, CB_RESULT); st32(P(res + 16), user); guest_fn(ctx, fn, res, a, b); s32 r = (s32)ld32(P(res)); return r; };
     auto failed = [&](s32 r) { // errDialog asks the console to tell the player; the engine shows its own message for every result, so here it goes to the log
         std::string msg = r == -5 && ld32(P(res + 12)) ? get_str(ld32(P(res + 12)), 256) : ""; kz_log("save data %s: the game stopped the %s (%s) %s", name.c_str(), saving ? "save" : "load", cb_reason(r), msg.c_str()); return (u32)SD_CBRESULT; };
-    bool broken; if (u32 e = fill_status(get, name, setbuf, broken)) return e;
+    bool broken; if (u32 e = fill_status(get, called, name, setbuf, broken)) return e;
     if (broken) { kz_log("save data %s: PARAM.SFO is missing or damaged%s", name.c_str(), saving ? ", starting a new save" : ""); if (!saving) return SD_BROKEN; }
     bool fresh = ld32(P(get + 4)) != 0;
     s32 r = call(stat_fn, get, set); if (r < 0) return failed(r);
@@ -78,7 +79,7 @@ static u32 run(PPUContext& ctx, bool saving, const std::string& name, u32 err_di
             if (h == INVALID_HANDLE_VALUE || !SetFilePointerEx(h, o, nullptr, FILE_BEGIN) || !ReadFile(h, P(b), size, &n, nullptr)) e = SD_FAILURE; if (h != INVALID_HANDLE_VALUE) CloseHandle(h); done = n;
         } else if (!saving) e = SD_PARAM;
         else if (op == 2) { if (!store().erase(fn)) e = SD_FAILURE; }
-        else if (store().write(fn, P(b), size, off, op == 1)) done = size;
+        else if (std::vector<u8> clean; store().write(fn, cheats_clean(fn, off, P(b), size, clean) ? clean.data() : P(b), size, off, op == 1)) done = size;
         else e = GetLastError() == ERROR_DISK_FULL ? SD_NOSPACE : SD_ACCESS;
         kz_log("save data %s: %s %s, %u bytes at %u -> %08X", name.c_str(), op == 0 ? "read" : op == 2 ? "delete" : "write", fn.c_str(), size, off, e);
         if (e) { if (saving) store().abort(); return e; }

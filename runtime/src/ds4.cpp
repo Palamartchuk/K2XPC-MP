@@ -1,6 +1,7 @@
 // DualShock 4 and DualSense over USB and Bluetooth, read directly through the Windows HID interface; DualShock 3 over USB through WinUSB (ps3pad.cpp).
 #include "pad.h"
 #include "ps3pad.h"
+#include "gyro.h"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -30,6 +31,7 @@ bool ds4_parse_calib(const uint8_t* r, size_t n, bool bt, Ds4Calib& out) {
     Ds4Calib c;
     if (yaw_plus - yaw_minus < 1000 || speed < 100) return false;
     c.gyro_bias = (float)yaw_bias; c.gyro_per_dps = (float)(yaw_plus - yaw_minus) / speed;
+    for (int i = 0; i < 3; i++) { const int plus = s16le(r + (bt ? 7 + i * 2 : 7 + i * 4)), minus = s16le(r + (bt ? 13 + i * 2 : 9 + i * 4)); c.zero[i] = (float)s16le(r + 1 + i * 2); if (plus - minus >= 1000) c.per_dps[i] = (float)(plus - minus) / speed; }
     for (int i = 0; i < 3; i++) {
         int hi = s16le(r + 23 + i * 4), lo = s16le(r + 25 + i * 4); if (hi - lo < 8192 || hi - lo > 32768) return false;
         c.acc_per_g[i] = (hi - lo) / 2.0f; c.acc_bias[i] = (hi + lo) / 2.0f;
@@ -37,6 +39,7 @@ bool ds4_parse_calib(const uint8_t* r, size_t n, bool bt, Ds4Calib& out) {
     out = c; return true;
 }
 
+static void sense(const uint8_t* w, const uint8_t* a, const Ds4Calib& c, PadState& s) { s.gyro = true; for (int i = 0; i < 3; i++) { s.w[i] = (s16le(w + i * 2) - c.zero[i]) / c.per_dps[i]; s.a[i] = (s16le(a + i * 2) - c.acc_bias[i]) / c.acc_per_g[i]; } }
 bool ds4_decode(const uint8_t* r, size_t n, const Ds4Calib& c, PadState& s) {
     if (n >= 64 && r[0] == 0x01) {}                  // USB
     else if (n >= 78 && r[0] == 0x11) r += 2;        // Bluetooth, full report
@@ -49,7 +52,7 @@ bool ds4_decode(const uint8_t* r, size_t n, const Ds4Calib& c, PadState& s) {
     // Both controllers sense the same axes, with opposite signs: lying flat, the PS4 pad reads +1 g on y and the PS3 pad 512 - 113.
     auto acc = [&](int i) { return -113.0f * (s16le(r + 19 + i * 2) - c.acc_bias[i]) / c.acc_per_g[i]; };
     s.sx = ps3_axis(acc(0)); s.sy = ps3_axis(acc(1)); s.sz = ps3_axis(acc(2));
-    s.sg = ps3_axis(-(123.0f / 90.0f) * (s16le(r + 15) - c.gyro_bias) / c.gyro_per_dps);
+    s.sg = ps3_axis(-(123.0f / 90.0f) * (s16le(r + 15) - c.gyro_bias) / c.gyro_per_dps); sense(r + 13, r + 19, c, s);
     s.motion = true; return true;
 }
 
@@ -66,7 +69,7 @@ bool ds5_decode(const uint8_t* r, size_t n, const Ds4Calib& c, PadState& s) {
     s.d2 = (uint8_t)(b(g, 2) | b(g, 3) << 1 | b(g, 0) << 2 | b(g, 1) << 3 | b(f, 7) << 4 | b(f, 6) << 5 | b(f, 5) << 6 | b(f, 4) << 7);
     auto acc = [&](int i) { return -113.0f * (s16le(r + 22 + i * 2) - c.acc_bias[i]) / c.acc_per_g[i]; };
     s.sx = ps3_axis(acc(0)); s.sy = ps3_axis(acc(1)); s.sz = ps3_axis(acc(2));
-    s.sg = ps3_axis(-(123.0f / 90.0f) * (s16le(r + 18) - c.gyro_bias) / c.gyro_per_dps);
+    s.sg = ps3_axis(-(123.0f / 90.0f) * (s16le(r + 18) - c.gyro_bias) / c.gyro_per_dps); sense(r + 16, r + 22, c, s);
     s.motion = true; return true;
 }
 
@@ -132,9 +135,9 @@ static void read_loop(std::shared_ptr<Dev> d) {
         DWORD n; if (!read_ds3(*d, b, n)) break; if (n >= 49 && b[0] == 1) d->yaw.add(b[47] << 8 | b[48]);
         PadState s; if (ds3_decode(b, n, d->yaw.known ? d->yaw.zero : (float)(b[47] << 8 | b[48]), s)) { std::lock_guard g(d->m); d->st = s; d->ready = true; }
     }
-    else for (;;) {
+    else for (GyroSense* const turned = gyro_new();;) {
         DWORD n; if (!transfer(d->h, false, b, d->bt ? sizeof b : 64, n, 1000)) { if (GetLastError() == ERROR_OPERATION_ABORTED && ++silent < 5) continue; break; }
-        silent = 0; PadState s; if (d->ds5 ? ds5_decode(b, n, d->cal, s) : ds4_decode(b, n, d->cal, s)) { std::lock_guard g(d->m); d->st = s; d->ready = true; }
+        silent = 0; PadState s; if (d->ds5 ? ds5_decode(b, n, d->cal, s) : ds4_decode(b, n, d->cal, s)) { LARGE_INTEGER t, hz; QueryPerformanceCounter(&t); QueryPerformanceFrequency(&hz); gyro_add(turned, s.w, s.a, (double)t.QuadPart / hz.QuadPart); std::lock_guard g(d->m); d->st = s; d->ready = true; }
     }
     { std::lock_guard g(d->m); d->dead = true; } SetEvent(d->wake);
     std::lock_guard g(lock); devs.erase(std::remove(devs.begin(), devs.end(), d), devs.end());

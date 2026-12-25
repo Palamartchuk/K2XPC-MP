@@ -166,7 +166,10 @@ Image* texture_get(const TexDesc& d) {
     const Format& f = *format_of(d.fmt); if (!e.bytes) { e.bytes = tex_size(d); cache_bytes += e.bytes; if ((u64)d.ea + e.bytes > 1ull << 32) kz_fatal(nullptr, "gpu: texture at %08X, %ux%u format %02X, runs out of memory", d.ea, d.w, d.h, d.fmt); }
     guest_read(d.ea, e.bytes); bool hot; u64 s = watch_sum(d.ea, e.bytes, false, hot);
     if (e.image && s == e.sum && !hot) { e.epoch = ep; e.hot = false; return e.image; }
-    s = watch_sum(d.ea, e.bytes, true, hot);                             // protect first, then read: a write that races with the copy is seen next time
+    // Protect first, then read: a write that races with the copy is seen next time. Not for the smallest: the engine writes some hundred light probes of 256 bytes into new memory in every frame, and protecting a page,
+    // the fault of the next write and opening it again cost a thousand times what comparing them does (on a Steam Deck 1.1 ms a frame of this thread, and each change of protection interrupts all other processors).
+    static const u32 small = [] { const char* v = getenv("KZ_SMALL_WATCH"); return v ? (u32)atoi(v) : 1024u; }(); // bytes
+    s = watch_sum(d.ea, e.bytes, e.bytes > small, hot);
     stat_texture_hashes++; u64 h = hash_bytes(guest(d.ea), e.bytes); e.epoch = ep; e.tick = guest_tick; e.hot = hot; e.sum = s;
     if (e.image && h == e.hash) return e.image;                          // a neighbour on the same page changed
     if (trace) kz_log("trace: upload %08X %ux%u format %02X levels %u, %u bytes%s%s", d.ea, d.w, d.h, d.fmt, d.levels, e.bytes, e.image ? ", changed" : ", new", hot ? ", hot" : "");

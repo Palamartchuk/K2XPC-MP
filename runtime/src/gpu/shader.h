@@ -66,6 +66,8 @@ struct FpOptions {
     // Round each write to a half register to fp16. The packed bits go through an integer XOR with a uniform that is always zero,
     // because NVIDIA's compiler turns both unpackHalf2x16(packHalf2x16(x)) and a conversion to a real fp16 type and back into plain x.
     bool exact_half = true;
+    bool depth32 = false;    // the depth (TK_MSD) is a 32-bit float
+    bool real_half = false;  // round through a real fp16 type (vk.real_half)
     bool operator==(const FpOptions&) const = default;
 };
 FpInfo fp_scan(const u8* code, u32 max_bytes, u32 control);             // microcode as stored in guest memory

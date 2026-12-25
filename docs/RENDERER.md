@@ -120,6 +120,11 @@ between both cost 50 passes and up to 9 ms of GPU time per frame at 2160p. Shadi
 
 **The user interrupt** waits like a label until pictures drawn before it have reached the guest: its handler starts the post effect jobs, which read them.
 
+### Shadow maps of their own size (SHADOW QUALITY, `KZ_SHADOWS=1024..4096`)
+The engine draws every shadow into one 16-bit depth surface of at most 1024x1024 (C2D30000). `shadow_scale` (memory.h) draws it as a multiple of that, whatever the size of the picture; 0 keeps today's way. The same memory is also the depth of small pictures (640x360 and 320x180
+for smoke and sparks, 256x256 in a match), which must keep the size of their colour. So a map is: 16 bits, one sample, as wide as a power of two and no colour beside it (`shadow_map`), and while the option is on, depth surfaces of another scale at the same address are other surfaces.
+Before that rule a small picture got the map's surface, drew outside it and the graphics card reset ("device lost"). 2048 at 1440 lines gives the same pictures as AUTO, bit for bit.
+
 ## Speed
 - Images are recycled. The engine writes up to 500 light probes of 8x8 texels per frame at new addresses; creating images for them caused most frames above 20 ms.
 - Batches are submitted every 100 draws (`KZ_PIECE`), also inside a pass, so that the GPU works while the rest of the frame is read. Up to 32 are in flight.
@@ -147,7 +152,11 @@ between both cost 50 passes and up to 9 ms of GPU time per frame at 2160p. Shadi
 - **Every enabled colour target is written** (17 December 2026). RSX writes a target's output register (R0/H0, R2/H4, R3/H6, R4/H8) whenever the target is enabled and its colour mask is on, also when the program never writes that register; such a register reads 0. The sky of the G-buffer pass writes targets 1 to 3 only, so target 0, the albedo, gets 0 there each frame, and alpha 0 is what the stencil pass after it (`KIL` where albedo alpha <= 0.004) uses to leave the sky out of the lights. Without it the albedo of the sky kept whatever stood there earlier, which the lights then lit: pale striped buildings in the sky (Cableway Rooftops). In 52 recordings only that sky program is concerned. Pipeline lists from before get the missing target when they are read. `rsxreplay --seed EA,FILE` puts raw bytes into guest memory first, to replay with a surface as the live game had it.
 - **Samples are read from the multisampled image** (`TK_MS`, `TK_MSD`; `KZ_MS_READ=0`: from a converted copy, as before). The light programs read the two samples of a pixel as neighbouring texels; where the place decides alone which
   sample that is (`TK_SAMPLES`), the shader fetches it from the surface itself. Depth comes as the three bytes the programs expect, rounded as a texture unit would. While shaders read it the depth image stays in the layout
-  DEPTH_READ_ONLY_STENCIL_ATTACHMENT (the lights write only the stencil), until a draw changes it. Programs that use the stencil byte, filter, or run at 720p still get the converted image. At 2160p the conversions took 1.2 ms.
+  DEPTH_READ_ONLY_STENCIL_ATTACHMENT (the lights write only the stencil), until a draw changes it. Programs that use the stencil byte, filter, or run at 1280x720 still get the converted image. At 2160p the conversions took 1.2 ms.
+  Since 23 December 2026 also where the depth is a 32-bit float and the driver is Mesa's (`vk.depth_direct`, `KZ_MS_DEPTH=0`: copies as before): the value is rounded to 24 bits as `depth24()` does, and the arithmetic is marked
+  `NoContraction`, without which Mesa merged it with the program's own (20 to 40 pixels of a million one or two steps off). On a Steam Deck 2.2 of 20 ms of the GPU, 1.0 ms +- 0.2 a frame. AMD's own driver keeps the copies (depth_test.cpp).
+- **Textures of up to 1 KB are compared, not watched** (23 December 2026; `KZ_SMALL_WATCH=0`: watched). The engine writes 100 to 360 light probes of 256 bytes into new memory in every frame. Protecting their pages, the fault of the next write
+  and opening them again cost a Deck 1.1 ms a frame of the queue thread. Now they are taken like pages that change all the time (`hot`): compared once whenever the engine may have written.
 - **Changes are tracked by channel** (`Surface::channels`): decals read the alpha of the surface whose colours they blend over; it was converted again for each of them (0.5 ms).
 - **Surfaces that share memory** hand over their texels in one step and only the shared rectangle (`surface_prepare`, `KZ_STRAIGHT=0`: through the texel image).
 - The post effects are in POST.md. With them on the GPU the end of a frame is not set aside any more: nothing waits for jobs there.

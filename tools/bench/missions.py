@@ -47,8 +47,8 @@ tap('enter',2.5)
 for _ in range(section): tap('down',.35)
 if os.environ.get('MENU'): print(len(glob.glob(r+'/shots/*.bmp')),'shots so far')
 mark=len(text()); tap('enter',2.5); tap('enter',2)
-wait('a cut scene|kbm: play',90,mark); time.sleep(2)
-for _ in range(14):
+wait('a cut scene|kbm: play|write CHECKPNT.DAT, 501008',90,mark); time.sleep(4) # a section without a scene: its checkpoint
+for _ in range(int(os.environ.get('SKIPS','14'))):
     if 'kbm: play' in text()[mark:]: break
     tap('enter',1.5)
 playing='kbm: play' in text()[mark:]; time.sleep(2); shots0=len(glob.glob(r+'/shots/[0-9]*.bmp')); qb=time.perf_counter_ns()

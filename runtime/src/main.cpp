@@ -6,7 +6,12 @@
 #include "launcher_online.h"
 #include "hle.h"
 #include "ps3pad.h"
+#ifndef _WIN32
+#include "../../linux/include/deck_clock.h"
+#endif
 #include "kbm.h"
+#include "cheats.h"
+void skirmish_init(); // skirmish.cpp
 #include "port_menu.h"
 #include "port_settings.h"
 #include "services.h"
@@ -21,6 +26,12 @@
 #include <thread>
 #include <vector>
 
+#ifdef _WIN32
+static constexpr char MODULE[] = "k2xpc_game.dll";
+#else
+#include <unistd.h>
+static constexpr char MODULE[] = "k2xpc_game.so";
+#endif
 // --build-game EBOOT.elf [folder] [--threads N] [--shaders-only]: builds the game module as the launcher does on first launch, with progress on the console
 static int build_game(int argc, char** argv) {
     static GameBuild b; b.root = game_install_root(); b.eboot = argv[2]; b.out = argc > 3 ? std::filesystem::path(argv[3]) : b.root / "game";
@@ -56,12 +67,21 @@ static void keep_logs(const std::filesystem::path& dir) {
     fs::rename(aside, nth(1), ec);
 }
 #endif
+#ifdef _WIN32
 int main(int argc, char** argv) {
     launcher_args(argc, argv);
+#else
+// Ends at once: ending the usual way destroys the condition variables that worker threads still wait on, and glibc then waits for those threads for ever.
+static int run(int argc, char** argv);
+int main(int argc, char** argv) { const int r = run(argc, argv); fflush(nullptr); _exit(r); }
+static int run(int argc, char** argv) {
+#endif
+#ifdef _WIN32
     if (argc == 2 && (!strcmp(argv[1], "--ps3-setup") || !strcmp(argv[1], "--ps3-undo"))) { // started by the launcher as administrator, for the PS3 controller's driver and nothing else
         const auto log = game_install_root() / "userdata" / "ps3_controller.log"; std::error_code ec; std::filesystem::create_directories(log.parent_path(), ec); return argv[1][6] == 's' ? ps3_setup(log.c_str()) : ps3_undo(log.c_str());
     }
-#ifdef K2XPC_GUI
+#endif
+#if defined(K2XPC_GUI) && defined(_WIN32)
     // K2XPC.exe is a windowed program: started from Explorer it has nowhere to print, so its log goes to <install>/userdata/k2xpc.log.
     // Given somewhere (a redirected file, or the pipe of the launcher's own --prepare-shaders), it keeps it; --build-game from a
     // terminal prints there.
@@ -73,13 +93,20 @@ int main(int argc, char** argv) {
         }
     }
 #endif
+#if defined(K2XPC_GUI) && !defined(_WIN32)
+    if (!isatty(2) && argc < 2 + (argc == 2 && !strcmp(argv[1], "--play"))) { // started from Steam or the desktop: the log goes to ~/K2XPC/userdata/k2xpc.log
+        const auto dir = game_install_root() / "userdata"; std::error_code ec; std::filesystem::create_directories(dir, ec); keep_logs(dir); if (freopen((dir / "k2xpc.log").c_str(), "w", stderr)) { setvbuf(stderr, nullptr, _IONBF, 0); dup2(2, 1); }
+    }
+#endif
     if (argc >= 3 && !strcmp(argv[1], "--build-game")) return build_game(argc, argv);
     if (argc >= 4 && !strcmp(argv[1], "--prepare-shaders")) return prepare_shaders(argv);
     cpu_count(); // sets the affinity asked for by tests, before there are threads
     // Without arguments: the launcher (the player's copy, the first build, Play); with them: kz2 <EBOOT.elf> [user folder]
     std::string eboot_path, user_path; const bool direct = argc == 2 && !strcmp(argv[1], "--play"); // the skip-launcher exe
     if (argc < 2 || direct) {
+#ifdef _WIN32
         DWORD ids[2]; if (GetConsoleProcessList(ids, 2) == 1) ShowWindow(GetConsoleWindow(), SW_HIDE); // started from Explorer: nobody reads this console
+#endif
         const LaunchChoice c = launcher_run(direct); if (!c.play) return 0;
         eboot_path = c.eboot.string(); user_path = c.user.string();
         for (int n = 1; n <= 9; n++) fs_set_dlc(n, c.dlc[n]);
@@ -108,7 +135,7 @@ int main(int argc, char** argv) {
 
     // The executable must be the one the code was generated from, otherwise addresses do not line up.
     // The game module: built from the player's EBOOT by the launcher (game\\), or next to the exe by CMake; KZ_GAME_MODULE names another one
-    std::wstring module; if (const wchar_t* e = _wgetenv(L"KZ_GAME_MODULE")) module = e; else { const auto root = game_install_root(); module = (std::filesystem::exists(root / "game/k2xpc_game.dll") ? root / "game/k2xpc_game.dll" : root / "k2xpc_game.dll").wstring(); } // built by the launcher, or by CMake next to the exe
+    std::wstring module; if (const wchar_t* e = _wgetenv(L"KZ_GAME_MODULE")) module = e; else { const auto root = game_install_root(); module = (std::filesystem::exists(root / "game" / MODULE) ? root / "game" / MODULE : game_tools_root() / MODULE).wstring(); } // built by the launcher, or by CMake next to the exe
     if (const char* e = kz_game_attach(module.c_str())) { fprintf(stderr, "%s: %ls\n", e, module.c_str()); return 1; }
     u32 code = ld32(g_mem + (u32)entry);
     if (code < kz_text_begin || code >= kz_text_end || !kz_func_table[(code - kz_text_begin) / 4]) { fprintf(stderr, "this EBOOT does not match the recompiled code\n"); return 1; }
@@ -119,7 +146,7 @@ int main(int argc, char** argv) {
     fs_init(eboot_path.c_str(), user_path.c_str());
     if (const std::string why = archive_problem(fs_disc_root() / "PS3_GAME/USRDIR/data_ps3.psarc"); !why.empty()) kz_fatal(nullptr, "%s", why.c_str()); // started past the launcher
     if (const char* e = getenv("KZ_PROGRAMS"); !packs_prepared(e ? e : "gamedata/shaders/programs.bin", fs_packs())) { rsx::programs_incomplete = true; kz_log("map packs: their shaders are not prepared, so they are translated while playing"); }
-    port_settings_load(); port_menu_init(); kbm_init(); movie_pause_start();
+    port_settings_load(); port_menu_init(); cheats_init(); skirmish_init(); kbm_init(); movie_pause_start();
 
     // process arguments, laid out on the main stack
     GuestThread* t = thread_new((u32)entry, 0, 1001, 0x100000, "main", false);
@@ -131,6 +158,9 @@ int main(int argc, char** argv) {
     c.r[3] = 1; c.r[4] = args; c.r[5] = args + 16; c.r[6] = 0;
     c.r[7] = t->id; c.r[8] = tls[0]; c.r[9] = tls[1]; c.r[10] = tls[2]; c.r[11] = entry; c.r[12] = malloc_page;
     profile_start(); thread_start(t);
+#ifndef _WIN32
+    deck_clock_start();
+#endif
     WaitForSingleObject(t->handle, INFINITE);
     kz_log("main thread returned");
     return 0;

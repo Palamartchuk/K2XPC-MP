@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=K2XPC
+GenericName=Killzone 2 from your own copy
+Comment=Plays your own copy of Killzone 2
+Exec=AppRun
+Icon=k2xpc
+Categories=Game;ActionGame;
+Terminal=false
+StartupWMClass=K2XPC

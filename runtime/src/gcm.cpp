@@ -194,7 +194,19 @@ static void immediate() { if (aside_held) return; if (u32 b = flip_now.load(std:
 static void idle_tick() { rsx_tick(RSX_IDLE); immediate(); }
 static void user_signal(u32 v) { timeline("user signal", v); { std::lock_guard g(intr_lock); pending_user.push_back(v); } SetEvent(vblank_event); }
 // The queue waits for SPU jobs several times per frame, and the frame waits for the queue: with processors to spare it stays awake for a few milliseconds.
+#ifndef _WIN32
+// On Linux a short sleep ends within some 5 us of its time (nap, runtime.cpp), so after 5 us this thread sleeps 20 us at a time. Asking for its turn again and again instead (sched_yield) kept one of a Steam Deck's
+// eight logical processors busy for 4 ms of every frame, while the jobs it waits for needed one, and the system takes a third of that time for itself.
+void nap(u64 us); static constexpr u32 AWAKE = 256; static constexpr bool naps() { return true; }
+#else
+static constexpr u32 AWAKE = ~0u; static constexpr bool naps() { return false; }
+#endif
+static bool pause_work(u32 n) { return n % 64 == 0 || n >= 8000 || (n >= AWAKE && naps()); } // what the queue does beside waiting: at each look when it sleeps in between
+static bool pause_long(u32 n) { return n == 1000 || (n == AWAKE && naps()); }
 static void queue_pause(u32 n, u64& since) {
+#ifndef _WIN32
+    if (n >= AWAKE && naps()) return nap(20);
+#endif
     static const bool spare = cpu_count() >= 12; if (n < 4000) { _mm_pause(); if (n == 1) since = gcm_time_ns(); return; }
     if (spare && gcm_time_ns() - since < 6000000) { for (int i = 0; i < 32; i++) _mm_pause(); return; }
     if (n < 8000) SwitchToThread(); else sleep_us(400);
@@ -209,7 +221,7 @@ static void method(u32 m, u32 v) {
     case 0x0068: { // acquire: wait until the label holds v
         u32 ea = label_ea(sem_dma, sem_off); auto w = std::atomic_ref<u32>(*(u32*)P(ea));
         if (w.load() != bs(v)) timeline("wait label", ea, v);
-        u64 since = 0; for (u32 i = 0; w.load(std::memory_order_acquire) != bs(v); i++) { poll_aside(); if (i >= 4000 || (i >= 256 && i % 64 == 0)) idle_tick(); queue_pause(i, since); if (static u64 told; i > 8000 && since != told && gcm_time_ns() - since > 10000000000ull) { told = since; kz_log("gpu: still waiting for label %08X to become %X (now %X)", ea, v, bs(w.load())); } }
+        u64 since = 0; for (u32 i = 0; w.load(std::memory_order_acquire) != bs(v); i++) { poll_aside(); if (i >= 4000 || (i >= 256 && pause_work(i))) idle_tick(); queue_pause(i, since); if (static u64 told; i > 8000 && since != told && gcm_time_ns() - since > 10000000000ull) { told = since; kz_log("gpu: still waiting for label %08X to become %X (now %X)", ea, v, bs(w.load())); } }
         timeline("label held", ea, v); rsx_tick(RSX_ACQUIRED); return; }
     case 0x006C: timeline("release 6C", sem_off, v); release(label_ea(sem_dma, sem_off), v); return;
     case 0x1D6C: sem_off4097 = v; return;
@@ -264,7 +276,7 @@ static void play_aside() { // the job is done
 static void poll_aside() { if (aside.on && !aside.playing && !waits_here(aside.at)) play_aside(); }
 static void need_aside() { // the next frame has come to something that must not happen before
     if (!aside.on || aside.playing) return; timeline("wait for job", aside.at); u64 since = 0;
-    for (u32 n = 1; waits_here(aside.at); n++) { if (n == 1000) gcm_job_wait = true; if (n % 64 == 0 || n >= 8000) rsx_tick(RSX_IDLE); queue_pause(n, since); if (static u64 told; n > 8000 && since != told && gcm_time_ns() - since > 10000000000ull) { told = since; kz_log("gpu: waiting 10 s for the post effects at IO %08X", aside.at); } }
+    for (u32 n = 1; waits_here(aside.at); n++) { if (pause_long(n)) gcm_job_wait = true; if (pause_work(n)) rsx_tick(RSX_IDLE); queue_pause(n, since); if (static u64 told; n > 8000 && since != told && gcm_time_ns() - since > 10000000000ull) { told = since; kz_log("gpu: waiting 10 s for the post effects at IO %08X", aside.at); } }
     gcm_job_wait = false; play_aside();
 }
 static void fifo_main() {
@@ -273,11 +285,11 @@ static void fifo_main() {
     auto rd = [](u32 io) { u32 e = gcm_io_to_ea(io); if (!e) kz_fatal(nullptr, "gpu: command fetch from unmapped IO offset %08X", io); return ld32(P(e)); };
     for (u32 idle = 0;;) {
         immediate(); poll_aside(); u32 put = bs(ctl(0).load(std::memory_order_acquire));
-        if (get == put) { if (!idle) timeline("idle", get); if (!aside.on) ctl(4).store(bs(get), std::memory_order_release); if (++idle % 64 == 0 || idle >= 8000) idle_tick(); queue_pause(idle, since); continue; }
+        if (get == put) { if (!idle) timeline("idle", get); if (!aside.on) ctl(4).store(bs(get), std::memory_order_release); if (pause_work(++idle)) idle_tick(); queue_pause(idle, since); continue; }
         if (idle) timeline("commands", get); idle = 0; if (put != last_put) { last_put = put; rsx_tick(RSX_NEW_COMMANDS); }
         u32 c = rd(get), n = c >> 18 & 0x7FF;
         if (c == (0x20000000 | get) || c == (get | 1)) { // a jump to itself: a job has not finished the commands that follow and will replace this word
-            if (!wait) timeline("wait for job", get); if (!aside.on && wait % 64 == 0 && !rsx::post_on_gpu && set_aside(get, ret, put)) { wait = 0; gcm_job_wait = false; continue; } if (wait == 1000) gcm_job_wait = true; if (++wait % 64 == 0 || wait >= 8000) idle_tick(); queue_pause(wait, since);
+            if (!wait) timeline("wait for job", get); if (!aside.on && (!wait || pause_work(wait)) && !rsx::post_on_gpu && set_aside(get, ret, put)) { wait = 0; gcm_job_wait = false; continue; } if (pause_long(wait)) gcm_job_wait = true; if (pause_work(++wait)) idle_tick(); queue_pause(wait, since);
             if (static u64 told; wait > 8000 && since != told && gcm_time_ns() - since > 10000000000ull && (told = since)) kz_log("gpu: waiting 10 s at IO %08X (%08X) for commands that a job should have written", get, gcm_io_to_ea(get)); continue; }
         if (wait) { timeline("job done", get); gcm_job_wait = false; wait = 0; rsx_tick(RSX_ACQUIRED); }
         if ((c & 0xE0000003) == 0x20000000) get = c & 0x1FFFFFFC;        // jump

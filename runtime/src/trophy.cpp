@@ -70,11 +70,11 @@ static std::filesystem::path sets() { std::error_code ec; if (fs_updated()) if (
 // ---- completing one costs the game nothing: its thread only marks it. The file, the icon and the notice are the business of a thread of ours.
 static constexpr int sony[LANG_COUNT] = { 1, 2, 5, 4, 3, 6, 7, 14, 12, 15, 16, 13, 8, 0, 9, 10 }; // the console's numbers of our languages (port_text.h). The set has no Polish: English then, as on the console
 static std::string text_of(const TrophyStore& s, int id, bool detail, int lang = -1) { static std::mutex m; static std::map<int, std::map<int, TrophyStore::Text>> known; std::lock_guard g(m); const int l = lang < 0 ? text_lang() : lang; auto it = known.find(l); if (it == known.end()) it = known.emplace(l, s.texts(sony[l])).first; auto t = it->second.find(id); auto& own = s.all().at(id); if (t == it->second.end() || t->second.name.empty()) return detail ? own.detail : own.name; return detail ? t->second.detail : t->second.name; }
-struct Job { TrophyStore store; int id, platinum; }; static std::mutex job_lock; static std::condition_variable job_cv; static std::deque<Job> jobs;
+struct TrophyJob { TrophyStore store; int id, platinum; }; static std::mutex job_lock; static std::condition_variable job_cv; static std::deque<TrophyJob> jobs;
 static void keeper() {
     SetThreadDescription(GetCurrentThread(), L"trophies");
     for (;;) {
-        Job j; { std::unique_lock g(job_lock); job_cv.wait(g, [] { return !jobs.empty(); }); j = std::move(jobs.front()); jobs.pop_front(); }
+        TrophyJob j; { std::unique_lock g(job_lock); job_cv.wait(g, [] { return !jobs.empty(); }); j = std::move(jobs.front()); jobs.pop_front(); }
         bool saved = false; for (int n = 0; n < 5 && !(saved = j.store.save()); n++) Sleep(200); if (!saved) kz_log("trophy %d: progress could not be written", j.id);
         for (int id : { j.id, j.platinum }) if (id >= 0) { auto& t = j.store.all().at(id); kz_log("trophy %d completed (%c): %s", id, t.grade, t.name.c_str()); TrophyNotice n{ id, t.grade, text_of(j.store, id, false), text_of(j.store, id, true), j.store.icon(id) }; { std::lock_guard g(note_lock); notes.push_back(std::move(n)); if (notes.size() > 100) notes.pop_front(); } note_cv.notify_one(); }
     }

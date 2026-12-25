@@ -1,0 +1,4 @@
+#!/bin/sh
+# K2XPC's AppImage starts here. Everything it writes goes to ~/K2XPC (KZ_SDK_ROOT chooses another folder).
+here=$(dirname "$(readlink -f "$0")")
+exec "$here/k2xpc/K2XPC" "$@"

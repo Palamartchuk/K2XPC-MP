@@ -48,7 +48,9 @@ if not os.environ.get('CONTINUE'):
     tap('enter',2.5)
     for _ in range(section): tap('down',.35)
     if os.environ.get('MENU'): print(len(glob.glob(r+'/shots/*.bmp')),'shots so far')
-mark=len(text()); tap('enter',2.5); tap('enter',2)
+mark=len(text()); tap('enter',2.5)
+for _ in range(int(os.environ.get('DIFF','1'))-1): tap('down',.5) # DIFF: 1 trooper .. 3 elite
+tap('enter',2)
 me=lambda:re.findall(r'me (\S+ \S+ \S+) looking',text()[mark:]); t=time.time()
 while time.time()-t<90 and len(me())<2:
     alive(); time.sleep(.2)

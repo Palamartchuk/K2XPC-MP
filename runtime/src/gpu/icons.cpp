@@ -13,6 +13,9 @@
 #include <cstring>
 #include <mutex>
 #include <thread>
+#ifndef _WIN32
+#include "canvas.h"
+#endif
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "user32.lib")
 
@@ -22,6 +25,7 @@ struct Px { u8 b, g, r, a; };
 static std::mutex lock; static std::vector<KeyCap> wanted; static u32 sheet, generation, drawn; static bool building; static std::vector<Px> canvas; static std::atomic<bool> shown; static std::atomic<u32> ready;
 
 // ---- drawing
+#ifdef _WIN32
 static int text_width(const std::string& utf8, int height, std::vector<u8>* cover, int* rows) { // coverage of white text, one byte per pixel
     HDC dc = CreateCompatibleDC(nullptr); const std::wstring s = text_wide(utf8.c_str()); HFONT f = CreateFontW(-height, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, VARIABLE_PITCH | FF_SWISS, s.size() > 3 ? L"Arial Narrow" : L"Arial"); HGDIOBJ of = SelectObject(dc, f); SIZE z{}; GetTextExtentPoint32W(dc, s.c_str(), (int)s.size(), &z);
     if (cover) {
@@ -30,21 +34,29 @@ static int text_width(const std::string& utf8, int height, std::vector<u8>* cove
     }
     SelectObject(dc, of); DeleteObject(f); DeleteDC(dc); return z.cx;
 }
+#else
+static int text_width(const std::string& utf8, int height, std::vector<u8>* cover, int* rows) {
+    const std::wstring s = text_wide(utf8.c_str()); const Face f = s.size() > 3 ? Face::narrow_bold : Face::bold; const TextSize z = text_measure(f, (float)height, s); const int w = (int)std::ceil(z.w), h = (int)std::ceil(z.h);
+    if (cover) { Canvas c(w, h); c.text(f, (float)height, 0, 0, s, 0xFFFFFF); cover->resize((size_t)w * h); for (size_t i = 0; i < cover->size(); i++) (*cover)[i] = c.px[i * 4 + 3]; *rows = h; } return w;
+}
+#endif
 static float box(float x, float y, float cx, float cy, float hw, float hh, float r) { float dx = std::fabs(x - cx) - hw + r, dy = std::fabs(y - cy) - hh + r; return std::min(std::max(dx, dy), 0.f) + std::hypot(std::max(dx, 0.f), std::max(dy, 0.f)) - r; } // distance to a rounded box, negative inside
 static float in(float d, float soft = .6f) { return std::clamp(.5f - d / soft, 0.f, 1.f); }
 static void draw_pad(const KeyCap& k, Px* out, int pitch) { // our own controller buttons (KeyCap::pad)
-    const bool turn = k.pad >= 6; const float cx = k.w / 2.f, cy = k.h / 2.f, scx = turn ? cx : cx, scy = turn ? cy + 3 : cy, R = turn ? 12.f : std::min(cx, cy) - 1.5f;
+    const bool turn = k.pad == 6 || k.pad == 7; const float cx = k.w / 2.f, cy = k.h / 2.f, scx = turn ? cx : cx, scy = turn ? cy + 3 : cy, R = turn ? 12.f : std::min(cx, cy) - 1.5f;
     std::vector<u8> ink; int rows = 0, cols = 0; const int room = (int)((k.pad == 1 || k.pad == 4 || turn ? 2 * R - 8 : k.w - 10) * S);
     int size = (int)((k.pad == 1 ? R * 1.25f : k.pad == 5 ? 9.f : k.pad >= 4 ? R * .9f : std::min(k.h - 7.f, 17.f)) * S); while ((cols = text_width(k.text, size, nullptr, nullptr)) > room && size > 5 * S) size--; cols = text_width(k.text, size, &ink, &rows);
     const float tr = ((k.color >> 16) & 255) / 255.f, tg = ((k.color >> 8) & 255) / 255.f, tb = (k.color & 255) / 255.f;
     for (int y = 0; y < k.h * S; y++) for (int x = 0; x < k.w * S; x++) {
         const float u = (x + .5f) / S, v = (y + .5f) / S; float d;
         switch (k.pad) { case 2: d = box(u, v, cx, cy, cx - 1, cy - 1.5f, cy - 2.f); break; case 3: d = std::max(box(u, v, cx, cy, cx - 1, cy - 1.5f, 5), -box(u, v, cx, cy + k.h, cx * 1.6f, cy + 2.f, cy * 2)) ; d = std::min(d, box(u, v, cx, cy, cx - 1, cy - 1.5f, 9)); break;
-            default: d = std::hypot(u - scx, v - scy) - R; }
+            case 8: case 9: d = box(u, v, cx, cy, 15.f, 9.5f, 7.f); break; default: d = std::hypot(u - scx, v - scy) - R; }
         float shape = in(d), light = .04f + .22f * std::max(0.f, 1 - (v - (scy - R)) / (R * 1.1f)) * in(d + 2.5f, 2.f), white = 0, arrow = 0;
-        if (k.pad == 2 || k.pad == 3) light = .04f + .2f * std::max(0.f, 1 - v / (k.h * .55f)) * in(d + 2.f, 2.f);
+        if (k.pad == 2 || k.pad == 3 || k.pad >= 8) light = .04f + .2f * std::max(0.f, 1 - v / (k.h * .55f)) * in(d + 2.f, 2.f);
         light = std::max(light, in(std::fabs(d + 1.1f) - .45f) * .32f); if (k.pad == 4 || turn) light = std::max(light, in(std::fabs(d + 4.2f) - .5f) * .18f); // the rim, and a stick's hollow
         const int tx = x - (int)(scx * S) + cols / 2, ty = y - (int)(scy * S) + rows / 2; if (tx >= 0 && ty >= 0 && tx < cols && ty < rows) white = ink[(size_t)ty * cols + tx] / 255.f;
+        if (k.pad == 9) for (float line : { -3.6f, 0.f, 3.6f }) white = std::max(white, in(box(u, v, cx, cy + line, 5.8f, .85f, .8f)));
+        if (k.pad == 8) { const float front = box(u, v, cx + 1.8f, cy + 1.5f, 4.6f, 3.4f, 1.f), behind = box(u, v, cx - 1.8f, cy - 1.5f, 4.6f, 3.4f, 1.f); white = std::max(in(std::fabs(front) - .65f), in(std::fabs(behind) - .65f) * (1 - in(front - 1.f))); }
         if (turn) { // an arc round the stick, open at the bottom, with a head at the end it turns to
             const float A = 19, way = k.pad == 7 ? 1.f : -1.f, a = std::atan2(u - scx, -(v - scy)) * way, r = std::fabs(std::hypot(u - scx, v - scy) - A); if (a > -2.2f && a < 1.7f) arrow = in(r - 1.4f);
             const float e = 1.7f, ex = scx + way * A * std::sin(e), ey = scy - A * std::cos(e), dx = way * std::cos(e), dy = std::sin(e), along = (u - ex) * dx + (v - ey) * dy, across = std::fabs((u - ex) * dy - (v - ey) * dx);

@@ -3,6 +3,8 @@
 #include "hle.h"
 #include "port_settings.h"
 #include "kbm.h"
+#include "gyro.h"
+#include "stick_zone.h"
 #include "pad.h"
 #include "sysutil.h"
 #define WIN32_LEAN_AND_MEAN
@@ -10,7 +12,11 @@
 #include <cstring>
 #include <mutex>
 #include <windows.h>
+#ifdef _WIN32
 #include <xinput.h>
+#else
+#include "pads.h"
+#endif
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
@@ -22,6 +28,7 @@ static std::atomic<bool> pad_on{ false };
 static std::atomic<u32> pad_setting[7];
 static constexpr u32 PAD_UNINIT = 0x80121103, PAD_PARAM = 0x80121104, PAD_NODEV = 0x80121107;
 
+#ifdef _WIN32
 // port -> XInput user index, or -1. Absent users are re-checked once a second, because asking about them is slow.
 static int xinput_at(int n) {
     static std::atomic<u64> next[4]; static std::atomic<bool> here[4]; u64 now = GetTickCount64();
@@ -46,6 +53,13 @@ static bool xinput_read(int user, PadState& p) {
     if ((p.d2 & 12) == 12) pad_tilt(p, g.sThumbLX / 32768.0f);
     return true;
 }
+static bool xinput_rumble(int user, u8 small, u8 large) { XINPUT_VIBRATION v{ (WORD)(large * 257), (WORD)(small ? 65535 : 0) }; return XInputSetState(user, &v) == ERROR_SUCCESS; }
+bool steam_hid_live(); bool xinput_there() { return xinput_at(0) >= 0; }
+static int xinput_kind(int) { return steam_hid_live() ? 3 : 2; } // a Steam Controller, which Steam passes on as an Xbox one, has the Deck's buttons
+#else // linux/src/pads.cpp
+static int xinput_kind(int i) { return xpad_kind(i); }
+static int xinput_at(int n) { return n >= 0 && n < xpad_count() ? n : -1; } static bool xinput_read(int i, PadState& p) { return xpad_get(i, p); } static bool xinput_rumble(int i, u8 small, u8 large) { xpad_rumble(i, small, large); return true; }
+#endif
 static int dualshocks() { return ds4_count(); }
 // KZ_PAD="12:cross,15.5:down*3": presses on port 0 at the given seconds after start, for unattended runs; "60:quit" asks the game to quit. Real pads are then left alone, unless KZ_PAD_REAL is set too.
 // "70:walk~8" holds for 8 s. Sticks: walk, back, left step "stepl", "stepr", "lookl", "lookr", "looku", "lookd".
@@ -64,41 +78,32 @@ static bool script_read(PadState& p) {
 }
 // KZ_PAD_LIVE=file: the words in this file are held for as long as they stand there ("walk lookr", "start"), so a running game can be steered step by step.
 static bool live_read(PadState& p) {
-    static const char* path = getenv("KZ_PAD_LIVE"); if (!path) return false; static std::mutex m; static u64 next; static PadState now; static float turn; std::lock_guard g(m);
+    static const char* path = getenv("KZ_PAD_LIVE"); if (!path) return false; static std::mutex m; static u64 next; static PadState now; static float turn, spin[2]; std::lock_guard g(m);
     if (u64 t = GetTickCount64(); t >= next) {
-        next = t + 15; char w[256] = ""; if (FILE* f = fopen(path, "rb")) { size_t n = fread(w, 1, 255, f); w[n] = 0; fclose(f); } now = {}; turn = 0;
+        next = t + 15; char w[256] = ""; if (FILE* f = fopen(path, "rb")) { size_t n = fread(w, 1, 255, f); w[n] = 0; fclose(f); } now = {}; turn = spin[0] = spin[1] = 0;
         static const struct { const char* n; u8 d1, d2, lx, ly, rx, ry; } k[] = { {"select", 1}, {"l3", 2}, {"r3", 4}, {"start", 8}, {"up", 16}, {"right", 32}, {"down", 64}, {"left", 128}, {"l2", 0, 1}, {"r2", 0, 2}, {"l1", 0, 4}, {"r1", 0, 8}, {"triangle", 0, 16}, {"circle", 0, 32}, {"cross", 0, 64}, {"square", 0, 128}, {"l3", 2}, {"r3", 4},
             {"walk", 0, 0, 128, 1}, {"back", 0, 0, 128, 255}, {"stepl", 0, 0, 1, 128}, {"stepr", 0, 0, 255, 128}, {"lookl", 0, 0, 0, 0, 48, 128}, {"lookr", 0, 0, 0, 0, 208, 128}, {"looku", 0, 0, 0, 0, 128, 64}, {"lookd", 0, 0, 0, 0, 128, 192} };
-        for (char* s = strtok(w, " \r\n"); s; s = strtok(nullptr, " \r\n")) { if (!strcmp(s, "quit")) sysutil_request_exit(); if (!strncmp(s, "rx/", 3)) now.rx = (u8)atoi(s + 3); if (!strncmp(s, "ry/", 3)) now.ry = (u8)atoi(s + 3); /* tests: the right stick at this value */ if (!strcmp(s, "tiltr")) turn = .5f; if (!strcmp(s, "tiltl")) turn = -.5f; for (auto& b : k) if (!strcmp(s, b.n)) { now.d1 |= b.d1; now.d2 |= b.d2; if (b.lx && b.lx != 128) now.lx = b.lx == 1 ? 0 : b.lx; if (b.ly && b.ly != 128) now.ly = b.ly == 1 ? 0 : b.ly; if (b.rx && b.rx != 128) now.rx = b.rx; if (b.ry && b.ry != 128) now.ry = b.ry; } }
+        for (char* s = strtok(w, " \r\n"); s; s = strtok(nullptr, " \r\n")) { if (!strcmp(s, "quit")) sysutil_request_exit(); if (!strncmp(s, "rx/", 3)) now.rx = (u8)atoi(s + 3); if (!strncmp(s, "ry/", 3)) now.ry = (u8)atoi(s + 3); if (!strncmp(s, "lx/", 3)) now.lx = (u8)atoi(s + 3); if (!strncmp(s, "ly/", 3)) now.ly = (u8)atoi(s + 3); /* tests: the sticks at this value */ if (!strncmp(s, "gx/", 3)) spin[0] = (float)atof(s + 3); if (!strncmp(s, "gy/", 3)) spin[1] = (float)atof(s + 3); /* the controller itself turned right and up, degrees a second */ if (!strcmp(s, "tiltr")) turn = .5f; if (!strcmp(s, "tiltl")) turn = -.5f; for (auto& b : k) if (!strcmp(s, b.n)) { now.d1 |= b.d1; now.d2 |= b.d2; if (b.lx && b.lx != 128) now.lx = b.lx == 1 ? 0 : b.lx; if (b.ly && b.ly != 128) now.ly = b.ly == 1 ? 0 : b.ly; if (b.rx && b.rx != 128) now.rx = b.rx; if (b.ry && b.ry != 128) now.ry = b.ry; } }
     }
+    if (gfx_now(GFX_GYRO)) { static GyroSense* const s = gyro_new(); LARGE_INTEGER t, hz; QueryPerformanceCounter(&t); QueryPerformanceFrequency(&hz); const float w[3] = { spin[1], -spin[0], 0 }, a[3] = { 0, 1, 0 }; gyro_add(s, w, a, (double)t.QuadPart / hz.QuadPart); }
     if (turn) pad_tilt(p, turn); p.d1 |= now.d1; p.d2 |= now.d2; if (now.lx != 128) p.lx = now.lx; if (now.ly != 128) p.ly = now.ly; if (now.rx != 128) p.rx = now.rx; if (now.ry != 128) p.ry = now.ry; return true;
 }
-// Which kind of controller did something last: 1 a PS4 controller, 2 an XInput one (an Xbox controller). The prompts follow it (kbm.cpp). Before any is used: an XInput one when no PS4 controller is there.
+// Which kind of controller did something last: 1 a PS4 controller, 2 an XInput one (an Xbox controller), 3 a Steam Deck's own controls. The prompts follow it (kbm.cpp). Before any is used: an XInput one when no PS4 controller is there.
 static std::atomic<int> last_kind{ 0 };
 static bool doing(const PadState& p) { auto off = [](u8 v) { return v < 80 || v > 176; }; return p.d1 || p.d2 || off(p.lx) || off(p.ly) || off(p.rx) || off(p.ry); }
-bool pad_xbox_prompts() {
-    if (static const char* e = getenv("KZ_PROMPTS"); e) return !strcmp(e, "xbox"); // tests: KZ_PROMPTS=xbox or =ps
-    if (int k = last_kind) return k == 2; static std::atomic<u64> next; static std::atomic<bool> x; if (u64 t = GetTickCount64(); t >= next) { next = t + 1000; x = dualshocks() == 0 && xinput_at(0) >= 0; } return x;
+int pad_prompts() { // 0 the game's own PlayStation buttons, 2 Xbox ones, 3 a Steam Deck's
+    if (static const char* e = getenv("KZ_PROMPTS"); e) return !strcmp(e, "xbox") ? 2 : !strcmp(e, "deck") ? 3 : 0; // tests: KZ_PROMPTS=xbox, =deck or =ps
+    if (int k = last_kind) return k == 1 ? 0 : k; static std::atomic<u64> next; static std::atomic<int> x; if (u64 t = GetTickCount64(); t >= next) { next = t + 1000; x = dualshocks() == 0 && xinput_at(0) >= 0 ? xinput_kind(xinput_at(0)) : 0; } return x;
 }
-// Two players on this PC, each with a K2XPC: a controller belongs to the one whose window is in front. Alone, K2XPC reads controllers whatever is in front, as always.
-// Each copy holds a mutex with a number of its own, from the launcher on; Windows lets go of it with the program.
-static std::atomic<int> copy_no{ -1 };
-static std::wstring copy_name(int n) { return L"Local\\K2XPC-copy-" + std::to_wstring(n); }
-void pad_two_copies() { for (int n = 0; n < 8 && copy_no < 0; n++) if (HANDLE h = CreateMutexW(nullptr, FALSE, copy_name(n).c_str()); h && GetLastError() != ERROR_ALREADY_EXISTS) copy_no = n; else if (h) CloseHandle(h); }
-void pad_rumble_stop();
-static bool pad_mine() {
-    static std::atomic<u64> next; static std::atomic<bool> other, mine{ true }; const int own = copy_no; if (own < 0) return true;
-    if (const u64 t = GetTickCount64(); t >= next) { next = t + 1000; bool o = false; for (int n = 0; n < 8 && !o; n++) if (n != own) if (HANDLE h = OpenMutexW(SYNCHRONIZE, FALSE, copy_name(n).c_str())) { o = true; CloseHandle(h); } other = o; }
-    DWORD pid = 0; if (other) GetWindowThreadProcessId(GetForegroundWindow(), &pid); const bool m = !other || pid == GetCurrentProcessId();
-    if (mine.exchange(m) && !m) pad_rumble_stop(); return m;
-}
+static void zones(PadState& p) { stick_zone(p.lx, p.ly, gfx_now(GFX_ZONE_LEFT)); stick_zone(p.rx, p.ry, gfx_now(GFX_ZONE_RIGHT)); } // LEFT and RIGHT STICK DEADZONE, for every kind of controller: all are read through here
+bool pad_mine(); // two_copies.cpp
 static bool port_read2(int port, PadState& p) {
     if (!pad_mine()) { PadState q; const int n = dualshocks(); return port < n ? ds4_get(port, q) : xinput_at(port - n) >= 0; } // still connected, nothing pressed
-    int n = dualshocks(); if (port < n) { const bool r = ds4_get(port, p); if (r && doing(p)) last_kind = 1; return r; }
-    int u = xinput_at(port - n); const bool r = u >= 0 && xinput_read(u, p); if (r && doing(p)) last_kind = 2; return r;
+    int n = dualshocks(); if (port < n) { const bool r = ds4_get(port, p); if (r) zones(p); if (r && doing(p)) last_kind = 1; return r; }
+    int u = xinput_at(port - n); const bool r = u >= 0 && xinput_read(u, p); if (r) zones(p); if (r && doing(p)) last_kind = xinput_kind(u); return r;
 }
 bool pad_host_state(PadState& p) { // every controller now, for a menu of the port while the game stands still
-    p = {}; if (getenv("KZ_PAD") || getenv("KZ_PAD_LIVE")) { script_read(p); live_read(p); if (!getenv("KZ_PAD_REAL")) return true; }
+    p = {}; if (getenv("KZ_PAD") || getenv("KZ_PAD_LIVE")) { script_read(p); live_read(p); zones(p); if (!getenv("KZ_PAD_REAL")) return true; }
     // Buttons of all controllers together; of each stick axis, the one pushed furthest from the middle (the direct controller turning in kbm.cpp reads the right stick here)
     auto outer = [](u8 a, u8 b) { return std::abs(b - 128) > std::abs(a - 128) ? b : a; };
     for (int i = 0; i < 4; i++) { PadState q; if (port_read2(i, q)) { p.d1 |= q.d1; p.d2 |= q.d2; p.lx = outer(p.lx, q.lx); p.ly = outer(p.ly, q.ly); p.rx = outer(p.rx, q.rx); p.ry = outer(p.ry, q.ry); p.l2 = std::max(p.l2, q.l2); p.r2 = std::max(p.r2, q.r2); } } return true;
@@ -106,7 +111,7 @@ bool pad_host_state(PadState& p) { // every controller now, for a menu of the po
 void movie_filter_pad(PadState& p); // movie_pause.cpp
 static bool scripted() { static const bool s = (getenv("KZ_PAD") || getenv("KZ_PAD_LIVE")) && !getenv("KZ_PAD_REAL"); return s; }
 static bool port_read(int port, PadState& p) {
-    if (scripted()) { if (port) return false; script_read(p); live_read(p); } else { bool r = port_read2(port, p); if (port) return r; script_read(p); }
+    if (scripted()) { if (port) return false; script_read(p); live_read(p); zones(p); } else { bool r = port_read2(port, p); if (port) return r; script_read(p); }
     auto off = [](u8 v) { return v < 80 || v > 176; }; if (p.d1 || p.d2 || off(p.lx) || off(p.ly) || off(p.rx) || off(p.ry)) kbm_pad_used(); kbm_menu_pad(p); if (!port) movie_filter_pad(p);
     if (static const bool lat = getenv("KZ_LATENCY") != nullptr; lat && !port) { static bool was; const bool on = p.rx > 140 || p.rx < 116; if (on && !was) { LARGE_INTEGER q; QueryPerformanceCounter(&q); kz_log("lat input %lld", q.QuadPart); } was = on; }
     return true;
@@ -134,12 +139,12 @@ HLE(cellPadGetData) { // (port, {s32 length, u16 button[64]}*)
     st32(P(o), 24); for (int i = 0; i < 24; i++) st16(P(o + 4 + i * 2), b[i]); RET(OK);
 }
 // VIBRATION OFF (PC SETTINGS > CONTROLLER): the motors stay still; the game is told it worked.
-void pad_rumble_stop() { for (int i = 0; i < 4; i++) { ds4_rumble(i, 0, 0); XINPUT_VIBRATION v{}; XInputSetState(i, &v); } }
+void pad_rumble_stop() { for (int i = 0; i < 4; i++) { ds4_rumble(i, 0, 0); xinput_rumble(i, 0, 0); } }
 HLE(cellPadSetActDirect) { // (port, {u8 small motor on/off, u8 large motor 0..255}*)
     if (!pad_on) RET(PAD_UNINIT); u32 port = A32(0); if (port > 6) RET(PAD_PARAM); u8* p = P(A(1)); int n = dualshocks(); u8 off[2] = { 0, 0 }; if (!port_settings().vibration || !pad_mine()) p = off;
     if ((int)port < n) { ds4_rumble((int)port, p[0], p[1]); RET(OK); }
     int u = xinput_at((int)port - n); if (u < 0) RET(PAD_NODEV);
-    XINPUT_VIBRATION v{ (WORD)(p[1] * 257), (WORD)(p[0] ? 65535 : 0) }; RET(XInputSetState(u, &v) == ERROR_SUCCESS ? OK : PAD_NODEV);
+    RET(xinput_rumble(u, p[0], p[1]) ? OK : PAD_NODEV);
 }
 HLE(cellKbInit) { RET(OK); }
 HLE(cellKbEnd) { RET(OK); }

@@ -25,13 +25,16 @@ void rsx_capture_memory(u32, u32) {}
 #endif
 void mem_commit(u32 a, u32 n) { if (!VirtualAlloc(g_mem + a, n, MEM_COMMIT, PAGE_READWRITE)) kz_fatal(nullptr, "no memory at %08X", a); }
 #include "../../runtime/src/port_settings.h"
-PortSettings port_settings() { return {}; } std::atomic<unsigned> msaa_unsafe{ 0 };
+PortSettings port_settings() { return {}; } int gfx_now(int row) { return row == GFX_SATURATION ? 100 : 0; } std::atomic<unsigned> msaa_unsafe{ 0 };
 float picture_shape() { return 16 / 9.f; }
 // no trophies here: the thread that paints their pop-ups waits for ever
 bool trophy_wait_notice(TrophyNotice&, unsigned) { Sleep(INFINITE); return false; }
 int trophy_count() { return 0; } bool trophy_complete(int) { return false; } std::vector<unsigned char> trophy_icon(int) { return {}; }
 void timeline(const char*, u32, u32) {}
 void thread_critical() {}
-bool pad_xbox_prompts() { return false; }
+int pad_prompts() { return 0; }
 u64 gcm_flips() { return 0; }
 void display_window(void*) {}
+
+#include <atomic>
+std::atomic<int> shot_live{ 0 }; // port_settings.cpp

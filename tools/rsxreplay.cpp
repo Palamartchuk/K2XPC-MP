@@ -7,6 +7,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 #include <string>
 using namespace rsx;
 namespace rsx { extern std::string kz_shot_now; extern bool kz_shot_more; }
@@ -28,7 +31,11 @@ int main(int argc, char** argv) {
         case 4: backend_sync(); break; case 5: host_io[h[1]] = (unsigned short)h[2]; break; case 6: backend_tick((int)h[1]); break; case 7: backend_set_register(h[1], h[2]); break;
         }
     }
-    busy = gcm_time_ns() - t0; printf("replay: %u flips, %u draws, %llu methods in %.1f ms, of which %.1f ms waiting for the GPU: %.2f us per draw\n", flips, draws, words, busy / 1e6, stat_wait_us / 1e3, (busy / 1e3 - stat_wait_us) / (draws ? draws : 1));
+    busy = gcm_time_ns() - t0; printf("replay: %u flips, %u draws, %llu methods in %.1f ms, of which %.1f ms waiting for the GPU: %.2f us per draw; GPU %.3f ms a flip\n", flips, draws, words, busy / 1e6, stat_wait_us / 1e3, (busy / 1e3 - stat_wait_us) / (draws ? draws : 1), stat_gpu_ns / 1e6 / (flips ? flips : 1));
     if (kz_shot_more && until != ~0u) surfaces_to_files(prefix + "end"); if (sf[1]) shot(sf[0], sf[1], sf[2], sf[3], prefix + "surface.bmp");
-    backend_wait(); backend_report(); vk_shutdown(); fprintf(stderr, "%u flips, %u draws, %u validation errors\n", flips, draws, vk_errors.load()); return vk_errors ? 1 : 0;
+    backend_wait(); backend_report(); vk_shutdown(); fprintf(stderr, "%u flips, %u draws, %u validation errors\n", flips, draws, vk_errors.load());
+#ifndef _WIN32
+    fflush(nullptr); _exit(vk_errors ? 1 : 0); // as in tests/rsx/test.cpp
+#endif
+    return vk_errors ? 1 : 0;
 }

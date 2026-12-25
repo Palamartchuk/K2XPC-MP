@@ -6,6 +6,9 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#ifndef _WIN32
+#include "canvas.h"
+#endif
 #include <algorithm>
 #include <mutex>
 #include <set>
@@ -20,6 +23,7 @@ static std::mutex lock; static std::vector<u32> free_slots;
 struct Pt { float x, y; u8 on; };
 struct Glyph { float w, h, bx, by, adv; std::vector<Pt> pts; std::vector<u16> ends; };
 
+#ifdef _WIN32
 static bool load_glyph(wchar_t ch, Glyph& g) { // in font units, y up
     static HDC dc = CreateCompatibleDC(nullptr); static std::vector<HFONT> fonts;
     if (fonts.empty()) for (auto n : { L"Segoe UI", L"Yu Gothic UI", L"Malgun Gothic", L"Microsoft YaHei UI", L"Segoe UI Symbol" })
@@ -47,6 +51,11 @@ static bool load_glyph(wchar_t ch, Glyph& g) { // in font units, y up
     }
     return false;
 }
+#else
+static bool load_glyph(wchar_t ch, Glyph& g) {
+    GlyphOutline o; if (!glyph_outline((u32)ch, EM, o)) return false; g = { o.w, o.h, o.left, o.top, o.advance, {}, o.ends }; for (auto& p : o.pts) g.pts.push_back({ p.x, p.y, p.on }); return true;
+}
+#endif
 static float rf(u32 a) { return std::bit_cast<float>(ld32(P(a))); }
 static void wf(u32 a, float v) { st32(P(a), std::bit_cast<u32>(v)); }
 static void put_metrics(u32 o, const Glyph& g, float sx, float sy) { // {w, h, horizontal {x, y, advance}, vertical {x, y, advance}}

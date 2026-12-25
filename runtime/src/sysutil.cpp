@@ -8,8 +8,13 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#ifdef _WIN32
 #include <bcrypt.h>
 #pragma comment(lib, "bcrypt.lib")
+static void random_bytes(void* d, size_t n) { BCryptGenRandom(nullptr, (PUCHAR)d, (ULONG)n, BCRYPT_USE_SYSTEM_PREFERRED_RNG); }
+#else
+#include "hashes.h"
+#endif
 #include <atomic>
 #include <deque>
 #include <map>
@@ -27,7 +32,7 @@ u32 svc_alloc(u32 n, u32 align) {
 // ---- console id. The game mixes it into data for its online services; here it is a random number that never leaves the PC.
 u32 system_psid(u32 out) {
     static std::mutex m; std::lock_guard g(m); std::vector<u8> d; auto p = fs_user_root() / "dev_hdd0/openpsid.bin";
-    if (!read_file(p, d) || d.size() != 16) { d.resize(16); BCryptGenRandom(nullptr, d.data(), 16, BCRYPT_USE_SYSTEM_PREFERRED_RNG); if (!replace_file(p, d.data(), 16)) kz_log("cannot write openpsid.bin"); }
+    if (!read_file(p, d) || d.size() != 16) { d.resize(16); random_bytes(d.data(), 16); if (!replace_file(p, d.data(), 16)) kz_log("cannot write openpsid.bin"); }
     memcpy(P(out), d.data(), 16); return OK;
 }
 

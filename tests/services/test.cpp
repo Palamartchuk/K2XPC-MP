@@ -1,6 +1,7 @@
 // Tests of the native system services. Library functions are called the way the engine calls them: through guest memory, with callbacks that
 // read and write structures at the offsets found in the engine's own code. Expected movie data come from a recording of a real PS3.
 // usage: services_tests <EBOOT.elf> <empty folder for user data> [test]
+#include "../../runtime/src/cheats.h"
 #include "../../runtime/src/ac3.h"
 #include "../../runtime/src/audio_out.h"
 #include "../../runtime/src/gcm.h"
@@ -18,6 +19,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <fstream>
 #include <functional>
 #include <random>
 #include <set>
@@ -111,6 +113,24 @@ static void test_savedata() { // the engine's protocol: offsets as in 0x2F4360, 
     CHECK(run("cellSaveDataUserAutoSave", 2) == 0x8002B401); memset(P(back), 0, 50000); CHECK(run("cellSaveDataUserAutoLoad", 0) == 0); CHECK(!memcmp(P(back), P(data), 50000), "a save the game gave up changed the old one");
     std::vector<u8> sfo = bytes(d / "PARAM.SFO"); replace_file(d / "PARAM.SFO", sfo.data(), 10); CHECK(run("cellSaveDataUserAutoLoad", 0) == 0x8002B406); // damaged, then saved anew
     CHECK(run("cellSaveDataUserAutoSave", 1) == 0); CHECK(seen_new == 1); CHECK(run("cellSaveDataUserAutoLoad", 0) == 0);
+}
+
+static void test_cheats() { // the campaign of its own: a profile as the game keeps it, two folders, and the switch in the main menu
+    const std::string own = "CHEATTEST", other = own + "-CHEATS"; const fs::path root = fs_user_root() / "cheats"; std::error_code ec; fs::remove_all(root, ec); fs::create_directories(root); SaveStore s(root);
+    const u32 at = 0x11B0540 + 0x240, idle = 0xF0AFEC, p = 0x0F000000; mem_commit(p, 0x10000); /* where the game has its own memory */ memset(P(p), 0, 0x6000); st32(P(p + 0x24), 0xC7); st32(P(at), p); st32(P(idle), 0);
+    auto put = [&](const std::string& n, u8 campaign, u8 setting) { std::vector<u8> d(0x5AEC, setting); st32(d.data(), 0xC7); memset(&d[0xB98 - 0x24], campaign, 0x5B0E - 0xB98); d[0x5B0E - 0x24] = 2; CHECK(s.begin(n, false)); CHECK(s.write("PROFILE.DAT", d.data(), (u32)d.size(), 0, true)); SaveInfo i; i.title = "T"; CHECK(s.set_info(i)); CHECK(s.commit()); return d; };
+    auto on = [](int row, int v) { while (gfx_now(row) != v) gfx_step(row, 1); }; auto file = [&](const std::string& n) { return bytes(root / n / "PROFILE.DAT"); };
+    cheats_saves(s, own); cheats_menu(); CHECK(cheats_save_dir(s, own) == own); // nothing on: the usual folder
+    const auto mine = put(own, 0x11, 0x55); memset(P(p + 0x28), 0x55, 0xB98 - 0x28); memset(P(p + 0xB98), 0x11, 0x5B0E - 0xB98); st8(P(p + 0x5B0E), 2); CHECK(!cheats_menu()); CHECK(!cheats_elite());
+    on(GFX_ELITE, 1); st32(P(idle), 3); CHECK(!cheats_menu(), "not while the game saves"); CHECK(cheats_save_dir(s, own) == own); st32(P(idle), 0); CHECK(cheats_menu()); CHECK(cheats_elite()); CHECK(cheats_save_dir(s, own) == other); CHECK(file(other) == mine, "it begins as a copy");
+    CHECK(P(p + 0x1C)[0] == 1 && P(p + 0x1D)[0] == 1, "and the game saves"); P(p + 0x1C)[0] = 0;
+    memset(P(p + 0xB98), 0x22, 0x5B0E - 0xB98); st8(P(p + 0x5B0E), 3); st32(P(p + 0x100), 0x12345678); { std::vector<u8> d(P(p + 0x24), P(p + 0x24) + 0x5AEC); CHECK(s.begin(other, true)); CHECK(s.write("PROFILE.DAT", d.data(), (u32)d.size(), 0, true)); SaveInfo i; i.title = "T"; CHECK(s.set_info(i)); CHECK(s.commit()); }
+    on(GFX_LEVELS, 1); CHECK(cheats_menu(), "MISSION SELECT is looked up again"); CHECK(P(p + 0xB98)[0] == 0x22 && !P(p + 0x1C)[0], "but it is the same campaign"); on(GFX_ELITE, 0); cheats_menu(); CHECK(cheats_save_dir(s, own) == other, "one of the two is enough");
+    on(GFX_LEVELS, 0); CHECK(cheats_menu()); CHECK(cheats_save_dir(s, own) == own); CHECK(file(own) == mine, "the player's own is untouched"); CHECK(!memcmp(P(p + 0xB98), &mine[0xB98 - 0x24], 0x5B0E - 0xB98)); CHECK(P(p + 0x5B0E)[0] == 2); CHECK(ld32(P(p + 0x100)) == 0x12345678, "settings stay"); P(p + 0x1C)[0] = 0;
+    on(GFX_LEVELS, 1); CHECK(cheats_menu()); CHECK(P(p + 0xB98)[0] == 0x22 && P(p + 0x5B0E)[0] == 3, "the other one was kept"); P(p + 0x1C)[0] = 0;
+    { std::ofstream(root / own / "PROFILE.DAT", std::ios::binary) << "short"; } on(GFX_LEVELS, 0); cheats_menu(); CHECK(P(p + 0xB98)[0] == 0x22 && cheats_save_dir(s, own) == other, "a save that does not fit is not taken"); CHECK(file(own).size() == 5, "nor overwritten");
+    std::vector<u8> d(0x5AEC, 7), out; st32(&d[0x30], 1); CHECK(cheats_clean("PROFILE.DAT", 0, d.data(), 0x5AEC, out) && out.size() == d.size() && !ld32(&out[0x30]) && out[0x2F] == 7 && out[0x34] == 7 && ld32(&d[0x30]) == 1, "GOD MODE does not get into the save"); st32(&d[0x30], 0);
+    CHECK(!cheats_clean("PROFILE.DAT", 0, d.data(), 0x5AEC, out)); CHECK(!cheats_clean("CHECKPNT.DAT", 0, mine.data(), 0x5AEC, out)); CHECK(!cheats_clean("PROFILE.DAT", 0x1000, mine.data(), 0x100, out));
 }
 
 // ---- audio
@@ -295,7 +315,7 @@ static void test_fibers() {
 static const char* only;
 #include "test_net.cpp"
 static PPU_FUNC(everything) {
-    struct { const char* name; void (*fn)(); } tests[] = { NET_TESTS { "store", test_store }, { "savedata", test_savedata }, { "mix", test_mix }, { "clock", test_clock }, { "ring", test_ring }, { "ac3", test_ac3 }, { "video", test_video }, { "trophies", test_trophies }, { "system", test_system }, { "fibers", test_fibers } };
+    struct { const char* name; void (*fn)(); } tests[] = { NET_TESTS { "store", test_store }, { "savedata", test_savedata }, { "cheats", test_cheats }, { "mix", test_mix }, { "clock", test_clock }, { "ring", test_ring }, { "ac3", test_ac3 }, { "video", test_video }, { "trophies", test_trophies }, { "system", test_system }, { "fibers", test_fibers } };
     for (auto& t : tests) { if (only && strcmp(only, t.name)) continue; int before = failures; double a = seconds(); printf("%s\n", t.name); t.fn(); printf("  %s, %.1f s\n", failures == before ? "ok" : "FAILED", seconds() - a); }
     printf("%d checks, %d failed\n", checks.load(), failures.load()); fflush(stdout); TerminateProcess(GetCurrentProcess(), failures ? 1 : 0); ctx.r[3] = 0;
 }

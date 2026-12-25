@@ -6,8 +6,10 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#ifdef _WIN32
 #include <initguid.h>
 #include <virtdisk.h>
+#endif
 #include <algorithm>
 #include <cstdio>
 #include <memory>
@@ -48,6 +50,7 @@ IsoLook iso_look(const fs::path& iso) {
     r.state = !memcmp(h, "PSAR", 4) ? IsoState::game : std::all_of(h, h + sizeof h, [](uint8_t x) { return x == 0; }) ? IsoState::incomplete : IsoState::encrypted; return r;
 }
 
+#ifdef _WIN32
 // ---- opening it. virtdisk.dll is asked for by name, so that K2XPC also starts where it is missing
 static std::mutex lock; static HANDLE disk; static fs::path opened, opened_root;
 static std::string reason(DWORD e) { char b[300] = ""; FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, e, MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US), b, sizeof b, nullptr); std::string s = b; while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == '.' || s.back() == ' ')) s.pop_back(); return s.empty() ? "error " + std::to_string(e) : s + ", " + std::to_string(e); }
@@ -77,3 +80,7 @@ fs::path iso_open(const fs::path& iso, std::string& why) {
         opened_root = v; kz_log("iso: %s opened%s", (const char*)iso.u8string().c_str(), ours ? "" : " (Windows had it open already)"); return opened_root; }
     close_disk(); why = "its files cannot be seen"; return {};
 }
+#else
+fs::path iso_open(const fs::path&, std::string& why) { why = "disc images cannot be opened on Linux yet: copy the files out of the .iso"; return {}; }
+void iso_close() {}
+#endif

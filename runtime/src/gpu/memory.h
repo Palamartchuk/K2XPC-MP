@@ -20,6 +20,11 @@ extern u32 post_scale; inline bool post_input(u32 ea, u32 w, u32 h, u32 bpp) { r
 // A picture smaller than 1280x720 makes the picture and its half, quarter .. sizes smaller, all of them multiples of 5. What is a power of two wide is no part of it (shadow maps, pictures for
 // textures) and keeps the console's size.
 inline bool res_apart(u32 w) { return res_factor() < 1 && !(w & (w - 1)); }
+// SHADOW QUALITY: the maps the lights draw their shadows into (the only depth of 16 bits, at most 1024x1024) are shadow_scale times as large as the engine asked for; 0: they grow with the picture like
+// everything else. The programs read them with coordinates from 0 to 1 and compare between texels, so a larger map gives the same shadow with a finer edge.
+// The engine uses the same memory for the depth of small pictures (640x360 and 320x180: smoke and sparks; 256x256 in a match), which are no maps. A map is as wide as a power of two, has one
+// sample per pixel and nothing is drawn beside its depth.
+extern u32 shadow_scale; inline bool shadow_map(u32 zfmt, u32 w) { return zfmt == 1 && !(w & (w - 1)); }
 // MSAA: how many samples the engine's two-sample surfaces really have (1, 2, 4 or 8; 1 stands for both), and how they become one picture: 0 the console's filter, 1 their mean, 2 the first one alone (no antialiasing).
 extern u32 ms_n, ms_resolve; inline u32 ms_of(u32 samples) { return samples == 2 ? ms_n : samples; }
 void convert(Util u, Image* dst, Image* src, UtilPush push, bool depth_write, u32 stencil_bit, const VkRect2D* only = nullptr, u32 order = SW_ID); // surface.cpp: one full-screen triangle; only: the part of dst to do
@@ -52,6 +57,7 @@ struct Surface {
     u8 ax = 1, ay = 1, bpp = 4, zfmt = 0; bool swizzled = false;       // samples of a pixel are ax by ay neighbouring texels; zfmt 0 = colour
     Image* native = nullptr, * texel = nullptr;                        // texel: one texel per sample, as in guest memory; the same image when there is one sample and no depth
     bool valid = false, owned = false;                                 // native has contents; owned: newer than guest memory
+    bool map = false;                                                  // shadow_map
     u64 version = 1, texel_version = 0, depth_version = 1, texel_depth = 0, /* of the depth alone: lights change the stencil dozens of times without touching it */ sum = 0, stamp = 0; u64 used = 0; u32 guest_reads = 0; u64 pending = 0; // pending: batch whose end brings the contents to the guest
     // Surfaces may share memory. The one drawn to last owns the texels they have in common; the others keep the rest, and remember here
     // which rectangles (in texels) they have lost. stamp orders them: the higher one is newer.
@@ -67,7 +73,7 @@ struct Surface {
     u32 size() const { return swizzled ? w * ax * h * ay * bpp : pitch * (h * ay - 1) + w * ax * bpp; }
     bool overlaps(u32 a, u32 n) const { return a < (u64)ea + size() && ea < (u64)a + n; }
 };
-struct SurfaceDesc { u32 ea, pitch, w, h; u8 ax, ay, bpp, zfmt; bool swizzled; VkFormat fmt; };
+struct SurfaceDesc { u32 ea, pitch, w, h; u8 ax, ay, bpp, zfmt; bool swizzled; VkFormat fmt; bool map = false; };
 Surface* surface_get(const SurfaceDesc& d);                            // finds or creates; contents are not prepared
 void surface_prepare(Surface* s, bool overwrite);                      // before drawing to it: load what the guest has, unless everything is about to be overwritten
 void surface_written(Surface* s, const VkRect2D* area = nullptr, bool stencil_only = false, u32 channels = 15); // after a command that draws to it; area: the pixels it can have changed, all if none is given

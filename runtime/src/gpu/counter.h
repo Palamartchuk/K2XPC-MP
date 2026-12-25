@@ -1,4 +1,4 @@
-// The FPS counter (PC SETTINGS > GRAPHICS > FPS COUNTER). The frames' times come from the flips; the panel is drawn on the CPU by a thread of its own, four times a
+// The FPS counter (PC SETTINGS > DISPLAY > FPS COUNTER). The frames' times come from the flips; the panel is drawn on the CPU by a thread of its own, four times a
 // second, at the size of the window's picture, and laid over it when the frame is presented: not part of the frame, F9 pictures or the pause screen.
 #pragma once
 #include "vk.h"

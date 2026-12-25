@@ -121,7 +121,11 @@ struct Fp : spvb::Builder {
         if (!folds() || !constant(x)) return x; float k; if (kf(x, k) && std::bit_cast<u32>(k) == 0) return x;
         return Builder::op(spv::OpBitcast, t_f32, { Builder::op(spv::OpBitwiseXor, t_u32, { Builder::op(spv::OpBitcast, t_u32, { x }), Builder::op(spv::OpBitcast, t_u32, { uni(1, 2) }) }) });
     }
-    Id pack_half(Id lo, Id hi) { float a, b; if (kf(lo, a) && kf(hi, b)) return u((u32)to_half(a) | (u32)to_half(b) << 16); return ext(GLSLstd450PackHalf2x16, t_u32, { vec({ guard(lo), guard(hi) }) }); }
+    Id pack_half(Id lo, Id hi) { float a, b; if (kf(lo, a) && kf(hi, b)) return u((u32)to_half(a) | (u32)to_half(b) << 16); return pack2(vec({ guard(lo), guard(hi) })); }
+    Id pack2(Id two) { // GLSLstd450PackHalf2x16, rounding to the nearest
+        if (!opt.real_half) return ext(GLSLstd450PackHalf2x16, t_u32, { two });
+        cap(spv::CapabilityFloat16); const Id h2 = uniq(spv::OpTypeVector, { uniq(spv::OpTypeFloat, { 16 }), 2 }); return op(spv::OpBitcast, t_u32, { op(spv::OpFConvert, h2, { two }) });
+    }
     void unpack_half(Id bits, Id out[2]) { u32 w; if (ku(bits, w)) { out[0] = f(from_half((u16)w)); out[1] = f(from_half((u16)(w >> 16))); return; } Id p = ext(GLSLstd450UnpackHalf2x16, v_f[2], { bits }); out[0] = extract(t_f32, p, 0); out[1] = extract(t_f32, p, 1); }
 
     // ---- register file
@@ -270,7 +274,9 @@ struct Fp : spvb::Builder {
         if (!(opt.tex[t] & TK_MSD)) { for (int c = 0; c < 4; c++) out[c] = extract(t_f32, v, c); return; }
         // 24-bit depth, as depth24() in common.glsl: v / (2^24 - 1) rounds to a float just above v / 2^24 in the upper half
         Id d = extract(t_f32, v, 0), n = op(spv::OpConvertFToU, t_u32, { mul(d, f(16777216.f)) }), up = op(spv::OpFOrdGreaterThanEqual, t_bool, { d, f(.5f) }); n = op(spv::OpSelect, t_u32, { up, op(spv::OpISub, t_u32, { n, this->u(1) }), n });
-        auto byte = [&](u32 shift) { Id b = op(spv::OpConvertUToF, t_f32, { op(spv::OpBitwiseAnd, t_u32, { op(spv::OpShiftRightLogical, t_u32, { n, this->u(shift) }), this->u(255) }) }); return ext(GLSLstd450Fma, t_f32, { b, f(1.f / 255.f), mul(b, f((float)(1 / 255. - 1.f / 255.f))) }); }; // b / 255 as a texture unit rounds it
+        auto exact = [&](Id r) { if (opt.depth32) dec(r, spv::DecorationNoContraction); return r; }; // Mesa merges the steps below with those of the program after them, which changes a few pixels in a million
+        if (opt.depth32) n = ext(GLSLstd450UMin, t_u32, { op(spv::OpConvertFToU, t_u32, { ext(GLSLstd450Round, t_f32, { exact(mul(d, f(16777215.f))) }) }), this->u(16777215) });
+        auto byte = [&](u32 shift) { Id b = op(spv::OpConvertUToF, t_f32, { op(spv::OpBitwiseAnd, t_u32, { op(spv::OpShiftRightLogical, t_u32, { n, this->u(shift) }), this->u(255) }) }); return exact(ext(GLSLstd450Fma, t_f32, { b, f(1.f / 255.f), exact(mul(b, f((float)(1 / 255. - 1.f / 255.f)))) })); }; // b / 255 as a texture unit rounds it
         out[0] = byte(16); out[1] = byte(8); out[2] = byte(0); out[3] = f(0); // the fourth is the stencil: programs that use it get the converted image
     }
     template <class S> void sample(const Inst& i, u32 quad, S& src, Id out[4]) { // src(k, c): component c of operand k
@@ -415,7 +421,7 @@ void Fp::exec(const Inst& i, u32 quad) {
                 { float ca, cb; if (kf(i.mask(a) ? v[a] : zero, ca) && kf(i.mask(b) ? v[b] : zero, cb)) { // two constants: rounded here (see pack_half)
                     const u16 ha = to_half(ca), hb = to_half(cb); if (i.mask(a)) v[a] = f(from_half(ha)); if (i.mask(b)) v[b] = f(from_half(hb)); if (i.mask(a) && i.mask(b)) pk[p] = u((u32)ha | (u32)hb << 16); continue; } }
                 Id x = vec({ guard(i.mask(a) ? v[a] : zero), guard(i.mask(b) ? v[b] : zero) }), q, n;
-                q = op(spv::OpBitwiseXor, t_u32, { ext(GLSLstd450PackHalf2x16, t_u32, { x }), op(spv::OpBitcast, t_u32, { uni(1, 2) }) }); n = ext(GLSLstd450UnpackHalf2x16, v_f[2], { q });
+                q = op(spv::OpBitwiseXor, t_u32, { pack2(x), op(spv::OpBitcast, t_u32, { uni(1, 2) }) }); n = ext(GLSLstd450UnpackHalf2x16, v_f[2], { q });
                 if (i.mask(a)) v[a] = extract(t_f32, n, 0);
                 if (i.mask(b)) v[b] = extract(t_f32, n, 1);
                 if (i.mask(a) && i.mask(b)) pk[p] = q;

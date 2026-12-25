@@ -1,5 +1,5 @@
 @echo off
-rem Starts the port. F11 or Alt+Enter: window or fullscreen (DISPLAY MODE in PC SETTINGS > GRAPHICS chooses which). F9: records this moment for bug fixing (port\bug_reports). Alt+F4 or closing the window quits. Saves are in port\userdata.
+rem Starts the port. F11 or Alt+Enter: window or fullscreen (DISPLAY MODE in PC SETTINGS > DISPLAY chooses which). F9: records this moment for bug fixing (port\bug_reports). Alt+F4 or closing the window quits. Saves are in port\userdata.
 cd /d "%~dp0"
 rem Update 1.29: the update's EBOOT is started; the game finds the disc folder next to the update (fs.cpp). The game code and shaders
 rem are the K2XPC install's (build\package\K2XPC: its launcher builds them, or K2XPC.exe --build-game).

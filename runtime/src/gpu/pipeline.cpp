@@ -153,7 +153,7 @@ struct Stages { // the parts that engine and helper pipelines share
 static std::array<std::vector<u32>, 2> translate(const PipeKey& k) { // throws Unhandled
     VProg* v = vprog_by_id(k.vprog); FProg* p = fprog_by_id(k.fprog);
     VpOptions vo; memcpy(vo.attr, k.attr, sizeof k.attr); vo.reads = k.reads; vo.points = k.points;
-    FpOptions fo; fo.control = k.control; memcpy(fo.tex, k.tex, 16); fo.alpha_func = k.alpha_func; fo.srgb = k.srgb; fo.stipple = k.stipple; fo.point_sprite = k.sprite; fo.centroid = k.centroid; fo.samples = k.samples; fo.outputs = 0; for (int i = 0; i < 4; i++) if (k.color[i]) fo.outputs |= 1 << i;
+    FpOptions fo; fo.real_half = vk.real_half; fo.depth32 = vk.depth24 == VK_FORMAT_D32_SFLOAT_S8_UINT; fo.control = k.control; memcpy(fo.tex, k.tex, 16); fo.alpha_func = k.alpha_func; fo.srgb = k.srgb; fo.stipple = k.stipple; fo.point_sprite = k.sprite; fo.centroid = k.centroid; fo.samples = k.samples; fo.outputs = 0; for (int i = 0; i < 4; i++) if (k.color[i]) fo.outputs |= 1 << i;
     return { vp_translate(v->code.data(), v->info, vo), fp_translate(p->code.data(), p->info, p->buffered, fo) };
 }
 static VkPipeline build(const PipeKey& k) {
@@ -184,7 +184,7 @@ static void run(Job* j) {
 static void save_cache() {
     if (dir.empty() || !unsaved.exchange(0)) return;
     size_t n = 0; vkGetPipelineCacheData(vk.dev, cache, &n, nullptr); std::vector<u8> d(n); if (vkGetPipelineCacheData(vk.dev, cache, &n, d.data()) != VK_SUCCESS) return;
-    std::string t = dir + "/driver_cache.tmp"; FILE* f = fopen(t.c_str(), "wb"); if (!f) return;
+    std::string t = dir + "/driver_cache.tmp"; FILE* f = _fsopen(t.c_str(), "wb", _SH_DENYRW); if (!f) return; // another running game is writing it
     bool ok = fwrite(d.data(), 1, n, f) == n; ok &= !fclose(f); if (ok) MoveFileExA(t.c_str(), (dir + "/driver_cache.bin").c_str(), MOVEFILE_REPLACE_EXISTING);
 }
 static std::mutex save_mutex; static bool stopping;
@@ -215,7 +215,7 @@ static PipeKey for_list(PipeKey k) { k = plain(k); if (k.depth == VK_FORMAT_D32_
 static PipeKey for_card(PipeKey k) {
     if (k.depth == VK_FORMAT_D16_UNORM || k.depth == VK_FORMAT_D32_SFLOAT) k.depth = (u16)vk.depth16;
     if (k.depth != VK_FORMAT_D24_UNORM_S8_UINT && k.depth != VK_FORMAT_D32_SFLOAT_S8_UINT) return k; k.depth = (u16)vk.depth24;
-    if (vk.depth24 != VK_FORMAT_D24_UNORM_S8_UINT) for (u8& t : k.tex) if (t & TK_MSD) t &= ~TK_MSD;   // only a D24 depth is read from the multisampled image itself (surface_textures)
+    if (!vk.depth_direct) for (u8& t : k.tex) if (t & TK_MSD) t &= ~TK_MSD;   // the depth is not read from the multisampled image itself (surface_textures)
     return k; }
 static std::unordered_map<PipeKey, bool, KeyHash, KeyEq> on_disk;
 static void key_write(const PipeKey& k) { // {RECORD, vertex bytes, fragment bytes, buffered count and flags, checksum of the rest}, key, vertex code, fragment code, buffered quads
@@ -248,7 +248,8 @@ static constexpr u32 KEY_VERSION = 1u << 16 | (u32)sizeof(PipeKey);       // rai
 void pipeline_init(const std::string& d, u32 threads) {
     dir = d; std::vector<u8> data;
     auto read = [&](const char* n) { data.clear(); if (dir.empty()) return; if (FILE* f = fopen((dir + n).c_str(), "rb")) { fseek(f, 0, SEEK_END); data.resize(ftell(f)); rewind(f); data.resize(fread(data.data(), 1, data.size(), f)); fclose(f); } };
-    read("/driver_cache.bin"); VkPipelineCacheCreateInfo ci{ VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO }; ci.initialDataSize = data.size(); ci.pInitialData = data.data(); VKC(vkCreatePipelineCache(vk.dev, &ci, nullptr, &cache)); // the driver ignores data of another driver
+    read("/driver_cache.bin"); VkPipelineCacheCreateInfo ci{ VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO }; ci.initialDataSize = data.size(); ci.pInitialData = data.data(); // the driver ignores data of another driver
+    if (const VkResult e = vkCreatePipelineCache(vk.dev, &ci, nullptr, &cache); e != VK_SUCCESS) { kz_log("gpu: the driver refuses driver_cache.bin (%d, %zu bytes): it is damaged and is built anew", (int)e, data.size()); ci.initialDataSize = 0; ci.pInitialData = nullptr; VKC(vkCreatePipelineCache(vk.dev, &ci, nullptr, &cache)); }
     u32 n = threads ? threads : std::max(1u, cpu_count() / 2 - 1); for (u32 i = 0; i < n; i++) std::thread(worker).detach();
     depth16_choose(); depth_order_choose(); if (dir.empty()) return; one_sample = depth_safe(2) == 1;
     // One running game writes the list; further ones only read it.
@@ -342,7 +343,7 @@ VkDescriptorSet texture_set(const TexBind* t, u32 mask) {
 VkPipeline util_pipeline(Util u, const TargetKey& t, u32 masks, bool depth_write, u32 stencil_write) {
     struct K { TargetKey t; u32 u, masks, z, s; bool operator<(const K& o) const { return memcmp(this, &o, sizeof *this) < 0; } }; static std::map<K, VkPipeline> all;
     K k; memset(&k, 0, sizeof k); k.t = t; k.u = u; k.masks = masks; k.z = depth_write; k.s = stencil_write; VkPipeline& p = all[k]; if (p) return p;
-    static const std::pair<const u32*, size_t> src[U_COUNT] = { { ms_to_texel_frag, std::size(ms_to_texel_frag) }, { depth_to_texel_frag, std::size(depth_to_texel_frag) }, { ms_depth_to_texel_frag, std::size(ms_depth_to_texel_frag) }, { depth16_to_texel_frag, std::size(depth16_to_texel_frag) }, { ms_depth16_to_texel_frag, std::size(ms_depth16_to_texel_frag) }, { texel_to_ms_frag, std::size(texel_to_ms_frag) }, { texel_to_depth_frag, std::size(texel_to_depth_frag) }, { texel_to_stencil_frag, std::size(texel_to_stencil_frag) }, { texel_resize_frag, std::size(texel_resize_frag) }, { solid_frag, std::size(solid_frag) }, { solid4_frag, std::size(solid4_frag) }, { overlay_frag, std::size(overlay_frag) }, { one_to_texel_frag, std::size(one_to_texel_frag) }, { solid_frag, std::size(solid_frag) }, { plane_depth_frag, std::size(plane_depth_frag) } };
+    static const std::pair<const u32*, size_t> src[U_COUNT] = { { ms_to_texel_frag, std::size(ms_to_texel_frag) }, { depth_to_texel_frag, std::size(depth_to_texel_frag) }, { ms_depth_to_texel_frag, std::size(ms_depth_to_texel_frag) }, { depth16_to_texel_frag, std::size(depth16_to_texel_frag) }, { ms_depth16_to_texel_frag, std::size(ms_depth16_to_texel_frag) }, { texel_to_ms_frag, std::size(texel_to_ms_frag) }, { texel_to_depth_frag, std::size(texel_to_depth_frag) }, { texel_to_stencil_frag, std::size(texel_to_stencil_frag) }, { texel_resize_frag, std::size(texel_resize_frag) }, { solid_frag, std::size(solid_frag) }, { solid4_frag, std::size(solid4_frag) }, { overlay_frag, std::size(overlay_frag) }, { one_to_texel_frag, std::size(one_to_texel_frag) }, { solid_frag, std::size(solid_frag) }, { plane_depth_frag, std::size(plane_depth_frag) }, { saturation_frag, std::size(saturation_frag) } };
     static VkShaderModule vs = module_of(full_vert, std::size(full_vert)), slope = module_of(plane_vert, std::size(plane_vert)), fs[U_COUNT]; if (!fs[u]) fs[u] = module_of(src[u].first, src[u].second);
     Stages s; s.ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST; bool per_sample = t.samples > 1 && u >= U_TEXEL_TO_MS && u <= U_TEXEL_TO_STENCIL;
     if (per_sample && !vk.feat.sampleRateShading) kz_fatal(nullptr, "gpu: %s lacks sample rate shading, needed to load a multisampled surface", vk.props.deviceName);

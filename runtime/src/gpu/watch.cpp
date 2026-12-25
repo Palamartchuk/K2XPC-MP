@@ -31,6 +31,11 @@ static bool shared(u32 p) { return p >= 0x30000000u >> 12 && p < 0xC0000000u >> 
 template <class W, class F> static void runs(u32 a, u32 e, W want, F f) { for (u32 p = a; p < e;) { if (!want(p)) { p++; continue; } u32 q = p; while (q < e && want(q)) q++; f(p, q - p); p = q; } }
 static void bump(u32 p) { gen[p].fetch_add(1, std::memory_order_relaxed); watch_epoch.fetch_add(1, std::memory_order_release); }
 
+#ifdef _WIN32
+static u64 exe_base() { return (u64)GetModuleHandleW(nullptr); }
+#else
+extern "C" const char __executable_start; static u64 exe_base() { return (u64)&__executable_start; }
+#endif
 static LONG CALLBACK on_fault(EXCEPTION_POINTERS* x) {
     auto& r = *x->ExceptionRecord; if (r.ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
     u64 a = r.ExceptionInformation[1] - (u64)g_mem; if (a >= 1ull << 32 || r.ExceptionInformation[0] > 1) return EXCEPTION_CONTINUE_SEARCH;
@@ -40,7 +45,7 @@ static LONG CALLBACK on_fault(EXCEPTION_POINTERS* x) {
         if (GetCurrentThreadId() == queue_thread) {
             // Commands, labels and small data may share a page with a surface. The page is opened for this access and closed again soon after.
             // A texel itself must never be read here: its newest value is on the GPU.
-            u64 at = (u64)r.ExceptionAddress - (u64)GetModuleHandleW(nullptr); if (holds_texel && holds_texel((u32)a)) kz_fatal(nullptr, "gpu: the renderer touched %08llX while the GPU owns it (%s at kz2+%llX)", a, write ? "write" : "read", at);
+            u64 at = (u64)r.ExceptionAddress - exe_base(); if (holds_texel && holds_texel((u32)a)) kz_fatal(nullptr, "gpu: the renderer touched %08llX while the GPU owns it (%s at kz2+%llX)", a, write ? "write" : "read", at);
             static std::atomic<u32> n; if (++n <= 12 || n % 10000 == 0) kz_log("gpu: the queue thread %s %08llX next to a surface in the same page (kz2+%llX, time %u)", write ? "writes" : "reads", a, at, n.load());
             if (opened_n == 8) kz_fatal(nullptr, "gpu: too many open pages"); protect(p, 1, PAGE_READWRITE); opened[opened_n++] = p; if (write) bump(p); SetLastError(err); return EXCEPTION_CONTINUE_EXECUTION;
         }

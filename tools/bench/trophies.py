@@ -9,6 +9,7 @@ if os.environ.get('WINDOW'): del env['KZ_NO_WINDOW']
 if H!='0': env['KZ_HEIGHT']=H # 0: what the save's port_settings.txt says, with its ASPECT RATIO
 if os.environ.get('FPS','60')!='0': env['KZ_FPS']=os.environ.get('FPS','60')
 for a in sys.argv[2:]: k,v=a.split('=',1); env[k]=v
+if os.environ.get('PAD'): open(r+'/pad.txt','w').close(); env['KZ_PAD_LIVE']=r+'/pad.txt' # steps like pad:right are a controller's
 open(r+'/kbm.txt','w').close(); p=subprocess.Popen([os.path.abspath(os.environ.get('EXE','build/svc/kz2.exe')),'../BCES00081/USRDIR/EBOOT.elf',r+'/userdata'],stdout=open(r+'/log.txt','wb'),stderr=subprocess.STDOUT,env=env)
 text=lambda:open(r+'/log.txt',errors='ignore').read()
 def put(s):
@@ -48,6 +49,8 @@ try:
     for st in os.environ.get('STEPS','').split():
         w,_,a=st.partition('~')
         if ',' in w: last='cursor/'+w.replace(',','/'); put(last)
+        elif w[:4]=='pad:': f=r+'/pad.txt'; open(f,'w').write(w[4:]); time.sleep(.12); open(f,'w').close()
+        elif w[:4]=='set:': open(env['KZ_SET_LIVE'],'w').write(w[4:].replace('=',' ').replace(';','\n')+'\n') # set:cheat_elite=1;msaa=2: settings, with KZ_SET_LIVE=file
         elif w=='c': put(last+' mouse1'); time.sleep(.1); put(last)
         elif '*' in w: # word*N: that often, one picture
             for _ in range(int(w.split('*')[1])): put(w.split('*')[0]); time.sleep(.07); put(''); time.sleep(.07)

@@ -19,6 +19,7 @@ the engine's own code; the addresses are in the comments of each file. "From mem
 `userdata/dev_hdd0/home/00000001/savedata/BCES00081-KILLZONE2/`: plain files plus a regular PARAM.SFO. A save is prepared in `<name>.tmp`, flushed,
 renamed to `<name>.new` (from that moment it counts) and swapped in. After a crash the next access finishes or discards it. The engine sees the same
 callbacks, sizes and errors as on the console. A save that the game gives up halfway changes nothing (a PS3 would keep the damaged one).
+With an UNLOCK cheat on, the folder is `BCES00081-KILLZONE2-CHEATS` while the game still sees the usual name (PC_SETTINGS.md, CHEATS).
 The profile, the checkpoint (501,008 bytes), the section save and the icons are written and read back by the engine.
 
 ## Audio

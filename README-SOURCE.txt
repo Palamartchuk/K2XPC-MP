@@ -1,7 +1,8 @@
-K2XPC source code (1.0.9, 23 December 2026)
+K2XPC source code (1.1.0, 24 December 2026)
 
 What is here: everything written for the port, as it builds.
   runtime/    the runtime, renderer, launcher and input (runtime/src), the game module's side (runtime/game), headers, icon
+  linux/      the Linux and Steam Deck version: window, sound, controllers, setup screen, AppImage (docs/STEAMDECK.md)
   tools/      the PPU and SPU recompilers, shader tools, package scripts, benchmark and analysis tools
   tests/      the test suites (services, SPURS, pad, PPU, renderer, post effects)
   docs/       how it works, what was found and measured (STATUS.md, BUILD.md, K2XPC.md, ...)

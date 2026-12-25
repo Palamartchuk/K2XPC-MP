@@ -7,7 +7,14 @@
 #define NOMINMAX
 #include <sstream>
 #include <windows.h>
+#ifdef _WIN32
 #include <bcrypt.h>
+#else
+#include "hashes.h"
+#include <fcntl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 #include <algorithm>
 #include <climits>
 #include <cstdio>
@@ -20,6 +27,12 @@
 namespace fs = std::filesystem;
 
 namespace {
+#ifdef _WIN32
+constexpr char CLANG[] = "toolchain/llvm/bin/clang-cl.exe", LINKER[] = "toolchain/llvm/bin/lld-link.exe", PYTHON[] = "toolchain/python/python.exe", RECOMPILER[] = "tools/ppurecomp.exe", MODULE[] = "k2xpc_game.dll";
+#else
+constexpr char CLANG[] = "toolchain/llvm/bin/clang", LINKER[] = "toolchain/llvm/bin/ld.lld", PYTHON[] = "toolchain/python/bin/python3", RECOMPILER[] = "tools/ppurecomp", MODULE[] = "k2xpc_game.so";
+#endif
+#ifdef _WIN32
 // SHA-256 with the system's provider
 struct Sha256 {
     BCRYPT_ALG_HANDLE alg = nullptr; BCRYPT_HASH_HANDLE h = nullptr;
@@ -28,6 +41,7 @@ struct Sha256 {
     void add(const void* p, size_t n) { BCryptHashData(h, (PUCHAR)p, (ULONG)n, 0); }
     std::string hex() { unsigned char d[32]; BCryptFinishHash(h, d, 32, 0); std::string s; char b[3]; for (unsigned char c : d) { snprintf(b, 3, "%02x", c); s += b; } return s; }
 };
+#endif
 bool read_all(const fs::path& p, std::vector<uint8_t>& d) { std::ifstream f(p, std::ios::binary); if (!f) return false; d.assign(std::istreambuf_iterator<char>(f), {}); return true; }
 uint64_t be(const uint8_t* p, int n) { uint64_t v = 0; for (int i = 0; i < n; i++) v = v << 8 | p[i]; return v; }
 
@@ -36,12 +50,13 @@ std::string stamp_of(const fs::path& root, const std::string& segments) {
     Sha256 s; s.add(segments.data(), segments.size()); s.add(&kGameLinkVersion, sizeof kGameLinkVersion);
     std::vector<fs::path> files;
     for (const char* d : { "sdk", "tools" }) for (auto& e : fs::recursive_directory_iterator(root / d, fs::directory_options::skip_permission_denied)) if (e.is_regular_file()) files.push_back(e.path());
-    for (const char* t : { "toolchain/llvm/bin/clang-cl.exe", "toolchain/llvm/bin/lld-link.exe" }) files.push_back(root / t);
+    for (const char* t : { CLANG, LINKER }) files.push_back(root / t);
     std::sort(files.begin(), files.end());
     for (auto& f : files) { std::vector<uint8_t> d; if (!read_all(f, d)) continue; auto n = fs::relative(f, root).generic_string(); s.add(n.data(), n.size()); s.add(d.data(), d.size()); }
     return s.hex();
 }
 
+#ifdef _WIN32
 // Runs a program, its output into a file; the exit code, or -1 when it cannot start
 int run(const std::wstring& cmd, const fs::path& log, const fs::path& dir = {}) {
     SECURITY_ATTRIBUTES sa{ sizeof sa, nullptr, TRUE };
@@ -52,6 +67,15 @@ int run(const std::wstring& cmd, const fs::path& log, const fs::path& dir = {}) 
     CloseHandle(out); if (!ok) return -1;
     WaitForSingleObject(pi.hProcess, INFINITE); DWORD code = 1; GetExitCodeProcess(pi.hProcess, &code); CloseHandle(pi.hThread); CloseHandle(pi.hProcess); return (int)code;
 }
+#else
+int run(const std::wstring& cmd, const fs::path& log, const fs::path& dir = {}) { // the same command lines as on Windows: words apart by spaces, "quoted" where they hold some
+    std::vector<std::string> w; bool in = false, quoted = false; std::string t; for (const char c : narrow(cmd.c_str())) { if (c == '"') { quoted = !quoted; in = true; } else if (c == ' ' && !quoted) { if (in) w.push_back(std::move(t)); t.clear(); in = false; } else { t += c; in = true; } } if (in) w.push_back(std::move(t));
+    std::vector<char*> a; for (auto& x : w) a.push_back(x.data()); a.push_back(nullptr); int gone[2]; if (pipe2(gone, O_CLOEXEC)) return -1; const std::string to = log.string(), at = dir.string();
+    const pid_t p = fork(); if (p < 0) { close(gone[0]); close(gone[1]); return -1; }
+    if (!p) { const int o = open(to.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644), n = open("/dev/null", O_RDONLY); dup2(n, 0); dup2(o, 1); dup2(o, 2); nice(10); if (at.empty() || !chdir(at.c_str())) execv(a[0], a.data()); const char bad = 1; if (write(gone[1], &bad, 1)) {} _exit(127); }
+    close(gone[1]); char bad = 0; const bool failed = read(gone[0], &bad, 1) == 1; close(gone[0]); int st = 0; while (waitpid(p, &st, 0) < 0 && errno == EINTR) {} return failed ? -1 : WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
+}
+#endif
 // The same, reading the last "prepared N of M" of its output meanwhile
 int run_counting(const std::wstring& cmd, const fs::path& log, GameBuild& b) {
     std::atomic<int> code{ INT_MIN }; std::thread t([&] { code = run(cmd, log); });
@@ -76,7 +100,18 @@ unsigned game_build_threads() { return std::max(1u, std::thread::hardware_concur
 unsigned game_build_auto_jobs() { return jobs_for_this_pc(); }
 fs::path game_install_root() {
     if (const wchar_t* e = _wgetenv(L"KZ_SDK_ROOT")) return e;
+#ifndef _WIN32 // the program is in an AppImage, which nothing can be written to: what is the player's has a folder of its own
+    const char* h = getenv("HOME"); return fs::path(h && *h ? h : "/tmp") / "K2XPC";
+#else
     wchar_t b[MAX_PATH]; GetModuleFileNameW(nullptr, b, MAX_PATH); return fs::path(b).parent_path();
+#endif
+}
+fs::path game_tools_root() { // sdk, tools, toolchain
+#ifndef _WIN32
+    if (const char* e = getenv("KZ_TOOLS_ROOT")) return e; std::error_code ec; return fs::read_symlink("/proc/self/exe", ec).parent_path();
+#else
+    return game_install_root();
+#endif
 }
 
 EbootState eboot_check(const fs::path& eboot, std::string* segments) {
@@ -111,8 +146,8 @@ void game_shaders_clear(const fs::path& out, const fs::path& gpu) {
     kz_log("game build: shader cache cleared");
 }
 bool game_build_current(const fs::path& root, const fs::path& eboot, const fs::path& out) {
-    std::string seg; if (eboot_check(eboot, &seg) != EbootState::ok || !fs::exists(out / "k2xpc_game.dll")) return false;
-    std::ifstream f(out / "k2xpc_game.stamp"); std::string s; f >> s; return s == stamp_of(root, seg);
+    std::string seg; if (eboot_check(eboot, &seg) != EbootState::ok || !fs::exists(out / MODULE)) return false;
+    std::ifstream f(out / "k2xpc_game.stamp"); std::string s; f >> s; return s == stamp_of(game_tools_root(), seg);
 }
 
 PackState pack_check(const fs::path& file) {
@@ -159,7 +194,7 @@ std::string archive_problem(const fs::path& a) {
 
 bool game_build_run(GameBuild& b) {
     auto fail = [&](std::string why) { { std::lock_guard g(b.lock); b.error = std::move(why); } b.stage = b.cancel ? BuildStage::cancelled : BuildStage::failed; kz_log("game build: %s", b.message().c_str()); return false; };
-    const fs::path& R = b.root; const fs::path work = b.out / "build", llvm = R / "toolchain/llvm/bin";
+    const fs::path& R = b.root; const fs::path T = game_tools_root(), work = b.out / "build";
     b.stage = BuildStage::check; b.done = 0; b.total = 0;
     std::string seg;
     switch (eboot_check(b.eboot, &seg)) {
@@ -169,10 +204,14 @@ bool game_build_run(GameBuild& b) {
     case EbootState::other_copy: return fail("this EBOOT is not the one K2XPC is made for (BCES00081, BCUS98116 or BCAS20066 with update " + std::string(kGameRequired.app_ver) + " installed)");
     case EbootState::ok: break;
     }
-    wchar_t self_path[MAX_PATH]; GetModuleFileNameW(nullptr, self_path, MAX_PATH); const fs::path implib = R / "sdk/lib" / (fs::path(self_path).stem().wstring() + L".lib"); // the exe's own: the module imports from it by name
-    for (const fs::path& p : { R / "tools/ppurecomp.exe", R / "tools/hooks.txt", R / "tools/spurecomp/spurecomp.py", llvm / "clang-cl.exe", llvm / "lld-link.exe", implib, R / "sdk/game/k2xpc_game.def" })
+#ifdef _WIN32
+    wchar_t self_path[MAX_PATH]; GetModuleFileNameW(nullptr, self_path, MAX_PATH); const fs::path implib = T / "sdk/lib" / (fs::path(self_path).stem().wstring() + L".lib"); // the exe's own: the module imports from it by name
+#else
+    const fs::path self = fs::read_symlink("/proc/self/exe"), implib = T / "sdk/game/exports.cpp";
+#endif
+    for (const fs::path& p : { T / RECOMPILER, T / "tools/hooks.txt", T / "tools/spurecomp/spurecomp.py", T / CLANG, T / LINKER, implib, T / "sdk/game/k2xpc_game.def" })
         if (!fs::exists(p)) return fail("this K2XPC is incomplete: " + p.string() + " is missing");
-    fs::path python = R / "toolchain/python/python.exe"; if (const wchar_t* e = _wgetenv(L"KZ_PYTHON")) python = e;
+    fs::path python = T / PYTHON; if (const wchar_t* e = _wgetenv(L"KZ_PYTHON")) python = e;
     std::error_code ec; fs::remove_all(work, ec); fs::create_directories(work / "ppu"); fs::create_directories(work / "spu"); fs::create_directories(work / "obj");
     const fs::path ppu = work / "ppu", spu = work / "spu", obj = work / "obj";
     // The game's archive, checked before the long build: the shaders are collected from it at the end
@@ -186,28 +225,46 @@ bool game_build_run(GameBuild& b) {
     const unsigned workers = b.jobs ? b.jobs : game_build_threads(); // for what needs little memory per worker: all but the compilers
     if (!b.shaders_only) { // the game code; a shaders-only run (after CLEAR SHADER CACHE) goes straight to the shaders
     b.stage = BuildStage::ppu;
-    if (int r = run(q(R / "tools/ppurecomp.exe") + L" " + q(b.eboot) + L" " + q(ppu) + L" " + q(R / "tools/hooks.txt") + L" --jobs " + std::to_wstring(workers), work / "ppurecomp.log"); r) return fail("the PPU recompiler failed (" + std::to_string(r) + "):\n" + tail(work / "ppurecomp.log"));
+    if (int r = run(q(T / RECOMPILER) + L" " + q(b.eboot) + L" " + q(ppu) + L" " + q(T / "tools/hooks.txt") + L" --jobs " + std::to_wstring(workers), work / "ppurecomp.log"); r) return fail("the PPU recompiler failed (" + std::to_string(r) + "):\n" + tail(work / "ppurecomp.log"));
     if (b.cancel) return fail("cancelled");
     b.stage = BuildStage::spu;
-    if (int r = run(q(python) + L" -E -s " + q(R / "tools/spurecomp/spurecomp.py") + L" " + q(b.eboot) + L" " + q(spu) + L" --jobs " + std::to_wstring(workers), work / "spurecomp.log"); r) return fail(r < 0 ? "Python cannot be started: " + python.string() : "the SPU recompiler failed (" + std::to_string(r) + "):\n" + tail(work / "spurecomp.log"));
+    if (int r = run(q(python) + L" -E -s " + q(T / "tools/spurecomp/spurecomp.py") + L" " + q(b.eboot) + L" " + q(spu) + L" --jobs " + std::to_wstring(workers), work / "spurecomp.log"); r) return fail(r < 0 ? "Python cannot be started: " + python.string() : "the SPU recompiler failed (" + std::to_string(r) + "):\n" + tail(work / "spurecomp.log"));
     if (b.cancel) return fail("cancelled");
 
     // Compile: the flags of CMakeLists.txt (Release), PPU and SPU each with their own
+#ifdef _WIN32
     const std::wstring common = L" /nologo -TP /DWIN32 /D_WINDOWS /EHsc /O2 /Ob2 /DNDEBUG -std:c++20 -MT -march=x86-64-v3 -clang:-ffp-contract=off -fno-strict-aliasing";
-    const std::wstring game = L" /X -D__MM_MALLOC_H /clang:-fno-math-errno -Zl -I" + q(R / "sdk/include");
+    const std::wstring game = L" /X -D__MM_MALLOC_H /clang:-fno-math-errno -Zl -I" + q(T / "sdk/include");
     const std::wstring ppu_flags = common + L" -DKZ_GAME_DLL -O2 -GS- -EHs-c- -Wno-unused-label -Wno-unused-variable /clang:-fno-slp-vectorize" + game;
     const std::wstring spu_flags = common + L" -DKZ_GAME_DLL /O2 /arch:AVX2 /EHs-c- /GR- /GS- -Wno-unused-label /clang:-frounding-math /clang:-fdenormal-fp-math=preserve-sign /clang:-ffp-contract=off" + game;
     // Every file of the PPU part begins with the same 50,000 declarations: read once here, they save each of them a quarter of its time. The code that comes out is the same.
     const fs::path pch = work / "ppu_funcs.pch"; { std::ofstream(work / "ppu_pch.cpp") << "#include \"ppu_funcs.h\"\n"; }
     const std::wstring ppu_pch_flags = ppu_flags + L" -Yuppu_funcs.h -Fp" + q(pch) + L" -I" + q(ppu);
-    if (int r = run(q(llvm / "clang-cl.exe") + ppu_flags + L" -Ycppu_funcs.h -Fp" + q(pch) + L" -I" + q(ppu) + L" -c " + q(work / "ppu_pch.cpp") + L" /Fo" + q(work / "ppu_pch.obj"), work / "ppu_pch.log"); r)
+    if (int r = run(q(T / CLANG) + ppu_flags + L" -Ycppu_funcs.h -Fp" + q(pch) + L" -I" + q(ppu) + L" -c " + q(work / "ppu_pch.cpp") + L" /Fo" + q(work / "ppu_pch.obj"), work / "ppu_pch.log"); r)
         return fail("compiling ppu_funcs.h failed (" + std::to_string(r) + "):\n" + tail(work / "ppu_pch.log"));
+#else
+    const std::wstring common = L" -std=c++20 -O2 -DNDEBUG -march=x86-64-v3 -ffp-contract=off -fno-strict-aliasing -fno-math-errno -fPIC -fvisibility=hidden -fno-exceptions -fno-rtti -fno-stack-protector -DKZ_GAME_DLL -D__MM_MALLOC_H -Wno-unused-label -Wno-unused-variable -nostdlibinc -I" + q(T / "sdk/game") + L" -I" + q(T / "sdk/include") + L" -include " + q(T / "sdk/game/prefix.h");
+    const std::wstring ppu_flags = common + L" -fno-slp-vectorize", spu_flags = common + L" -frounding-math -fdenormal-fp-math=preserve-sign";
+    const fs::path pch = work / "ppu_funcs.pch"; { std::ofstream(work / "ppu_pch.h") << "#include \"ppu_funcs.h\"\n"; }
+    const std::wstring ppu_pch_flags = ppu_flags + L" -include-pch " + q(pch) + L" -I" + q(ppu);
+    if (int r = run(q(T / CLANG) + ppu_flags + L" -I" + q(ppu) + L" -x c++-header " + q(work / "ppu_pch.h") + L" -o " + q(pch), work / "ppu_pch.log"); r)
+        return fail("compiling ppu_funcs.h failed (" + std::to_string(r) + "):\n" + tail(work / "ppu_pch.log"));
+#endif
+#ifdef _WIN32
+    const std::wstring OBJ_TO = L" /Fo";
+#else
+    const std::wstring OBJ_TO = L" -o ";
+#endif
     struct Unit { fs::path src; const std::wstring* flags; uintmax_t size; fs::path o; };
     std::vector<Unit> units;
     for (auto& e : fs::directory_iterator(ppu)) if (e.path().extension() == ".cpp") units.push_back({ e.path(), &ppu_pch_flags, e.file_size(), obj / (L"ppu_" + e.path().stem().wstring() + L".obj") });
     for (auto& e : fs::directory_iterator(spu)) if (e.path().extension() == ".cpp") units.push_back({ e.path(), &spu_flags, e.file_size(), obj / (L"spu_" + e.path().stem().wstring() + L".obj") });
-    units.push_back({ R / "sdk/game/game_module.cpp", &ppu_flags, 0, obj / "game_module.obj" });
-    units.push_back({ R / "sdk/game/fltused.cpp", &ppu_flags, 0, obj / "fltused.obj" });
+    units.push_back({ T / "sdk/game/game_module.cpp", &ppu_flags, 0, obj / "game_module.obj" });
+#ifdef _WIN32
+    units.push_back({ T / "sdk/game/fltused.cpp", &ppu_flags, 0, obj / "fltused.obj" });
+#else
+    units.push_back({ T / "sdk/game/exports.cpp", &ppu_flags, 0, obj / "exports.obj" });
+#endif
     if (units.size() < 100) return fail("the recompilers wrote too little (" + std::to_string(units.size()) + " files)");
     std::sort(units.begin(), units.end(), [](const Unit& x, const Unit& y) { return x.size > y.size; }); // the largest first, so that none is left alone at the end
     b.stage = BuildStage::compile; b.total = (uint32_t)units.size();
@@ -217,7 +274,7 @@ bool game_build_run(GameBuild& b) {
     for (unsigned j = 0; j < jobs; j++) pool.emplace_back([&] {
         for (size_t i; !bad && !b.cancel && (i = next++) < units.size();) {
             const Unit& u = units[i]; const fs::path log = u.o.wstring() + L".log";
-            if (int r = run(q(llvm / "clang-cl.exe") + *u.flags + L" -c " + q(u.src) + L" /Fo" + q(u.o), log); r) {
+            if (int r = run(q(T / CLANG) + *u.flags + L" -c " + q(u.src) + OBJ_TO + q(u.o), log); r) {
                 std::lock_guard g(em); if (!bad.exchange(true)) first_error = "compiling " + u.src.filename().string() + " failed (" + std::to_string(r) + "):\n" + tail(log);
             } else b.done++;
         }
@@ -228,12 +285,18 @@ bool game_build_run(GameBuild& b) {
 
     // Link against the exe only: no C library, no entry point
     b.stage = BuildStage::link;
+    const fs::path dll = work / MODULE;
+#ifdef _WIN32
     { std::wofstream rsp(work / "link.rsp"); for (auto& u : units) rsp << q(u.o) << L"\n"; rsp << q(implib) << L"\n"; }
-    const fs::path dll = work / "k2xpc_game.dll";
-    if (int r = run(q(llvm / "lld-link.exe") + L" /nologo /dll /machine:x64 /INCREMENTAL:NO /NODEFAULTLIB /NOENTRY /OPT:REF /OPT:ICF /DEF:" + q(R / "sdk/game/k2xpc_game.def") +
+    if (int r = run(q(T / LINKER) + L" /nologo /dll /machine:x64 /INCREMENTAL:NO /NODEFAULTLIB /NOENTRY /OPT:REF /OPT:ICF /DEF:" + q(T / "sdk/game/k2xpc_game.def") +
                     L" /implib:" + q(work / "k2xpc_game.lib") + L" /out:" + q(dll) + L" @" + q(work / "link.rsp"), work / "link.log"); r)
         return fail("linking failed (" + std::to_string(r) + "):\n" + tail(work / "link.log"));
-    fs::rename(dll, b.out / "k2xpc_game.dll", ec); if (ec) { fs::copy_file(dll, b.out / "k2xpc_game.dll", fs::copy_options::overwrite_existing, ec); if (ec) return fail("cannot write " + (b.out / "k2xpc_game.dll").string()); }
+#else
+    { std::ofstream rsp(work / "link.rsp"); for (auto& u : units) rsp << "\"" << u.o.string() << "\"\n"; }
+    if (int r = run(q(T / LINKER) + L" -shared -O1 --gc-sections --icf=safe -z now -z relro -z noexecstack --hash-style=gnu -soname k2xpc_game.so -o " + q(dll) + L" @" + q(work / "link.rsp"), work / "link.log"); r)
+        return fail("linking failed (" + std::to_string(r) + "):\n" + tail(work / "link.log"));
+#endif
+    fs::rename(dll, b.out / MODULE, ec); if (ec) { fs::copy_file(dll, b.out / MODULE, fs::copy_options::overwrite_existing, ec); if (ec) return fail("cannot write " + (b.out / MODULE).string()); }
     if (!_wgetenv(L"KZ_KEEP_BUILD")) fs::remove_all(work / "ppu", ec), fs::remove_all(work / "spu", ec), fs::remove_all(work / "obj", ec), fs::remove(pch, ec); // 300 MB of sources and objects
     }
 
@@ -242,17 +305,19 @@ bool game_build_run(GameBuild& b) {
     const fs::path patches = b.eboot.parent_path() / "patch_data_ps3", programs = b.out / "shaders/programs.bin", gpu = b.gpu.empty() ? R / "userdata/gpu" : b.gpu;
     fs::create_directories(programs.parent_path(), ec); fs::create_directories(gpu, ec);
     std::wstring packs; for (int n = 1; n <= 9; n++) if (!b.dlc[n].empty()) packs += L" --pack " + std::to_wstring(n) + L" " + q(b.dlc[n]);
-    if (int r = run(q(python) + L" -E -s " + q(R / "tools/shaders/prepare.py") + L" " + q(archive) + L" " + q(b.eboot) + L" " + q(R / "sdk/shaders/pipelines.k2x") + L" " + q(programs) + L" " + q(gpu) + L" --jobs " + std::to_wstring(b.jobs ? b.jobs : std::max(1u, game_build_threads() - 1)) + (fs::is_directory(patches) ? L" --patches " + q(patches) : L"") + packs, work / "shaders.log"); r)
+    if (int r = run(q(python) + L" -E -s " + q(T / "tools/shaders/prepare.py") + L" " + q(archive) + L" " + q(b.eboot) + L" " + q(T / "sdk/shaders/pipelines.k2x") + L" " + q(programs) + L" " + q(gpu) + L" --jobs " + std::to_wstring(b.jobs ? b.jobs : std::max(1u, game_build_threads() - 1)) + (fs::is_directory(patches) ? L" --patches " + q(patches) : L"") + packs, work / "shaders.log"); r)
         return fail(r < 0 ? "Python cannot be started: " + python.string() : "collecting the shaders failed (" + std::to_string(r) + "):\n" + tail(work / "shaders.log"));
     if (b.cancel) return fail("cancelled");
     b.stage = BuildStage::pipelines;
     if (!translator_current(gpu)) { fs::remove(gpu / "driver_cache.bin", ec); fs::remove(gpu / "translator.txt", ec); } // made with other shader code: nothing of it would be used again
+#ifdef _WIN32
     wchar_t self[MAX_PATH]; GetModuleFileNameW(nullptr, self, MAX_PATH);
+#endif
     if (int r = run_counting(q(self) + L" --prepare-shaders " + q(gpu) + L" " + q(programs) + L" " + std::to_wstring(workers), work / "pipelines.log", b); r)
         return fail("preparing the shaders failed (" + std::to_string(r) + "):\n" + tail(work / "pipelines.log"));
     { std::ofstream s(gpu / "translator.txt"); s << kShaderTranslator << "\n"; }
 
-    { std::ofstream s(b.out / "k2xpc_game.stamp"); s << stamp_of(R, seg) << "\n"; }
+    { std::ofstream s(b.out / "k2xpc_game.stamp"); s << stamp_of(T, seg) << "\n"; }
     if (!_wgetenv(L"KZ_KEEP_BUILD")) fs::remove_all(work, ec);
     b.stage = BuildStage::done; kz_log("game build: done");
     return true;

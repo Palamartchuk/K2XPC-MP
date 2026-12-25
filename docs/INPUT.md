@@ -12,7 +12,7 @@ Nothing passes through a controller. The engine asks a joystick object a few que
 | 0x80A78 | looking | mouse counts |
 
 Actions are the engine's own 55 (`EDeviceFunction`), so on foot, tank, exoskeleton and guns can have different keys. Windows side: raw input (`WM_INPUT`), scan codes (WASD stays a block on every layout), names from the layout.
-SWITCH GRENADE (Z, `grenadeswitch`) is the engine's action 53, the d-pad down: frag or Teslite grenade in the last fight, where the game hands out both (found by logging which action a scripted d-pad down presses). A controls.txt from before it gets Z only when no other action on foot has Z.
+**SWITCH / HOLD: WEAPON WHEEL (Q, `switch`; 24 December 2026)** took the place of SWITCH GRENADE (Z). Pressed for less than 0.2 s it takes the next weapon, when it is let go. Held, it is the engine's action 53, the d-pad down: the bar with explosives, grenade and knife stays on the screen, and letting go takes the grenade (in the last fight, where there are frag and Teslite grenades, again the other kind), as on the PS3. While it is held the mouse wheel up takes the explosives, down the knife. Bound to the mouse wheel it only switches. Held since a menu it does nothing. A `grenadeswitch` line in an older controls.txt is ignored.
 Some actions are ours: 1/2/3 choose by the inventory group of the weapon in hand (data +0x70: 0 primary, 1 secondary) and press "next weapon" until it fits; a heavy weapon takes the primary's place in this game, so 1 and 3 lead to the same slot.
 The wheel steps through a weapon's sights (weapon +0x188 of the list at data +0x1E0). Holding to aim sets the profile's own switch (+0x60) for the call; holding to sprint clears soldier +0x402 on release.
 Crouching is held by the engine while its button is held (measured: the eye drops 0.38 m while C is down and comes back on release). CROUCH TOGGLE (`crouch_toggle 1` in
@@ -171,7 +171,7 @@ Over USB only, read directly (`ps3pad.cpp` the reports and the driver, `ds4.cpp`
 
 ## Prompts
 In the game an icon is looked up by action (0x289410), button (0x289390) or stick (0x289488) on a 1024x512 sheet of HUD pictures. While keyboard and mouse were used last, the lookup returns key caps that stand in the empty part of a copy of that sheet, four times as fine, which the renderer uses instead (`gpu/icons.h`). The grenade tab and the two "turn the controller" pictures are replaced in place.
-**Xbox controllers (16 December 2026).** While an XInput controller was used last (`pad_xbox_prompts`, input.cpp; before any is used: when no PS4 controller is connected), the copy of the sheet carries
+**Xbox controllers (16 December 2026).** While an XInput controller was used last (`pad_prompts`, input.cpp; before any is used: when no PS4 controller is connected), the copy of the sheet carries
 Xbox buttons of our own drawing (gpu/icons.cpp `draw_pad`, in the dark style of the game's caps) over the game's PlayStation pictures, at the same places and sizes, so the game's own lookups find them
 unchanged: the 16 buttons (slots 0..15: triangle, circle, cross, square, L2, R2, L1, R1, START, SELECT, L3, R3, d-pad; Y, B, A, X, LT, RT, LB, RB, MENU, VIEW, LS, RS, the d-pad stays), both sticks,
 the greyed and large L1/R1, the grenade tab and the two "turn the controller" pictures (the left stick with an arrow round it: an Xbox controller turns valves with LB+RB held and the left stick).
@@ -180,8 +180,30 @@ forces one for tests. Checked in pictures: "Press RB to Fire", the RT on the gre
 the keyboard was in use keeps pointing at its key cap, which the Xbox sheet does not carry, until the game lays it out again (seen only when switching in the middle of a hint).
 In menus `<buttonimage name=ok>` becomes `[ENTER]` (0x2D1888). "PRESS START BUTTON" on the title screen is plain text and unchanged: Enter or a click does it. `KZ_ICONS_OUT`, `KZ_CURSOR_OUT` write the pictures to a file.
 
+**Steam Deck (24 December 2026).** With the Deck's own controls (Steam's virtual pad, 28DE:1205; `pad_prompts` = 3) the same sheet carries L1, R1, L2, R2, L3, R3, grey A B X Y and the pictures on the View and Menu buttons. Another controller used on the Deck gets its own. Tests: `KZ_PROMPTS=deck`.
+
+## Gyro aiming (24 December 2026)
+
+PC SETTINGS > CONTROLLER: GYRO AIMING (`gyro_aiming` 0 OFF, 1 WHILE AIMING, 2 ALWAYS) and GYRO SENSITIVITY (`gyro_sensitivity`, 25 to 600 %, 200). OFF until the player chooses, since 24 December 2026 on a Steam Deck too (the user wants every extra off at first; it was WHILE AIMING there).
+- 100 %: the view turns as far as the controller; through the sights times the factor the stick has there (0.4 for the rifle).
+- `runtime/src/gyro.h`: up and down is the turn about the controller's left-right axis, sideways the turn about the world's upright, however the controller is held. Gravity comes from the accelerometer, only its direction. A second of complete rest sets the zero. Turning slower than 0.5 degrees a second fades out.
+- It joins the stick's way in `hand()` (kbm.cpp), so it needs INPUT DELAY REDUCED: turning gyro on sets that, choosing ORIGINAL turns gyro off. While a controller is in use. Since 24 December 2026 also in tanks, exoskeletons and at mounted guns, there always, in WHILE AIMING too, because their guns are always aimed (`ride_tick`, `gyro_turns`); a vehicle turns no faster than its own top speed. Not in menus, at valves.
+- Who feeds it: PS4 and PS5 controllers on Windows (ds4.cpp, with their own calibration), pads with sensors in SDL (linux/src/pads.cpp), the Deck's own (linux/src/steam_hid.cpp). Not the PS3 controller, not Xbox ones.
+- Tests: `tests/pad`; `KZ_GYRO_LOG=1`; `gx/30 gy/10` in `KZ_PAD_LIVE`'s file turns a made-up controller at so many degrees a second to the right and up.
+
 ## Settings
 PC SETTINGS > MOUSE AND KEYBOARD, saved in `userdata/controls.txt` (readable, one `action key` per line). Choosing a key takes it from another action of the same group (on foot or vehicle); Delete leaves an action without a key, Esc cancels.
 
 ## Tests without a window
 `KZ_KBM="12:w~2,15:look/400/0~1"` holds keys from a time on and moves the mouse by counts per second; `KZ_KBM_LIVE=file` takes words from a file: key names, `look/x/y`, `cursor/x/y` (1280x720), `goto/x/y`, `path/x/y/x/y..`, `circle/RADIUS/HZ` (negative: anticlockwise), `face/x/y`, `give/NAME` (a weapon), `quit`. `KZ_KBM_LOG=1` says what happens, `KZ_CAM_LOG=1` logs camera against mouse per frame, `KZ_TEST_UNLOCK=1` opens every mission for that run, `KZ_RAW_TEST=1` logs raw input even without focus. `tests/pad/run.sh` checks circling and the hands.
+
+## Trackpad aiming: taken out for now (24 December 2026)
+
+Built and taken out the same day at the user's wish ("for now, just keep it in mind"). The sources with it and what they need are in `build/snapshots/src-with-trackpad`. Old settings lines (`trackpad_aiming`, `trackpad_sensitivity`) are ignored. The reports of the Deck and of the Steam Controller of 2026 are still read, for the gyro only (`steam_hid.cpp`, `steam_pad.h`).
+
+## Dead zones (24 December 2026)
+
+PC SETTINGS > CONTROLLER, LEFT and RIGHT STICK DEAD ZONE (`left_deadzone`, `right_deadzone` in port_settings.txt): the part of the push that does nothing. The default is the game's own, 29 %, and changes nothing at all.
+
+- The engine has its dead zone inside its curves, so `stick_zone.h` moves the push instead: what lies between the player's dead zone and the full push is spread over what lies between the engine's and the full push, for the length of the push, so diagonals keep their direction. It is done once in input.cpp, behind every way a controller comes in (XInput, DualSense, PS3 pad, SDL on Linux), and so it is the same for every controller, with INPUT DELAY REDUCED and ORIGINAL.
+- Checked: `tests/pad`; in the game at 8 %, 29 % and 40 % for both sticks; `diagonal.py` as before in both delay modes at the default. No real controller was used.

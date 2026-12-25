@@ -1,0 +1,1 @@
+. ./env.sh; . linux/tc.sh; D=build/linux${KZ_PGO_RT:+/rt_$KZ_PGO_RT}; python linux/ninja.py && ninja -f $D/build.ninja -k 0 -j 12 "$@" > build/linux/t/log.txt 2>&1 < /dev/null; echo "errors: $(grep -c 'error:' build/linux/t/log.txt)"; grep -E "error:" build/linux/t/log.txt | cut -c1-230 | sort -u | head -${N:-100}

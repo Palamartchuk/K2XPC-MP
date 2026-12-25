@@ -1,5 +1,8 @@
 // Renderer tests: small scenes sent as RSX command streams, with the resulting guest memory compared to values worked out by hand.
 //   rsx_tests [scenes | programs PACK [LIMIT] | bench | die NAME] [--no-validate]
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 #include "rig.h"
 #include <atomic>
 #include <algorithm>
@@ -155,6 +158,9 @@ static void textures() {
         use_tex(0, { .ea = at, .fmt = 0xA5, .w = 2, .h = 1, .pitch = 64, .filter = 0x02022000 }); same("linear", sampled(0, .5f, .5f), { (32 + 255) / 510.f, (64 + 255) / 510.f, (128 + 255) / 510.f, (16 + 255) / 510.f }, .003f); use_tex(0, { .ea = at, .fmt = 0xA5, .w = 2, .h = 1, .pitch = 64, .wrap = 0x00730303 }); same("gamma", sampled(0, .25f, .5f), { .014444f, .051269f, .215861f, 16 / 255.f }, .0005f); use_tex(0, { .ea = at, .fmt = 0xE5, .w = 2, .h = 1, .pitch = 64 }); same("texel coordinates", sampled(0, .5f, .5f), { 32 / 255.f, 64 / 255.f, 128 / 255.f, 16 / 255.f }); same("texel coordinates", sampled(0, 1.5f, .5f), { 1, 1, 1, 1 });
         st32(g_mem + at, 0x80402010); backend_tick(RSX_NEW_COMMANDS); use_tex(0, { .ea = at, .fmt = 0xA5, .w = 2, .h = 1, .pitch = 64, .remap = 0xAA93, .wrap = 0x00730303 }); same("gamma after the remap: R, G, B, A bytes", sampled(0, .25f, .5f), { .215861f, .051269f, .014444f, 16 / 255.f }, .0005f); use_tex(0, { .ea = at, .fmt = 0xA5, .w = 2, .h = 1, .pitch = 64, .remap = 0xAA93 }); same("the same without gamma", sampled(0, .25f, .5f), { 128 / 255.f, 64 / 255.f, 32 / 255.f, 16 / 255.f });
         st32(g_mem + at, 0xFF00FF00); backend_tick(RSX_NEW_COMMANDS); use_tex(0, { .ea = at, .fmt = 0xA5, .w = 2, .h = 1, .pitch = 64 }); same("texture rewritten by the guest", sampled(0, .25f, .5f), { 0, 1, 0, 1 }); at += 4096; }
+    { // larger than what is compared at every look (texture.cpp): its pages are protected, and the write is noticed by its fault
+        at = (at + 4095) & ~4095u; for (u32 i = 0; i < 64 * 64; i++) st32(g_mem + at + i * 4, 0xFFFF0000); use_tex(0, { .ea = at, .fmt = 0xA5, .w = 64, .h = 64, .pitch = 256 }); same("large texture", sampled(0, .5f, .9f), { 1, 0, 0, 1 }); const u64 before = stat_write_faults;
+        for (u32 i = 0; i < 64 * 64; i++) st32(g_mem + at + i * 4, 0xFF0000FF); backend_tick(RSX_NEW_COMMANDS); use_tex(0, { .ea = at, .fmt = 0xA5, .w = 64, .h = 64, .pitch = 256 }); same("large texture rewritten by the guest", sampled(0, .5f, .9f), { 0, 0, 1, 1 }); check(stat_write_faults > before, "the write to a protected page was a fault"); at += 65536; }
     { // depth comparison
         guest_write(at, 64); st32(g_mem + at, 0x80000000); static const struct { u32 f; float lo, hi; } fs[] = { { 0, 0, 0 }, { 1, 0, 1 }, { 3, 0, 1 }, { 4, 1, 0 }, { 6, 1, 0 }, { 7, 1, 1 } }; for (auto& f : fs) { use_tex(0, { .ea = at, .fmt = 0xB0, .w = 1, .h = 1, .pitch = 64, .wrap = 0x00030303 | f.f << 28 }); float a = sampled(0, .5f, .5f, .25f)[0], b = sampled(0, .5f, .5f, .75f)[0]; check(a == f.lo && b == f.hi, "depth comparison %u: %g below, %g above", f.f, a, b); } at += 4096; }
 }
@@ -282,5 +288,9 @@ int main(int argc, char** argv) {
     if (mode == "bench") { bench(); vk_shutdown(); return 0; }
     static const std::pair<const char*, void (*)()> all[] = { { "clears", clears }, { "depth bytes", depth_bytes }, { "interpolation", interpolation }, { "vertex formats", vertex_formats }, { "bad addresses", bad_addresses }, { "primitives", primitives }, { "blending", blending }, { "stencil", stencil }, { "depth state", depth_state }, { "textures", textures }, { "constants", constants }, { "operand limits", operand_limits }, { "targets", targets_ }, { "antialiasing", antialiasing }, { "surfaces", surfaces }, { "shared memory", shared_memory }, { "transfers", transfers } };
     for (auto [n, f] : all) { scene = n; u32 c = checks, b = failures; reset_state(); f(); printf("%-16s %3u checks, %u failed\n", n, checks - c, failures - b); }
-    backend_wait(); vk_shutdown(); printf("%u checks, %u failures, %u validation errors\n", checks, failures, vk_errors.load()); return failures || vk_errors ? 1 : 0;
+    backend_wait(); vk_shutdown(); printf("%u checks, %u failures, %u validation errors\n", checks, failures, vk_errors.load());
+#ifndef _WIN32
+    fflush(nullptr); _exit(failures || vk_errors ? 1 : 0); // glibc would wait for ever for the threads that still sleep (see main.cpp)
+#endif
+    return failures || vk_errors ? 1 : 0;
 }

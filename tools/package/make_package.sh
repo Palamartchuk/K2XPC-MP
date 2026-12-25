@@ -96,7 +96,7 @@ K2XPC downloads it, installs it, starts again and shows "what changed.txt". Your
 the question off, add the line  update_check 0  to k2xpc.cfg. CHECK FOR UPDATES at the top asks at any time.
 
 LANGUAGE is in the main menu under PC SETTINGS: 16 languages; French, Italian, German, Spanish, Polish and Russian also have voices.
-Settings are in the game: PC SETTINGS in the main menu, and GRAPHICS, POST PROCESSING, MOUSE AND KEYBOARD and CONTROLLER under
+Settings are in the game: PC SETTINGS in the main menu, and PC DISPLAY, GRAPHICS, MOUSE AND KEYBOARD, CONTROLLER and CHEATS under
 OPTIONS in the pause menu. Saves and the logs are in the userdata folder (SAVES in the launcher opens it):
 k2xpc.log is the latest run, k2xpc.1.log to k2xpc.4.log the four before it.
 Something looks wrong (colours, flicker, missing things)? Press F9 while you see it. The game stands still for a few seconds and writes a

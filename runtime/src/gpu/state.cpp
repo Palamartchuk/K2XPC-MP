@@ -81,7 +81,7 @@ static bool mirror(u32 ea, u32 size) { // false: the range changes too often or 
 }
 
 // ---- render passes
-struct Targets { Surface* color[4]{}; Surface* depth = nullptr; VkFormat fmt[4]{}; u32 w = 0, h = 0, samples = 1, ss = 1, pw = 0, ph = 0, own = 0; u32 up_x(u32 v) const { return own ? v * ss * own : res_x.up(v * ss); } u32 up_y(u32 v) const { return own ? v * ss * own : res_y.up(v * ss); } float factor() const { return (res_factor() < 1 && own ? (float)own : res_factor()) * ss; } /* of lines, points and slopes */ bool writes_depth = true, read_only = false; }; // slots follow the fragment outputs; pw x ph: size of the pass in pixels of the images
+struct Targets { Surface* color[4]{}; Surface* depth = nullptr; VkFormat fmt[4]{}; u32 w = 0, h = 0, samples = 1, ss = 1, pw = 0, ph = 0, own = 0; u32 up_x(u32 v) const { return own ? v * ss * own : res_x.up(v * ss); } u32 up_y(u32 v) const { return own ? v * ss * own : res_y.up(v * ss); } float factor() const { return (own && (res_factor() < 1 || (depth && depth->map)) ? (float)own : res_factor()) * ss; } /* of lines, points and slopes */ bool writes_depth = true, read_only = false; }; // slots follow the fragment outputs; pw x ph: size of the pass in pixels of the images
 // ss = 2: a surface with four samples per pixel is drawn as a surface of twice the size with one sample. Its texels are the same, samples being
 // neighbouring texels, and the engine switches between both views of one buffer for every few particles. Shading runs per sample, with the mip level of a pixel.
 static Targets pass; static bool in_pass; static TargetKey pass_key; static u32 surfaces_at_pass; static int query = -1; static bool counting;
@@ -137,7 +137,8 @@ static Targets targets(u32 color_slots, bool depth) { // color_slots: outputs th
     if (type != 1 && type != 2) kz_fatal(nullptr, "gpu: surface type %u (RT_FORMAT %08X)", type, f);
     u8 ax = aa == 0 ? 1 : 2, ay = aa >= 4 ? 2 : 1; if (aa != 0 && (aa < 3 || aa > 5)) kz_fatal(nullptr, "gpu: antialiasing mode %u (RT_FORMAT %08X)", aa, f); t.samples = ax * ay; bool swz = type == 2; if (swz) { t.w = 1u << (f >> 16 & 255); t.h = 1u << (f >> 24); }
     if (t.samples == 4 && !swz && (R(AA_CONTROL) >> 16 & 15) == 15 && !(R(AA_CONTROL) & 0x110)) { t.ss = 2; t.samples = ax = ay = 1; }
-    if (res_apart(t.w)) t.own = 1; if ((post_scale > 1 || res_factor() < 1) && !aa && !swz && !depth && R(RT_ENABLE) == 1) if (const SurfaceFormat sf = surface_format(f & 31); sf.bpp == 4 && post_input(dma_ea(R(DMA_COLOR_A), R(OFFSET_A), "colour surface"), t.w, t.h, 4)) t.own = post_scale;
+    if (res_apart(t.w)) t.own = 1; const bool map = depth && !color_slots && !aa && shadow_map(f >> 5 & 7, t.w); if (map && shadow_scale) t.own = shadow_scale; // SHADOW QUALITY
+    if ((post_scale > 1 || res_factor() < 1) && !aa && !swz && !depth && R(RT_ENABLE) == 1) if (const SurfaceFormat sf = surface_format(f & 31); sf.bpp == 4 && post_input(dma_ea(R(DMA_COLOR_A), R(OFFSET_A), "colour surface"), t.w, t.h, 4)) t.own = post_scale;
     t.pw = t.up_x(t.w); t.ph = t.up_y(t.h); const u32 sw = t.w * t.ss, sh = t.h * t.ss;
     static const u32 src[4][3] = { { DMA_COLOR_A, OFFSET_A, PITCH_A }, { DMA_COLOR_B, OFFSET_B, PITCH_B }, { DMA_COLOR_C, OFFSET_C, PITCH_C }, { DMA_COLOR_D, OFFSET_D, PITCH_D } };
     u32 en = R(RT_ENABLE); int n = en == 0 ? 0 : en == 1 || en == 2 ? 1 : en == 0x13 ? 2 : en == 0x17 ? 3 : en == 0x1F ? 4 : -1; if (n < 0) kz_fatal(nullptr, "gpu: colour target selection %X", en);
@@ -149,7 +150,7 @@ static Targets targets(u32 color_slots, bool depth) { // color_slots: outputs th
     if (depth) {
         u32 zf = f >> 5 & 7; if (zf != 1 && zf != 2) kz_fatal(nullptr, "gpu: depth surface format %u (RT_FORMAT %08X)", zf, f); u8 bpp = zf == 1 ? 2 : 4; u32 ea = dma_ea(R(DMA_ZETA), R(OFFSET_ZETA), "depth surface"), pitch = swz ? sw * ax * bpp : R(PITCH_ZETA);
         if (pitch < sw * ax * bpp) kz_fatal(nullptr, "gpu: depth surface %08X: pitch %u is too small for %u pixels", ea, pitch, t.w);
-        t.depth = surface_get({ ea, pitch, sw, sh, ax, ay, bpp, (u8)zf, swz, zf == 1 ? vk.depth16 : vk.depth24 });
+        t.depth = surface_get({ ea, pitch, sw, sh, ax, ay, bpp, (u8)zf, swz, zf == 1 ? vk.depth16 : vk.depth24, map });
     }
     return t;
 }
@@ -283,6 +284,7 @@ static void bind_texture(u32 n, const Targets& t, Surface* const* bound, u32 nb,
     const bool bytes = from && from->zfmt == 2 && !direct && !f->depth && (remap & 0xFFFF) == 0xAA93; if (bytes) i = surface_ordered(from, i, stencil); // RX 580
     u32 sel[4], from_ch[4] = { f->a, f->r, f->g, f->b }; for (int c = 0; c < 4; c++) { u32 how = remap >> (8 + 2 * c) & 3; sel[c] = how == 0 ? SW_0 : how == 1 ? SW_1 : from_ch[d.order ? c : remap >> (2 * c) & 3]; } // order A, R, G, B
     if (direct) u.kind |= from->zfmt ? TK_MSD : TK_MS;
+    if (extern bool trace; trace && from && from->samples() > 1 && !direct) kz_log("trace: unit %u reads surface %08X through a copy: %ux%u format %02X remap %04X kind %u filter %u %u gamma %u stencil %d, into %ux%u, bound %d", n, from->ea, d.w, d.h, d.fmt, remap & 0xFFFF, u.kind, mn, mg, gamma, stencil, t.w, t.h, [&] { for (u32 b = 0; b < nb; b++) if (bound[b] == from) return 1; return 0; }());
     u.image = i; VkImageViewType vt = d.cube ? VK_IMAGE_VIEW_TYPE_CUBE : d.dim == 3 ? VK_IMAGE_VIEW_TYPE_3D : VK_IMAGE_VIEW_TYPE_2D;
     if (d.dim == 3 && i->d == 1) kz_fatal(nullptr, "gpu: texture unit %u: volume texture of depth 1", n);
     if (direct && from->zfmt) u.bind = { image_view(i, vt, i->fmt, VK_IMAGE_ASPECT_DEPTH_BIT, SW_ID, 0, 1), sampler_get(sk), image_layout(i, VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_STENCIL_ATTACHMENT_OPTIMAL), i->uid };
@@ -733,19 +735,20 @@ void backend_tick(int why) {
 static double us_per_draw() { return timed_draws ? draw_cycles / (double)timed_draws * ((gcm_time_ns() - ns0) / 1e3) / (double)(__rdtsc() - tsc0) : 0; }
 static u64 last_flip_ns, flip_count; static u32 shot_every; static std::string shot_dir = "build/shots"; std::string kz_shot_now; /* file for the next frame */ bool kz_shot_more = false; /* with it the surfaces and a check of the textures */ // KZ_SHOT=n: every nth frame goes to KZ_SHOT_DIR
 static void set_size(u32 w, u32 h); static bool size_differs(); void backend_size(u32 w, u32 h); static void follow_options(bool first = false);
-void flip_hidden(); // pause_screen.cpp
+void flip_hidden(); /* pause_screen.cpp */ void saturation_present(Present& p); // saturation.cpp
 bool conv_log(); void conv_report(u64 frames); // texture.cpp
 void backend_flip(u32 offset, u32 pitch, u32 w, u32 h) {
     u32 ea = LOCAL_EA + offset; pass_end(); Image* i = nullptr; bool drawn = false; flip_count++; extern u64 stat_flips; stat_flips = flip_count;
     if (Surface* s = surface_find(ea, pitch * (h - 1) + w * 4); s && s->samples() == 1 && !s->zfmt && s->pitch == pitch && s->bpp == 4) { surface_prepare(s, false); i = s->native; drawn = true; }
     else { TexDesc d; d.ea = ea; d.pitch = pitch; d.w = (u16)w; d.h = (u16)h; d.fmt = 0x85; d.linear = 1; i = texture_get(d); }
     if (!kz_shot_now.empty()) { image_to_bmp(i, kz_shot_now.c_str()); if (kz_shot_more) { const std::string b = kz_shot_now.substr(0, kz_shot_now.rfind('.')); surfaces_to_files(b); textures_check(b + "_textures.bin"); } kz_shot_now.clear(); }
+    if (shot_live) image_to_bmp(i, (shot_dir + "/live_" + std::to_string(shot_live.exchange(0)) + ".bmp").c_str());
     if (shot_every && flip_count % shot_every == 0) { char n[32]; snprintf(n, sizeof n, "/%06llu.bmp", flip_count); image_to_bmp(i, (shot_dir + n).c_str()); }
     { // tests: KZ_SHOT_FROM / KZ_SHOT_TO (seconds since the first frame): every frame in that window
         static const double from = getenv("KZ_SHOT_FROM") ? atof(getenv("KZ_SHOT_FROM")) : -1, to = getenv("KZ_SHOT_TO") ? atof(getenv("KZ_SHOT_TO")) : -1; static const u64 t0 = gcm_time_ns();
         if (from >= 0) if (const double t = (gcm_time_ns() - t0) / 1e9; t >= from && t <= to) { char n[40]; snprintf(n, sizeof n, "/w%06llu.bmp", flip_count); image_to_bmp(i, (shot_dir + n).c_str()); }
     }
-    image_use(i, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, false); cur->present.src = i; cur->present.rect = { { 0, 0 }, { std::min(drawn ? res_x.up(w) : w, i->w), std::min(drawn ? res_y.up(h) : h, i->h) } }; shown_image = i; shown_rect = cur->present.rect; flip_hidden(); counter_present(cur->present); trophies_present(cur->present); if (conv_log() && flip_count % 600 == 0) conv_report(600);
+    image_use(i, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, false); cur->present.src = i; cur->present.rect = { { 0, 0 }, { std::min(drawn ? res_x.up(w) : w, i->w), std::min(drawn ? res_y.up(h) : h, i->h) } }; shown_image = i; shown_rect = cur->present.rect; flip_hidden(); saturation_present(cur->present); counter_present(cur->present); trophies_present(cur->present); if (conv_log() && flip_count % 600 == 0) conv_report(600);
     static u64 earlier[2]; u64 id = cur->id; batch_submit(); if (earlier[0] > batch_finished()) batch_wait(earlier[0]); earlier[0] = earlier[1]; earlier[1] = id; // at most two frames ahead of the display
     textures_trim(); total_draws += frame_stats.draws; u64 now = gcm_time_ns(); static u64 since, frames; frames++;
     if (now - since > 1000000000ull) { char t[160]; snprintf(t, sizeof t, "Killzone 2 - %.1f fps, %u draws, %u passes, %u batches%s", since ? frames * 1e9 / (now - since) : 0.0, frame_stats.draws, frame_stats.passes, frame_stats.batches, pipeline_pending() ? ", compiling" : ""); set_window_title(t); since = now; frames = 0; }
@@ -772,21 +775,21 @@ static void set_size(u32 w, u32 h) { // w 0: 16:9
     if (!w) w = (h * 16 / 9 + 1) & ~1u; if (h < 360 || h > 4320 || w < 640 || w > 16384) kz_fatal(nullptr, "gpu: internal resolution %ux%u", w, h); const u32 a = std::gcd(w, 1280u), b = std::gcd(h, 720u); res_x = { w / a, 1280 / a }; res_y = { h / b, 720 / b }; }
 static bool size_is(u32 w, u32 h) { return (u64)w * res_x.den == 1280ull * res_x.num && (u64)h * res_y.den == 720ull * res_y.num; } static bool size_differs() { const PortSettings p = port_settings(); return !size_is(p.width, p.height); }
 void backend_size(u32 w, u32 h) { if (size_is(w, h)) return; surfaces_reset(); set_size(w, h); kz_log("gpu: internal resolution is now %ux%u", res_x.up(1280), res_y.up(720)); }
-// MSAA, POST RESOLUTION and the effects that are off, from the settings (or for tests from KZ_MSAA = 0 original, 1 off, 2, 4, 8; KZ_POST_HEIGHT = 0, 720, 1080, 1440, 2160; KZ_FX_OFF = bits, gpu/post.h).
-struct Options { u32 n, resolve, scale, off; bool operator==(const Options&) const = default; };
+// MSAA, POST RESOLUTION and the effects that are off, from the settings (or for tests from KZ_MSAA = 0 original, 1 off, 2, 4, 8; KZ_POST_HEIGHT = 0, 720, 1080, 1440, 2160; KZ_FX_OFF = bits, gpu/post.h; KZ_SHADOWS = 0, 1024, 2048 ..).
+struct Options { u32 n, resolve, scale, off, shadow = 0; bool operator==(const Options&) const = default; };
 static Options wanted_options() {
-    static const auto env = [](const char* n) { const char* e = getenv(n); return e ? atoi(e) : -1; }; static const int em = env("KZ_MSAA"), ep = env("KZ_POST_HEIGHT"), ef = env("KZ_FX_OFF"); const PortSettings p = follow_settings ? port_settings() : PortSettings{};
-    const u32 m = em >= 0 ? em : p.msaa, ph = ep >= 0 ? ep : p.post_height, height = res_y.up(720); Options o{ 2, m == 0 ? 0u : m == 1 ? 2u : 1u, 1, ef >= 0 ? (u32)ef : p.fx_off };
+    static const auto env = [](const char* n) { const char* e = getenv(n); return e ? atoi(e) : -1; }; static const int em = env("KZ_MSAA"), ep = env("KZ_POST_HEIGHT"), ef = env("KZ_FX_OFF"), es = env("KZ_SHADOWS"); const PortSettings p = follow_settings ? port_settings() : PortSettings{};
+    const u32 m = em >= 0 ? em : p.msaa, ph = ep >= 0 ? ep : p.post_height, height = res_y.up(720); Options o{ 2, m == 0 ? 0u : m == 1 ? 2u : 1u, 1, ef >= 0 ? (u32)ef : p.fx_off }; o.shadow = (es >= 0 ? es : p.shadows) / 1024;
     const VkPhysicalDeviceLimits& l = vk.props.limits; const u32 can = l.framebufferColorSampleCounts & l.framebufferDepthSampleCounts & l.framebufferStencilSampleCounts & l.sampledImageColorSampleCounts & l.sampledImageDepthSampleCounts & l.sampledImageStencilSampleCounts;
     for (u32 n = m; n > 2; n /= 2) if (can & n && vk.feat.sampleRateShading) { o.n = n; break; }
     o.n = m == 1 ? 1 : depth_safe(o.n);
     if (ph) o.scale = std::max(1u, std::min(ph, height) / 360); else if (res_shape() != 1) o.scale = 2; /* ORIGINAL: with another shape than 16:9 the console's pictures are too coarse to keep a glow round (docs/POST.md) */ return o; // never larger than the picture itself
 }
-static Options now_options() { return { ms_n, ms_resolve, post_scale, post_off }; }
+static Options now_options() { return { ms_n, ms_resolve, post_scale, post_off, shadow_scale }; }
 static bool options_differ() { return !(wanted_options() == now_options()); }
 static void follow_options(bool first) {
-    const Options o = wanted_options(), w = now_options(); if (o == w) return; if (!first && (o.n != w.n || o.scale != w.scale)) surfaces_reset(); ms_n = o.n; ms_resolve = o.resolve; post_scale = o.scale; post_off = o.off; surface_epoch++;
-    kz_log("gpu: %u samples%s, post effects at %ux%u%s", ms_n, ms_resolve == 0 ? " with the console's filter" : ms_resolve == 2 ? ", one of them shown" : "", 640 * post_scale, 360 * post_scale, post_off ? ", some off" : ""); pipelines_for(ms_n, ms_resolve);
+    const Options o = wanted_options(), w = now_options(); if (o == w) return; if (!first && (o.n != w.n || o.scale != w.scale || o.shadow != w.shadow)) surfaces_reset(); shadow_scale = o.shadow; ms_n = o.n; ms_resolve = o.resolve; post_scale = o.scale; post_off = o.off; surface_epoch++;
+    kz_log("gpu: %u samples%s, post effects at %ux%u%s, shadow maps %s", ms_n, ms_resolve == 0 ? " with the console's filter" : ms_resolve == 2 ? ", one of them shown" : "", 640 * post_scale, 360 * post_scale, post_off ? ", some off" : "", shadow_scale ? (std::to_string(1024 * shadow_scale) + " wide").c_str() : "as the picture"); pipelines_for(ms_n, ms_resolve);
 }
 void backend_start(const VulkanOptions& o) {
     tsc0 = __rdtsc(); ns0 = gcm_time_ns(); set_defaults(); set_size(o.width, o.height); batch_closing = closing; InitOptions io; io.window = o.window; io.validate = o.validate; vk_init(io); if (o.load_programs) { const char* p = getenv("KZ_PROGRAMS"); programs_load(p ? p : "gamedata/shaders/programs.bin"); }

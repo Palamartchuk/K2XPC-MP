@@ -12,8 +12,8 @@
 
 enum : u32 { E_ALREADY = 0x80310701, E_NOTINIT = 0x80310703, E_PARAM = 0x80310704, E_FULL = 0x80310705, E_RUNNING = 0x80310706, E_NOTOPEN = 0x80310707, E_NOTRUN = 0x80310708, E_QUEUE = 0x8031070D, E_TAG = 0x8031070F };
 static constexpr int PORTS = 8, HISTORY = 256;
-struct Port { bool open = false, run = false; u32 ch = 0, blocks = 0, data = 0, index = 0, room = 0; u64 tick = 0; float level = 1, now = 1; u64 stamp[HISTORY]; double power[BUS]; };
-static std::mutex lock; static Port ports[PORTS]; static std::vector<u64> queues; static bool on = false;
+struct SoundPort { bool open = false, run = false; u32 ch = 0, blocks = 0, data = 0, index = 0, room = 0; u64 tick = 0; float level = 1, now = 1; u64 stamp[HISTORY]; double power[BUS]; };
+static std::mutex lock; static SoundPort ports[PORTS]; static std::vector<u64> queues; static bool on = false;
 static u32 cfg_ch, cfg_enc, cfg_mix; static int offered;                // offered: channels last reported to the game
 
 std::atomic<bool> audio_hush; // movie_pause.cpp: while set, everything runs but nothing is heard (a skipped film until it closes)
@@ -46,16 +46,16 @@ HLE(cellAudioPortOpen) { // ({u64 channels, u64 blocks, u64 attributes, f32 leve
     if ((ch != 2 && ch != 8) || (bl != 8 && bl != 16 && bl != 32)) RET(E_PARAM); if (at & ~0x1011ull) kz_fatal(&ctx, "audio port attributes %llX", at); // 1 the headset (heard on the one output), 0x10 system music, 0x1000 level given
     std::lock_guard g(lock); if (!on) RET(E_NOTINIT);
     for (int i = 0; i < PORTS; i++) {
-        Port& p = ports[i]; if (p.open) continue; u32 need = (u32)(ch * bl * BLOCK * 4);
+        SoundPort& p = ports[i]; if (p.open) continue; u32 need = (u32)(ch * bl * BLOCK * 4);
         if (!p.index) p.index = svc_alloc(16, 16); if (p.room < need) { p.data = svc_alloc(need, 0x10000); p.room = need; } memset(P(p.data), 0, need); st64(P(p.index), 0);
         p.open = true; p.run = false; p.ch = (u32)ch; p.blocks = (u32)bl; p.tick = 0; p.level = p.now = at & 0x1000 ? lv : 1; for (double& d : p.power) d = 0;
         st32(P(A(1)), i); kz_log("audio port %d: %llu channels, %llu blocks, attributes %llX", i, ch, bl, at); RET(OK);
     }
     RET(E_FULL);
 }
-#define PORT Port* p; std::lock_guard g(lock); if (!on) RET(E_NOTINIT); if (A32(0) >= PORTS) RET(E_PARAM); p = &ports[A32(0)]; if (!p->open) RET(E_NOTOPEN)
+#define PORT SoundPort* p; std::lock_guard g(lock); if (!on) RET(E_NOTINIT); if (A32(0) >= PORTS) RET(E_PARAM); p = &ports[A32(0)]; if (!p->open) RET(E_NOTOPEN)
 HLE(cellAudioGetPortConfig) { // {u32 index address, u32 status, u64 channels, u64 blocks, u32 bytes, u32 data address}
-    u32 o = A32(1); if (!o) RET(E_PARAM); std::lock_guard g(lock); if (!on) RET(E_NOTINIT); if (A32(0) >= PORTS) RET(E_PARAM); Port& p = ports[A32(0)]; memset(P(o), 0, 32);
+    u32 o = A32(1); if (!o) RET(E_PARAM); std::lock_guard g(lock); if (!on) RET(E_NOTINIT); if (A32(0) >= PORTS) RET(E_PARAM); SoundPort& p = ports[A32(0)]; memset(P(o), 0, 32);
     if (!p.open) { st32(P(o + 4), 0x1010); RET(OK); } // closed
     st32(P(o), p.index); st32(P(o + 4), p.run ? 2 : 1); st64(P(o + 8), p.ch); st64(P(o + 16), p.blocks); st32(P(o + 24), p.ch * p.blocks * BLOCK * 4); st32(P(o + 28), p.data); RET(OK);
 }

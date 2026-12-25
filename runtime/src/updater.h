@@ -5,6 +5,7 @@
 #include <mutex>
 #include <string>
 
+constexpr bool kFork = true; // K2XPC-MP: the releases looked for are the original's, without online play, so this version neither looks for them nor installs them
 enum class UpdateState { idle, checking, newest, available, unknown, downloading, checking_file, unpacking, installing, done, failed };
 struct Updater {
     std::atomic<UpdateState> state{ UpdateState::idle }; std::atomic<uint64_t> got{ 0 }, size{ 0 }; std::atomic<bool> cancel{ false };

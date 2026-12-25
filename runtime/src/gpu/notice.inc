@@ -20,7 +20,7 @@ static bool paint_notice(const std::string& s, float u, Picture& out) {
     if (FAILED(rt->EndDraw())) return false; out.w = w; out.h = h; out.px.resize((size_t)w * h * 4); WICRect r{ 0, 0, (INT)w, (INT)h }; return SUCCEEDED(bm->CopyPixels(&r, w * 4, (UINT)out.px.size(), out.px.data()));
 }
 #else
-static bool paint_notice(const std::string&, float, Picture&) { return false; } // online play is only on Windows
+static bool paint_notice(const std::string&, float, Picture&) { return false; } // online play is only on Windows (linux/src/online_off.cpp)
 #endif
 void notice_online(const char* text) {
     static std::atomic<u64> last{ 0 }; const u64 t = GetTickCount64(); if (last && t - last < 6000) return; last = t;

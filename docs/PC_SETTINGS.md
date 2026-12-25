@@ -1,4 +1,4 @@
-# PC SETTINGS in the main menu; GRAPHICS, POST PROCESSING, MOUSE AND KEYBOARD and CONTROLLER in the pause menu's OPTIONS
+# PC SETTINGS in the main menu; PC DISPLAY, GRAPHICS, MOUSE AND KEYBOARD, CONTROLLER and CHEATS in the pause menu's OPTIONS
 Code: `runtime/src/port_menu.cpp` (menu), `port_settings.cpp` (values), `gcm.cpp` and `display_sync.cpp` (frame rate), `gpu/state.cpp` `backend_height` (resolution).
 
 ## The menu
@@ -16,15 +16,26 @@ when the engine opens the archive, `port_menu_overlay` unpacks the 19 packages, 
 
 Scripts talk to the port through `ceTrace`, which does nothing in the retail game.
 
-**The graphics page** has one row per entry of `settings` in `port_settings.cpp`, in the style of the game's own button mapping (`ArrowedListbox`): `< 1920X1080 >`. Each value is a list with a single entry whose caption the port changes; left and right never reach the list but
+**The pages DISPLAY and GRAPHICS** (`listPortDisplay`, `listPortGraphics`; in the pause menus the first is called PC DISPLAY, since the game has a DISPLAY of its own) have one row per entry of `settings` in `port_settings.cpp`, in the style of the game's own button mapping (`ArrowedListbox`): `< 1920X1080 >`. Each value is a list with a single entry whose caption the port changes; left and right never reach the list but
 `kbm_menu_side`, which also repeats them while they are held. `PORTD`: was left or right pressed, `PORTG2`: move row 2 that way, `PORTT2`: its text, `PORTR`: the angles of the console again. This dialect of Lua ignores new globals, so the page asks `IsVisible()` of its list instead of keeping a flag.
 The controls page (INPUT.md) uses `PORTK5` (row 5 pressed), `PORTV5` (its value as text), `PORTC` (did a value change), `PORTS0.2` and `PORTs` (mouse sensitivity), `PORTW0.2` and `PORTw` (vehicle sensitivity, the second slider; the action rows are numbered after both). Its rows come from `kbm_row_label`.
 
-**The controller page** (CONTROLLER) is another list of the same kind, `listPortPad`, with the rows from `GFX_PAD` on (VIBRATION, INPUT DELAY), and **POST PROCESSING** one more, `listPortPost`, from `GFX_POST` on; `GD` sends
+**The controller page** (CONTROLLER) is another list of the same kind, `listPortPad`, with the rows from `GFX_PAD` on (VIBRATION, INPUT DELAY). DISPLAY has the rows before `GFX_QUALITY`, GRAPHICS those from there to `GFX_PAD`; `GD` sends
 their numbers counted over all lists. The pause menu's OPTIONS had places for six entries (`item0` to `item5`, tags 10 to 15); ours add a seventh, `item6`. An entry without a place stops the page's script.
 
-## MSAA and POST PROCESSING
-MSAA (GRAPHICS, below RESOLUTION): ORIGINAL (the console's two samples with its filter), OFF (one sample, since 22 December 2026), 2X, 4X, 8X (RENDERER.md). OFF is not faster. AMD cards that misread multisampled depth (RX 6600, RX 6800 XT and their relatives) show OFF and pass over the values that would bring the lines back. POST PROCESSING: RESOLUTION (ORIGINAL 640x360, up to the size of the picture), and MOTION BLUR,
+## SHADOW QUALITY and LEVEL OF DETAIL
+**SHADOW QUALITY** (`shadows` in port_settings.txt): AUTO (0: the maps grow with the picture, as always; the default), 1024 (ORIGINAL), 2048, 3072, 4096. RENDERER.md, "Shadow maps of their own size".
+**LEVEL OF DETAIL** (`lod`): 50 to 300 % on a slider, 100 % is the console's. The distances at which scenery changes to a simpler version, or ends, are that much longer or shorter (`detail_view` in `spurs.cpp`). Soldiers do not go by it: at 1 %
+in a test all of them were still drawn. The slider is the game's own (`_SliderMedium`), `GFX_SLIDER_WIDTH` in `kbm.h` tells the mouse which one it is; left and right move it by a step and stop at the ends. `PORTl`: where it stands.
+Tests: `KZ_SET_LIVE=FILE` (not in the package's exe) applies lines like `lod 50` put into FILE at once and saves nothing; `tools/bench/options.py` measures several settings in one run with it.
+
+## SATURATION (24 December 2026)
+On DISPLAY, below FPS COUNTER (`saturation`): 0 to 200 % on a slider in steps of 5; 100 % (ORIGINAL) is the game's own picture and the default. It works at once on everything the game shows, menus, films and loading screens too; the FPS counter and trophy pop-ups are drawn on top, unchanged.
+At 100 % the frame is copied to the screen exactly as before, no extra work. At any other value `gpu/saturation.cpp` lets it be drawn with `glsl/saturation.frag` in the place of that copy: the brightness (BT.709) stays, the distance from grey is multiplied; a colour the screen cannot show is taken only as far as it goes, so hue and brightness do not change.
+A second slider in the list has the next width (`GFX_SLIDER_WIDTH` + its place in `gfx_slider_row`), by which the mouse knows it; `PORTl<row>`: where it stands. Tests: `KZ_SATURATION=n`; `tools/bench/saturation.py` compares pictures of a real window (`KZ_SHOT` pictures are taken before the effect and do not show it).
+
+## MSAA and the post effects
+MSAA (GRAPHICS): ORIGINAL (the console's two samples with its filter), OFF (one sample, since 22 December 2026), 2X, 4X, 8X (RENDERER.md). OFF is not faster. AMD cards that misread multisampled depth (RX 6600, RX 6800 XT and their relatives) show OFF and pass over the values that would bring the lines back. POST EFFECTS RESOLUTION (ORIGINAL 640x360, up to the size of the picture), and MOTION BLUR,
 DEPTH OF FIELD, BLOOM, LENS REFLECTIONS, FILM GRAIN, COLOR GRADING, VIGNETTE, each ON or OFF (POST.md). All of them take effect at once, also in the pause menu. ORIGINAL and ON are what the game does.
 **First launch** (no `port_settings.txt`): 1920x1080, FRAME RATE MONITOR (the monitor's refresh), CUTSCENE FRAME RATE UNLOCKED (cut scenes at that rate too; since 19 December 2026, when their crash was fixed), post effects at 1920x1080 (never more than the resolution), MSAA ORIGINAL, every effect ON, BORDERLESS. Settings missing from an older file take these too.
 
@@ -45,6 +56,33 @@ window and the chosen kind for that run only. `KZ_FULLSCREEN=1` (older start scr
 ## Vibration
 VIBRATION (CONTROLLER): OFF keeps the motors of PS4 and XInput controllers still (`cellPadSetActDirect` sends zeros; the game is told it worked), stops them at once when switched off, and the
 system setting the game can ask for (0x0156) says off.
+
+## CHEATS
+`listPortCheats`, rows from `GFX_CHEATS` on (cheats.cpp). In the pause menus it is the eighth entry of OPTIONS and stops before `GFX_LEVELS`: what is unlocked is only chosen in the main menu. No new hook, so nobody rebuilds the game code: four functions the game calls through tables only get ours in front (`cheats_init`, which first looks whether they are what they should be). Most of it is the engine's own, left over from its makers' tests.
+
+| Row | How |
+|---|---|
+| INFINITE AMMO | Every tick the engine tells each gun the player carries whether ammunition is endless (253E18 to 19B5B0). The counter shows the infinity sign by itself. NO RELOADING also keeps the magazine full. The reserve is kept as it was: the engine would make it two magazines, or add up what is left in a flamethrower |
+| INFINITE GRENADES | The same question at the function for what is thrown or placed (A9AC14) |
+| GOD MODE | Profile +54 = 1, "cannot die", also in a vehicle; what a hit takes is given back in the same tick, so blood, shaking and sounds stay. 2 would be "hits do nothing". Who falls 40 m for more than 3 s has left the level and may die. The field is part of the save: `cheats_clean` writes it as 0 |
+| CROSSHAIR ON ELITE | 29A768 draws the crosshair; a weapon's resource has HideOnHighDifficulty (+25), which says no while it runs. DISPLAY CROSSHAIR still turns it off |
+| UNLOCK ALL LEVELS | 84040, "is everything unlocked", says yes |
+| UNLOCK ELITE DIFFICULTY | `campaigndifficultyselect.jsp` asked the same question; it now asks `PORTY`, so that levels and Elite are separate |
+
+**Two campaigns.** With either UNLOCK on, saves go to `<name>-CHEATS` (`cheats_save_dir`), which begins as a copy of the player's. The switch happens in the main menu once the game is not saving (`PORTA`, polled by the page): the campaign part of PROFILE.DAT (B98 to 5B0D and bit 0 of 5B0E) is read from the other folder, settings stay, CONTINUE is looked up again (`MC()`), and the game saves. With both off the player's own campaign is back, byte for byte; the other one is kept for the next time. Without a save of one's own yet, the campaign is how the profile was before the first save was read. A save that does not fit is left alone and named in the log.
+
+For tests: `KZ_CHEAT_LOG=1` writes health, magazines and grenades twice a second; `section.py` takes `DIFF=3` for Elite; `trophies.py` takes steps like `set:cheat_levels=1` with `KZ_SET_LIVE`.
+
+## SKIRMISH: the options of Create Match, 16 bots (24 December 2026)
+
+`edit_skirmish()` in port_menu.cpp adds to `botzonecreategame.jsp` what the multiplayer page has: BOT FACTION, FACTION BALANCING, FRIENDLY FIRE, ENEMIES ON RADAR, BADGE COMBINATIONS, WEAPONS (12, ON or OFF), the five game types with minutes or OFF and their limits, SET TO DEFAULT; and a 16th bot. The defaults are the game's own. What differs from them is kept in `userdata/skirmish.txt`.
+
+- The page asks for its values through `ceTrace("PORTB5")`, sets them with `"PORTB5=2"` (weapons from 100 on); `rule_call()` answers.
+- **A rule of the engine's pages**: a tag's number may not be larger than the number of tags before it, or the page crashes (490A48/490B50). `list:Clear()/AddItem()` only reuses rows that the page has.
+- **16 bots**: the engine stops at 16 fighters in all (2DAAB8), so with the player only 15 joined. skirmish.cpp replaces 2DB4C0 and 2DB590 through the function table (no rebuild of the game code) and leaves the player out of that count, only when 16 bots are wanted. 17 fighters: one side has one more.
+- Checked: with 1 bot the match settings are byte for byte those of the game's own page; all 16 languages; matches of all five game types; a match to its end, the vote, the next map; on the Deck 60 fps. The six maps of the map packs with 16 bots: a minute of each match, all bots in, spawning, capturing and killing (24 December 2026). Not checked: a match longer than 7 minutes.
+- **Until the player chooses** everything is as on the game's own page, with 1 bot.
+- Tests: `tools/bench/skirrules.py`; `KZ_LUA_LOG=1`, `KZ_SKIRMISH_PLAIN=1`.
 
 ## Trophies
 TROPHIES is an entry of its own in the main menu, below PC SETTINGS. Its switch is a row like the others (`trophies` in port_settings.txt, 1 at first), only on that page: `gfx_list` leaves it out of the pause menu. See SERVICES.md.

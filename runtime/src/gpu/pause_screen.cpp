@@ -7,17 +7,22 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#ifndef _WIN32
+#include "canvas.h"
+#include <algorithm>
+#endif
 #include <atomic>
 #include <cstring>
 #include <string>
 #include <vector>
 
-bool pad_xbox_prompts(); // input.cpp
+int pad_prompts(); // input.cpp
 namespace rsx {
 Image* shown_image = nullptr; VkRect2D shown_rect{}; // the frame last sent to the screen (backend_flip)
 static std::atomic<int> wanted{ 0 }; static std::atomic<bool> keys{ false }; static std::atomic<float> progress{ 0 }; // wanted: 1 the menu, 2 LOADING
 static Image* screen = nullptr; static u64 last_ns = 0;
 
+#ifdef _WIN32
 static std::vector<u8> compose(u32& w, u32& h, int state = 1, float done = 0) { // BGRA, top row first; state 2: LOADING, its bar at done
     const VkRect2D r = shown_rect; const u32 sw = r.extent.width, sh = r.extent.height; h = std::min(sh ? sh : 720u, 1080u); w = sh ? (u32)((u64)sw * h / sh) : 1280;
     std::vector<u8> out((size_t)w * h * 4, 0);
@@ -30,7 +35,7 @@ static std::vector<u8> compose(u32& w, u32& h, int state = 1, float done = 0) { 
     SetBkMode(dc, TRANSPARENT); const int u = (int)h / 72; // one unit is 10 lines of a 720-line picture
     auto font = [&](int px, int weight) { return CreateFontW(-px, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Arial"); };
     auto text = [&](const wchar_t* t, int y, int px, int weight, COLORREF c) { HFONT f = font(px, weight); HGDIOBJ o = SelectObject(dc, f); SetTextColor(dc, c); RECT rc{ 0, y, (LONG)w, y + px * 2 }; DrawTextW(dc, t, -1, &rc, DT_CENTER | DT_TOP | DT_SINGLELINE); SelectObject(dc, o); DeleteObject(f); };
-    auto say = [](const char* t) { return text_wide(tr(t)); }; const std::wstring back = keys ? L"[ESC] " : pad_xbox_prompts() ? L"[MENU] " : L"[START] ";
+    auto say = [](const char* t) { return text_wide(tr(t)); }; const std::wstring back = keys ? L"[ESC] " : pad_prompts() ? L"[MENU] " : L"[START] ";
     const int mid = (int)h / 2; HBRUSH band = CreateSolidBrush(RGB(14, 14, 14)), bar = CreateSolidBrush(RGB(70, 70, 66)), red = CreateSolidBrush(RGB(170, 24, 20));
     RECT b{ 0, mid - 9 * u, (LONG)w, mid + 9 * u }; FillRect(dc, &b, band); RECT rl{ 0, mid - 9 * u, (LONG)w, mid - 9 * u + u / 3 + 1 }; FillRect(dc, &rl, red);
     RECT sel{ (LONG)w / 2 - 14 * u, mid - u / 2, (LONG)w / 2 + 14 * u, mid + 3 * u };
@@ -44,13 +49,32 @@ static std::vector<u8> compose(u32& w, u32& h, int state = 1, float done = 0) { 
         text(say("PAUSED").c_str(), mid - 7 * u, 4 * u, FW_BOLD, RGB(225, 225, 220));
         FillRect(dc, &sel, bar); RECT mark{ sel.left, sel.top, sel.left + u / 2, sel.bottom }; FillRect(dc, &mark, red);
         text(say("SKIP").c_str(), mid, 2 * u + u / 2, FW_BOLD, RGB(255, 255, 255));
-        text((std::wstring(keys ? L"[ENTER] " : pad_xbox_prompts() ? L"[A] " : L"[X] ") + say("SKIP") + L"      " + back + say("RESUME")).c_str(), mid + 5 * u, 2 * u - u / 4, FW_NORMAL, RGB(170, 170, 165));
+        text((std::wstring(keys ? L"[ENTER] " : pad_prompts() ? L"[A] " : L"[X] ") + say("SKIP") + L"      " + back + say("RESUME")).c_str(), mid + 5 * u, 2 * u - u / 4, FW_NORMAL, RGB(170, 170, 165));
     }
     DeleteObject(band); DeleteObject(bar); DeleteObject(red); GdiFlush();
     for (size_t i = 0; i < out.size(); i += 4) { memcpy(&out[i], (u8*)bits + i, 3); out[i + 3] = 255; }
     if (const char* e = getenv("KZ_PAUSE_OUT")) if (FILE* f = fopen((std::string(e) + (state == 2 ? "_loading" : "_paused")).c_str(), "wb")) { fwrite(&w, 4, 1, f); fwrite(&h, 4, 1, f); fwrite(out.data(), 1, out.size(), f); fclose(f); } // tests
     SelectObject(dc, old); DeleteObject(bm); DeleteDC(dc); return out;
 }
+#else
+static std::vector<u8> compose(u32& w, u32& h, int state = 1, float done = 0) { // the same picture with canvas.h
+    const VkRect2D r = shown_rect; const u32 sw = r.extent.width, sh = r.extent.height; h = std::min(sh ? sh : 720u, 1080u); w = sh ? (u32)((u64)sw * h / sh) : 1280; Canvas c((int)w, (int)h);
+    if (state == 1 && shown_image && (shown_image->fmt == VK_FORMAT_B8G8R8A8_UNORM || shown_image->fmt == VK_FORMAT_B8G8R8A8_SRGB)) { // the frame, scaled down and darkened
+        std::vector<u8> px = image_read(shown_image, 4); const u32 iw = shown_image->w; for (u32 y = 0; y < h; y++) for (u32 x = 0; x < w; x++) { const u8* s = &px[((size_t)(y * sh / h) * iw + x * sw / w) * 4]; u8* d = &c.px[((size_t)y * w + x) * 4]; for (int k = 0; k < 3; k++) d[k] = (u8)(s[k] * 3 / 10); } }
+    const int u = (int)h / 72, mid = (int)h / 2; const float W = (float)w, x0 = (float)((int)w / 2 - 14 * u), x1 = (float)((int)w / 2 + 14 * u), y0 = (float)(mid - u / 2), y1 = (float)(mid + 3 * u); // one unit is 10 lines of a 720-line picture
+    auto text = [&](const std::wstring& t, int y, int px, bool bold, u32 rgb) { const Face f = bold ? Face::bold : Face::regular; c.text(f, (float)px, (W - text_measure(f, (float)px, t).w) / 2, (float)y, t, rgb); };
+    auto say = [](const char* t) { return text_wide(tr(t)); }; const std::wstring back = keys ? L"[ESC] " : pad_prompts() ? L"[MENU] " : L"[START] "; const u32 BAND = 0x0E0E0E, BAR = 0x464642, RED = 0xAA1814, GREY = 0xAAAAA5;
+    c.box(0, (float)(mid - 9 * u), W, (float)(mid + 9 * u), BAND); c.box(0, (float)(mid - 9 * u), W, (float)(mid - 9 * u + u / 3 + 1), RED);
+    if (state == 2) { // the game is not ready to skip: a bar fills until it is
+        text(say("LOADING"), mid - 7 * u, 4 * u, true, 0xE1E1DC); c.box(x0, y0, x1, y1, 0x222220); c.box(x0, y0, x0 + (x1 - x0) * std::min(std::max(done, 0.f), 1.f), y1, RED); text(say("SKIP"), mid, 2 * u + u / 2, true, 0x969692); text(back + say("BACK TO THE FILM"), mid + 5 * u, 2 * u - u / 4, false, GREY);
+    } else {
+        text(say("PAUSED"), mid - 7 * u, 4 * u, true, 0xE1E1DC); c.box(x0, y0, x1, y1, BAR); c.box(x0, y0, x0 + u / 2, y1, RED); text(say("SKIP"), mid, 2 * u + u / 2, true, 0xFFFFFF);
+        text(std::wstring(keys ? L"[ENTER] " : pad_prompts() ? L"[A] " : L"[X] ") + say("SKIP") + L"      " + back + say("RESUME"), mid + 5 * u, 2 * u - u / 4, false, GREY);
+    }
+    for (size_t i = 3; i < c.px.size(); i += 4) c.px[i] = 255; if (const char* e = getenv("KZ_PAUSE_OUT")) if (FILE* f = fopen((std::string(e) + (state == 2 ? "_loading" : "_paused")).c_str(), "wb")) { fwrite(&w, 4, 1, f); fwrite(&h, 4, 1, f); fwrite(c.px.data(), 1, c.px.size(), f); fclose(f); } // tests
+    return std::move(c.px);
+}
+#endif
 // LOADING (state 2): the game runs on, so its frames come as always; each is replaced here, in the flip itself (backend_flip), by the menu,
 // as the idle tick must not end the passes of a running game. The picture is made again as the bar moves (every half second).
 static Image* loading = nullptr; static int loading_step = -1;
@@ -66,6 +90,7 @@ void flip_hidden() { // queue thread, backend_flip
     }
     loading->last_batch = cur->id; image_use(loading, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, false); cur->present.src = loading; cur->present.rect = { { 0, 0 }, { loading->w, loading->h } }; cur->present.filter = true;
 }
+void saturation_present(Present& p); // saturation.cpp
 void pause_tick() { // queue thread
     const int want = wanted.load();
     if (want != 1) { if (screen) { image_release(screen); screen = nullptr; } return; } // LOADING is shown by flip_hidden
@@ -76,7 +101,7 @@ void pause_tick() { // queue thread
         pre_upload(screen, { c });
         if (const char* d = getenv("KZ_SHOT_DIR"); d && getenv("KZ_SHOT")) image_to_bmp(screen, (std::string(d) + "/pause.bmp").c_str()); // for tests, which have no window
     }
-    screen->last_batch = cur->id; image_use(screen, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, false); cur->present.src = screen; cur->present.rect = { { 0, 0 }, { screen->w, screen->h } }; cur->present.filter = true; batch_submit();
+    screen->last_batch = cur->id; image_use(screen, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, false); cur->present.src = screen; cur->present.rect = { { 0, 0 }, { screen->w, screen->h } }; cur->present.filter = true; saturation_present(cur->present); batch_submit();
 }
 }
 void rsx_pause_screen(int state, bool keyboard) { rsx::keys = keyboard; rsx::wanted = state; }

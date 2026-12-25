@@ -16,7 +16,7 @@ earlier one wrote. The job that lets the command queue go on is still the engine
 The sizes are the console's at every resolution, so the effects look as they did there; the result is blended over the full-resolution picture by the engine's draw.
 
 ## POST RESOLUTION and switches (16 December 2026)
-POST PROCESSING > RESOLUTION: ORIGINAL (everything above, bit for bit) or 1280x720, 1920x1080, 2560x1440, 3840x2160, never more than the picture itself (`post_scale` = lines / 360: 2, 3, 4, 6).
+POST EFFECTS RESOLUTION (GRAPHICS): ORIGINAL (everything above, bit for bit) or 1280x720, 1920x1080, 2560x1440, 3840x2160, never more than the picture itself (`post_scale` = lines / 360: 2, 3, 4, 6).
 - **The pictures that go in** (`post_input`: 640x360 colour, 320x180 depth and velocity, drawn by the RSX into main memory) are surfaces of their own size, `Surface::own` times what the engine asked for, whatever
   the internal resolution is. The RSX's own draw fills them from the full picture, so at the size of the picture nothing is lost. (ORIGINAL draws them at the internal resolution and takes every n-th pixel.)
 - **The graph** stays the engine's. At scale S each picture has S times the columns and rows; every address in the buffer is multiplied by S * S, which keeps apart what was apart (4 MB become 16, 36, 64, 144).

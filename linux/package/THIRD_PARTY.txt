@@ -1,0 +1,28 @@
+K2XPC contains nothing of the game: no data, no code. You need your own copy.
+
+It includes these programs and libraries of others.
+
+As separate files, to build the game's code on this machine from your own copy:
+  LLVM 19.1.7 (clang, lld and clang's headers), as built by the xPack project, k2xpc/toolchain/llvm
+    https://github.com/xpack-dev-tools/clang-xpack/releases/tag/v19.1.7-1
+    Apache License 2.0 with LLVM Exceptions, and the licences of what it links: k2xpc/licenses/clang
+  Python 3.12, as built by the python-build-standalone project, k2xpc/toolchain/python
+    https://github.com/astral-sh/python-build-standalone
+    Python Software Foundation License: k2xpc/licenses/Python.txt
+
+As separate libraries, k2xpc/lib. You may replace each with a compatible build of your own:
+  SDL 3 (libSDL3.so.0)                       https://www.libsdl.org                zlib License: licenses/SDL3.txt
+  FFmpeg 7.1.1 (libffh264.so)                https://ffmpeg.org                    LGPL 2.1 or later: licenses/FFmpeg-LGPL-2.1.txt
+    Its H.264 decoder alone, from the unchanged source https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz. The configuration and the script that builds it are
+    port/linux/ffmpeg and port/linux/tools/ffmpeg.py in K2XPC's source.
+
+Inside the program:
+  FreeType        https://freetype.org            FreeType License: licenses/freetype2.txt
+                  Portions of this software are copyright The FreeType Project (https://freetype.org). All rights reserved.
+  libpng          http://www.libpng.org           PNG Reference Library License: licenses/libpng.txt
+  zlib            https://zlib.net                zlib License: licenses/zlib.txt
+  Brotli          https://github.com/google/brotli  MIT License: licenses/brotli.txt
+  bzip2           https://sourceware.org/bzip2    bzip2 License: licenses/bzip2.txt
+  libstdc++       https://gcc.gnu.org             GPL 3 with the GCC Runtime Library Exception
+
+The AppImage itself starts with the type 2 runtime of the AppImage project: https://github.com/AppImage/type2-runtime (MIT License; it contains squashfuse, libfuse, zstd, zlib and musl).

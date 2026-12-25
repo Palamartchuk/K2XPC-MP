@@ -1,16 +1,18 @@
-// See updater.h. Everything comes from one place, https://github.com/dodoflump/K2XPC: the list of releases from GitHub's public API, the zip from the release itself. Nothing about the
+// See updater.h. On Linux linux/include/updater.inc has the parts that differ (the download, putting it in place). Everything comes from one place, https://github.com/dodoflump/K2XPC: the list of releases from GitHub's public API, the zip from the release itself. Nothing about the
 // player or the PC is sent. The zip is installed only when its size and its SHA-256 are the ones GitHub lists for it. The player's own things are never written: userdata (saves, settings),
 // the built game, k2xpc.cfg and the data folder. Files are first unpacked beside the install (update.tmp/new), then each one that differs is swapped in and the one before is kept
 // (update.tmp/old) until the new version has started; when one cannot be swapped, all go back. A running program can be renamed, not overwritten: that is why this works on K2XPC.exe itself.
 #include "updater.h"
 #include "inflate.h"
 #include "runtime.h"
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 #include <bcrypt.h>
 #include <winhttp.h>
 #include <winver.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -18,13 +20,16 @@
 #include <map>
 #include <thread>
 #include <vector>
+#ifdef _WIN32
 #pragma comment(lib, "bcrypt.lib")
 #pragma comment(lib, "version.lib")
 #pragma comment(lib, "winhttp.lib")
+#endif
 namespace fs = std::filesystem;
 
 namespace {
 constexpr const char* kFrom = "https://github.com/dodoflump/K2XPC/releases/download/";
+#ifdef _WIN32
 constexpr const wchar_t* kList = L"https://api.github.com/repos/dodoflump/K2XPC/releases?per_page=30";
 std::wstring wide(const std::string& s) { if (s.empty()) return {}; const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0); std::wstring w(n, 0); MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n); return w; }
 
@@ -40,9 +45,19 @@ bool fetch(const std::wstring& url, const std::function<bool(const u8*, size_t)>
     std::vector<u8> b(1 << 18); for (;;) { DWORD got = 0; if (!WinHttpReadData(r, b.data(), (DWORD)b.size(), &got)) return no("the connection broke off"); if (!got) return true; if (!take(b.data(), got)) { why = "stopped"; return false; } }
 }
 
+std::string asset_name(const std::string& version) { return "K2XPC-" + version + ".zip"; }
+#else
+constexpr const char* kList = "https://api.github.com/repos/dodoflump/K2XPC/releases?per_page=30"; std::string asset_name(const std::string&) { return "K2XPC-x86_64.AppImage"; }
+}
+#include "updater.inc"
+namespace {
+#endif
+
 // ---- JSON, as much of it as GitHub's answer needs
 struct Json { enum { null, boolean, number, text, list, object } kind = null; bool on = false; double n = 0; std::string s; std::vector<Json> l; std::vector<std::pair<std::string, Json>> o;
-    const Json& operator[](const char* k) const { static const Json none; for (auto& p : o) if (p.first == k) return p.second; return none; } };
+    Json(); ~Json(); Json(const Json&); Json(Json&&) noexcept; Json& operator=(Json&&) noexcept; const Json& operator[](const char* k) const; }; // out of the class: a pair with a Json in it has to be whole first
+Json::Json() = default; Json::~Json() = default; Json::Json(const Json&) = default; Json::Json(Json&&) noexcept = default; Json& Json::operator=(Json&&) noexcept = default;
+const Json& Json::operator[](const char* k) const { static const Json none; for (auto& p : o) if (p.first == k) return p.second; return none; }
 struct JsonReader { const char* p, * e; int deep = 0; bool bad = false;
     void space() { while (p < e && (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t')) p++; }
     bool is(char c) { space(); if (p < e && *p == c) { p++; return true; } return false; }
@@ -77,6 +92,7 @@ std::string plain(const std::string& md) {
     std::string t; int blank = 0; for (size_t k = 0; k < out.size(); k++) { if (out[k] == '\n') { if (++blank > 2) continue; } else blank = 0; t += out[k]; } while (!t.empty() && t.back() == '\n') t.pop_back(); while (!t.empty() && t.front() == '\n') t.erase(0, 1); return t;
 }
 
+#ifdef _WIN32
 struct Sha256 { BCRYPT_ALG_HANDLE a = nullptr; BCRYPT_HASH_HANDLE h = nullptr; Sha256() { if (!BCryptOpenAlgorithmProvider(&a, BCRYPT_SHA256_ALGORITHM, nullptr, 0)) BCryptCreateHash(a, &h, nullptr, 0, nullptr, 0, 0); } ~Sha256() { if (h) BCryptDestroyHash(h); if (a) BCryptCloseAlgorithmProvider(a, 0); }
     void add(const u8* p, size_t n) { if (h) BCryptHashData(h, (PUCHAR)p, (ULONG)n, 0); } std::string hex() { u8 d[32]{}; if (!h || BCryptFinishHash(h, d, 32, 0)) return ""; std::string s; char b[3]; for (u8 c : d) { snprintf(b, 3, "%02x", c); s += b; } return s; } };
 u32 crc32(const u8* p, size_t n) { static const auto t = [] { std::array<std::array<u32, 256>, 8> t{}; for (u32 i = 0; i < 256; i++) { u32 c = i; for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320u ^ c >> 1 : c >> 1; t[0][i] = c; } for (u32 i = 0; i < 256; i++) for (int k = 1; k < 8; k++) t[k][i] = t[0][t[k - 1][i] & 255] ^ t[k - 1][i] >> 8; return t; }();
@@ -103,29 +119,46 @@ bool read_all(const fs::path& p, std::vector<u8>& out) { FILE* f = _wfopen(p.c_s
 std::string utf8(const fs::path& p) { const auto u = p.u8string(); return { (const char*)u.data(), u.size() }; } // never the local code page: a folder may have any name
 bool write_all(const fs::path& p, const void* d, size_t n) { FILE* f = _wfopen(p.c_str(), L"wb"); if (!f) return false; bool ok = fwrite(d, 1, n, f) == n; ok = !fclose(f) && ok; return ok; }
 bool move_file(const fs::path& a, const fs::path& b) { for (int i = 0; i < 20; i++) { if (MoveFileExW(a.c_str(), b.c_str(), 0)) return true; const DWORD e = GetLastError(); if (e != ERROR_SHARING_VIOLATION && e != ERROR_ACCESS_DENIED && e != ERROR_LOCK_VIOLATION) return false; Sleep(100); } return false; } // a virus scanner may hold a new file for a moment
+#endif
 }
+
+#ifdef _WIN32
 
 std::string updater_own_version() {
     if (const char* e = getenv("KZ_UPDATE_AS")) return e; // tests: as if this were that version
     wchar_t self[MAX_PATH]; GetModuleFileNameW(nullptr, self, MAX_PATH); DWORD z = 0; std::vector<u8> d(GetFileVersionInfoSizeW(self, &z)); VS_FIXEDFILEINFO* v = nullptr; UINT n = 0;
     if (d.empty() || !GetFileVersionInfoW(self, 0, (DWORD)d.size(), d.data()) || !VerQueryValueW(d.data(), L"\\", (void**)&v, &n) || !v) return ""; const DWORD a = v->dwFileVersionMS, b = v->dwFileVersionLS;
-    std::string s = std::to_string(HIWORD(a)) + "." + std::to_string(LOWORD(a)); if (b) s += "." + std::to_string(HIWORD(b)); if (LOWORD(b)) s += "." + std::to_string(LOWORD(b)); return s;
+    std::string s = std::to_string(HIWORD(a)) + "." + std::to_string(LOWORD(a)); s += "." + std::to_string(HIWORD(b)); if (LOWORD(b)) s += "." + std::to_string(LOWORD(b)); return s;
 }
+#endif
 bool Updater::fail(const std::string& w) { { std::lock_guard g(lock); why = w; } kz_log("update: %s", w.c_str()); state = UpdateState::failed; return false; }
 
-void Updater::look(const fs::path&) {
+void Updater::look(const fs::path&) { if (kFork) { state = UpdateState::idle; return; }
     state = UpdateState::checking; own = updater_own_version(); std::string text, w; if (own.empty()) { state = UpdateState::unknown; return; }
-    const wchar_t* from = _wgetenv(L"KZ_UPDATE_LIST"); /* tests: another list, https as well; the zip still has to be the project's own */ if (!fetch(from && *from ? from : kList, [&](const u8* p, size_t n) { text.append((const char*)p, n); return text.size() < (8u << 20) && !cancel; }, w)) { kz_log("update: not looked up: %s", w.c_str()); state = UpdateState::unknown; return; }
+#ifdef _WIN32
+    const wchar_t* from = _wgetenv(L"KZ_UPDATE_LIST");
+#else
+    const char* from = getenv("KZ_UPDATE_LIST");
+#endif
+    /* tests: another list, https as well; the zip still has to be the project's own */ if (!fetch(from && *from ? from : kList, [&](const u8* p, size_t n) { text.append((const char*)p, n); return text.size() < (8u << 20) && !cancel; }, w)) { kz_log("update: not looked up: %s", w.c_str()); state = UpdateState::unknown; return; }
     JsonReader r{ text.data(), text.data() + text.size() }; const Json all = r.value(); if (r.bad || all.kind != Json::list) { kz_log("update: GitHub's answer cannot be read"); state = UpdateState::unknown; return; }
-    std::vector<const Json*> rel; for (auto& j : all.l) if (!j["draft"].on && !j["prerelease"].on && !parts(j["tag_name"].s).empty()) rel.push_back(&j); std::sort(rel.begin(), rel.end(), [](auto a, auto b) { return newer((*a)["tag_name"].s, (*b)["tag_name"].s); });
+    std::vector<const Json*> rel; auto mine = [](const Json& j) { // on Linux a release for Windows alone is none
+#ifndef _WIN32
+        return std::any_of(j["assets"].l.begin(), j["assets"].l.end(), [](const Json& a) { return a["name"].s == asset_name(""); });
+#else
+        return true;
+#endif
+    };
+    for (auto& j : all.l) if (!j["draft"].on && !j["prerelease"].on && !parts(j["tag_name"].s).empty() && mine(j)) rel.push_back(&j); std::sort(rel.begin(), rel.end(), [](auto a, auto b) { return newer((*a)["tag_name"].s, (*b)["tag_name"].s); });
     if (rel.empty() || !newer((*rel[0])["tag_name"].s, own)) { kz_log("update: %s is the newest version", own.c_str()); state = UpdateState::newest; return; }
-    const std::string tag = (*rel[0])["tag_name"].s, v = tag.substr(tag[0] == 'v' || tag[0] == 'V'); const Json* zip = nullptr; for (auto& a : (*rel[0])["assets"].l) if (a["name"].s == "K2XPC-" + v + ".zip") zip = &a;
+    const std::string tag = (*rel[0])["tag_name"].s, v = tag.substr(tag[0] == 'v' || tag[0] == 'V'); const Json* zip = nullptr; for (auto& a : (*rel[0])["assets"].l) if (a["name"].s == asset_name(v)) zip = &a;
     if (!zip || !(*zip)["browser_download_url"].s.starts_with(kFrom) || !(*zip)["digest"].s.starts_with("sha256:")) { kz_log("update: version %s has no file this launcher can install", v.c_str()); state = UpdateState::unknown; return; }
     std::string n; for (auto* j : rel) if (newer((*j)["tag_name"].s, own)) { const std::string name = (*j)["name"].s.empty() ? "K2XPC " + (*j)["tag_name"].s : (*j)["name"].s, day = (*j)["published_at"].s.substr(0, 10), line = name + (day.empty() ? "" : "   (" + day + ")"); n += line + "\n" + std::string(line.size(), '=') + "\n\n" + plain((*j)["body"].s) + "\n\n\n"; }
     { std::lock_guard g(lock); version = v; url = (*zip)["browser_download_url"].s; digest = (*zip)["digest"].s.substr(7); notes = n; } size = (uint64_t)(*zip)["size"].n; kz_log("update: version %s is there, this is %s", v.c_str(), own.c_str()); state = UpdateState::available;
 }
 
-bool Updater::install(const fs::path& root) {
+#ifdef _WIN32
+bool Updater::install(const fs::path& root) { if (kFork) return false;
     cancel = false; got = 0; state = UpdateState::downloading; std::error_code ec; const fs::path tmp = root / "update.tmp", fresh = tmp / "new", before = tmp / "old"; std::string w; std::vector<u8> z;
     fs::remove_all(tmp, ec); if (fs::exists(tmp, ec)) return fail("the folder " + utf8(tmp) + " is in use: close other K2XPC windows and try again"); ec.clear(); fs::create_directories(fresh, ec); if (ec || !write_all(tmp / "test", "x", 1)) return fail("this folder cannot be written to: " + utf8(root));
     if (const auto sp = fs::space(root, ec); !ec && sp.available < 500ull << 20) return fail("less than 500 MB are free on this drive");
@@ -154,3 +187,4 @@ void Updater::tidy(const fs::path& root) {
         if (!fs::exists(root / f, e)) { fs::create_directories((root / f).parent_path(), e); if (move_file(i->path(), root / f)) kz_log("update: %ls was missing and is back", f.c_str()); else return; } }
     std::thread([tmp] { for (int i = 0; i < 30; i++) { std::error_code e; fs::remove_all(tmp, e); if (!fs::exists(tmp, e)) return; Sleep(1000); } }).detach(); // the version before may take a moment to end
 }
+#endif
