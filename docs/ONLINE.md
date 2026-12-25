@@ -184,7 +184,7 @@ K2XPC that uses it (`local_server.cpp`).
 Others send it data, so it has fewer rights than K2XPC. `services_tests ... local_server` checks this with stand-ins for both programs.
 
 - **Horizon** (lobby and matches, the large and old part) is shut in: a restricted token. It cannot open what belongs to the Windows user alone, such as their documents or
-  the player's key, nor the server's own private keys. It reads `server/`, and writes only to `Horizon/static/MediusSimulatedDatabase` and `status.json`; in
+  the player's key, nor the server's own private keys. It reads `server/`, and there writes only to `Horizon/static/MediusSimulatedDatabase` and `status.json`; in
   `Horizon/static` it can add a settings file that is missing. For this the launcher adds entries for the SID `S-1-9-1261590608-1398097494-1` to the access lists in `server/`.
 - **SVO** (tunnel, menus, statistics) has no administrator rights and no privileges, but opens files as the user does. Shut in it does not start: Windows' TLS
   takes only keys from the user's own key store, which such a program cannot write to. This was tried with a restricted, a write-restricted and a low-integrity token.

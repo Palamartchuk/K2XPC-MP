@@ -85,10 +85,10 @@ std::vector<wchar_t> environment() { // the server's own way to run without a co
 struct Sid { PSID p = nullptr; explicit Sid(const wchar_t* s) { if (!ConvertStringSidToSidW(s, &p)) p = nullptr; } ~Sid() { if (p) LocalFree(p); } Sid(const Sid&) = delete; Sid& operator=(const Sid&) = delete; };
 const wchar_t* const kServer = L"S-1-9-1261590608-1398097494-1";
 constexpr DWORD kRead = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE, kChange = kRead | FILE_GENERIC_WRITE | DELETE;
-bool grant(const fs::path& at, DWORD mask, DWORD inherit) { // adds one entry for kServer, once; everything else in the list stays
+bool grant(const fs::path& at, DWORD mask, DWORD inherit, bool deny = false) { // adds one entry for kServer, once; everything else in the list stays
     Sid who(kServer); PACL old = nullptr, made = nullptr; PSECURITY_DESCRIPTOR sd = nullptr; std::wstring name = at.wstring(); if (!who.p || GetNamedSecurityInfoW(name.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &old, nullptr, &sd)) return false;
-    bool there = !old; if (old) for (DWORD i = 0; i < old->AceCount; i++) { void* a; if (GetAce(old, i, &a) && ((ACE_HEADER*)a)->AceType == ACCESS_ALLOWED_ACE_TYPE) { auto* e = (ACCESS_ALLOWED_ACE*)a; there |= EqualSid(&e->SidStart, who.p) && e->Mask == mask && e->Header.AceFlags == inherit; } }
-    bool ok = there; if (!there) { EXPLICIT_ACCESSW e{ mask, SET_ACCESS, inherit, { nullptr, NO_MULTIPLE_TRUSTEE, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, (LPWSTR)who.p } };
+    bool there = !old; if (old) for (DWORD i = 0; i < old->AceCount; i++) { void* a; if (GetAce(old, i, &a) && ((ACE_HEADER*)a)->AceType == (deny ? ACCESS_DENIED_ACE_TYPE : ACCESS_ALLOWED_ACE_TYPE)) { auto* e = (ACCESS_ALLOWED_ACE*)a; there |= EqualSid(&e->SidStart, who.p) && e->Mask == mask && e->Header.AceFlags == inherit; } }
+    bool ok = there; if (!there) { EXPLICIT_ACCESSW e{ mask, deny ? DENY_ACCESS : SET_ACCESS, inherit, { nullptr, NO_MULTIPLE_TRUSTEE, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, (LPWSTR)who.p } };
         ok = !SetEntriesInAclW(1, &e, old, &made) && !SetNamedSecurityInfoW(name.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, made, nullptr); if (made) LocalFree(made); }
     LocalFree(sd); return ok;
 }
@@ -97,6 +97,7 @@ void open_folder(const fs::path& server) { // to Horizon: reads the server's fil
     Handle(CreateFileW(status.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
     grant(server, kRead, OBJECT_INHERIT_ACE | NO_PROPAGATE_INHERIT_ACE); grant(status, kChange & ~DELETE, 0); grant(server / "Horizon", kRead, OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE);
     grant(set, kRead | FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY, 0); grant(records, kChange, OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE); grant(server / "SVO/static", kRead, OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE); // set: a settings file that is missing is made anew
+    for (const char* key : { "tunnel.pfx", "MultiServer_rootca_privkey.pem" }) if (const fs::path f = server / "SVO/static/SSL" / key; fs::exists(f, ec)) grant(f, FILE_GENERIC_READ & ~(SYNCHRONIZE | READ_CONTROL), 0, true); // a copied folder has lost what SVO saw to
 }
 HANDLE fewer_rights(bool shut_in) { // a token for one of the programs, or null. Both: no administrator, no privileges
     HANDLE me = nullptr, t = nullptr; if (!OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT, &me)) return nullptr; Handle own(me);
