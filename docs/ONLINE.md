@@ -38,6 +38,7 @@ For tests, `KZ_NET=C:\test\net.cfg` names another file, whatever the launcher sa
 | `ca` | file with the root certificate the menus' https server is checked against (.pem or .der, see below) |
 | `key` | file of 96 bytes (P-256: x, y, d) to sign the test tickets with. Only for a server that checks signatures and has the public half; without it they are not signed |
 | `player_key`, `server_name` | from an invitation: the key that signs the player's tickets, encrypted for this Windows user (DPAPI), and what the host calls the server |
+| `tunnel` | the encrypted way to the server: 64 hex digits, and `:port` when it is not 10443 (see "The tunnel") |
 | `told` | another address or name the server gives for itself; it leads to `server` as well (see "Who may send") |
 | `rpcn`, `rpcn_user` | RPCN server and the name of the account there; empty: no sign-in |
 | `rpcn_secret`, `rpcn_token` | what that server gets for the password, and the token from its mail; encrypted for this Windows user (DPAPI) |
@@ -76,7 +77,7 @@ keeps only the code's SHA-256, in `server/access.json`, with the uses left.
   certificate, an address that is not one, a server name with invisible characters.
 - Version 1 is still read: it is for one player and has the private key in it, so whoever has the file plays as that player.
 - The tickets have "K2MP" as their signer, otherwise they are like the test tickets. A server that knows the key is needed. The key itself is never sent.
-- With a key the server may be outside the local network.
+- With a key the server may be outside the local network, but then only through its tunnel.
 - A refused invitation: the game itself only says "check network connection". `net.cpp` (0x4CA098, the game's function for the answer to the sign-in) shows a
   notice when the server answers `MediusLoginFailed` (-995), and only then. The server has to send the whole answer, as for a success: the game drops a shorter one.
 - `services_tests enter <file or address> <name> <folder>` does what the launcher does with an invitation; `KZ_NET=<folder>/online.cfg` then plays there.
@@ -105,6 +106,28 @@ does not report them. A sender's address can be forged, so this keeps out strang
 
 A host who plays on the server's own PC reaches it at 127.0.0.1, while the server tells all players its outside address. `told` names that address, and it
 leads to 127.0.0.1. The PC's own addresses on the local network do so without it.
+
+### The tunnel
+A server on the internet is reached through one port, 10443 TCP and UDP. Everything between the game and the server goes through it encrypted, and nothing goes
+past it: when the tunnel does not work, the game is offline.
+
+- `tunnel` is the SHA-256 of the server's public key, from the invitation. Another key at that address: nothing is sent, and the log says so.
+- Each connection of the game is a TLS 1.3 connection (Windows' own TLS; Windows 10 has only 1.2). Datagrams are sealed with AES-256-GCM, with keys that come over
+  TLS and are new for each connection. A packet that was changed or comes twice is dropped.
+- `tunnel.cpp` leads the game's sockets to sockets on 127.0.0.1 and sends on from there. The game knows the server by an address nobody has (192.0.2.64 and up).
+- After a lost connection the datagrams go on by themselves, within 60 seconds with the same ports at the server. The game's own TCP connections end, as without a tunnel.
+- Each datagram grows by 36 bytes. The largest one the game sent in the matches tried was 237 bytes. Up to 60000 pass; those too large for the network are split by it.
+- Whoever runs the server sees everything: it ends there.
+
+The server's side is a part of its menu server (SVO, `Tunnel/`). What goes over the wire, numbers with the high byte first:
+
+- TLS, ALPN `k2mp/1`. The client checks the key before it sends anything, then sends `K2T1`, a byte (1 a stream, 2 datagrams) and the server's port (2 bytes, 0 for
+  datagrams). The answer is a byte: 0 connected, 1 the server behind is not running, 2 not a port of the game, 3 too many connections.
+- A stream then carries the bytes of the game's connection as they are.
+- For datagrams the client adds the session (8 bytes) and the secret (16) of the connection it lost, or zeros. After the 0 the gateway sends a new session, a new
+  secret and two keys of 32 bytes, to the server and from it. Both sides send a zero byte every 10 seconds; after 35 without one the connection counts as lost.
+- A packet: session (8), number (8, from 1, never twice), then sealed: the game's own port (2), the server's port (2) and the datagram; then the tag (16). The nonce
+  is four zero bytes and the number, and the first 16 bytes are the additional data. Numbers more than 1024 behind the highest are dropped.
 
 ### Sign-in
 Without an invitation or a sign-in, K2XPC makes the tickets itself. They prove nothing, so they only go to servers on the local network. For any other server without an invitation the player needs an account
@@ -202,6 +225,7 @@ These three also apply with online play off:
 
 ## Tests
 `services_tests <EBOOT.elf> <empty folder> net` checks the sockets, the name service and the ticket within its own process. It runs only by name, and so do `rpcn` and `strangers`. `servers` checks the list of servers and what may be in an entry, `tunnel` the encrypted connection, `entry` the typing in the launcher. `strangers` sends datagrams from 127.0.0.2 and checks that the game never sees them. `invite` checks invitations (also 6000 damaged ones), the host's files and the tickets. `net_settings` checks the settings file and the certificates. `friends` checks the list of friends, also with damaged files.
+`tunnel` checks the sealed packets by itself; with `KZ_TEST_TUNNEL="<address> <key>[:port]"` also a gateway that has `tools/net/echo.py` behind it.
 `rpcn` checks the sign-in and needs an RPCN server with a test account: `KZ_TEST_RPCN="host user password"`. `KZ_NET_BUSY=1` makes the game find its ports in use.
 
 ## Missing
