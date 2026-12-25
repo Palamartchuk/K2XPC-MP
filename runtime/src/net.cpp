@@ -429,8 +429,8 @@ static void ticket_callback(PPUContext& ctx) { // 255 is "the ticket is here", w
 // (0x4D0B20) to add a friend, to block somebody and to note whom it has played with. Presence and messages: it never reads the one and throws the other away.
 static struct { std::mutex lock; Friends f; std::filesystem::file_time_type at{}; bool read = false; u32 handler = 0, arg = 0; std::vector<u32> events; ULONGLONG look = 0; } pals;
 static std::filesystem::path pals_file() { return fs_user_root() / "friends.json"; }
-static void pals_look() { // pals.lock is held. Has the launcher, or the other game of this player, changed the file?
-    std::error_code ec; auto at = std::filesystem::last_write_time(pals_file(), ec); if (ec) at = {}; if (pals.read && at == pals.at) return;
+static void pals_look(bool always = false) { // pals.lock is held; always: this game wrote the file itself (two writes can bear the same time). Has the launcher, or the other game of this player, changed the file?
+    std::error_code ec; auto at = std::filesystem::last_write_time(pals_file(), ec); if (ec) at = {}; if (!always && pals.read && at == pals.at) return;
     std::string wrong; Friends f = friends_read(fs_user_root(), &wrong); if (!wrong.empty()) kz_log("net: %s", wrong.c_str());
     auto differ = [](const std::vector<Friend>& a, const std::vector<Friend>& b) { return !std::equal(a.begin(), a.end(), b.begin(), b.end(), [](auto& x, auto& y) { return x.name == y.name; }); };
     if (pals.read && differ(f.friends, pals.f.friends)) pals.events.push_back(1); if (pals.read && differ(f.blocked, pals.f.blocked)) pals.events.push_back(11);
@@ -441,7 +441,7 @@ static const std::vector<Friend>& pals_list(bool blocked) { if (!pals.read) pals
 static std::string npid_name(u32 a) { return a ? std::string((const char*)P(a), strnlen((const char*)P(a), 16)) : std::string(); }
 static constexpr u32 NP_NO_EVENT = 0x8002A66E, NP_INVALID = 0x8002A665;
 static void entry(PPUContext& ctx, bool blocked) { std::lock_guard g(pals.lock); const auto& l = pals_list(blocked); if (A32(0) >= l.size() || !A32(1)) RET(NP_INVALID); put_npid(A32(1), l[A32(0)].name.c_str()); RET(OK); }
-static void changed(PPUContext& ctx, const char* what, const std::string& name, const std::string& wrong) { if (!wrong.empty()) kz_log("net: %s: %s", what, wrong.c_str()); else kz_log("net: %s: %s", what, name.c_str()); std::lock_guard g(pals.lock); pals_look(); RET(wrong.empty() ? OK : NP_INVALID); }
+static void changed(PPUContext& ctx, const char* what, const std::string& name, const std::string& wrong) { if (!wrong.empty()) kz_log("net: %s: %s", what, wrong.c_str()); else kz_log("net: %s: %s", what, name.c_str()); std::lock_guard g(pals.lock); pals_look(true); RET(wrong.empty() ? OK : NP_INVALID); }
 NET(sceNpBasicSetPresence) { RET(OK); }
 NET(sceNpBasicRegisterContextSensitiveHandler) { std::lock_guard g(pals.lock); pals.handler = A32(1); pals.arg = A32(2); RET(OK); } // (communication ID*, handler, its argument)
 NET(sceNpBasicUnregisterHandler) { std::lock_guard g(pals.lock); pals.handler = 0; pals.events.clear(); RET(OK); }
