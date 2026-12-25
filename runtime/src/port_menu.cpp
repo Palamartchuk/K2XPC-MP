@@ -1,3 +1,4 @@
+#include "net.h"
 #include "port_menu.h"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -421,6 +422,7 @@ static void trace_call(PPUContext& ctx, u8* base) { // "PORTK5": row 5 of the co
     auto call = [&](u32 f) { kz_func_table[(f - kz_text_begin) / 4](ctx, base); }; const u64 state = ctx.r[3]; ctx.r[4] = 1; ctx.r[5] = 0; call(0x3FCDD0); // lua_tolstring(L, 1, nullptr)
     u32 s = (u32)ctx.r[3]; const char* t = s ? (const char*)P(s) : ""; if (strncmp(t, "PORT", 4)) { 
 #ifndef K2XPC_GUI
+        if (!strncmp(t, "status ", 7)) net_upload_asked(); // only campaign/syncstatistics.jsp says this
         if (static const bool log = getenv("KZ_LUA_LOG") != nullptr; log) kz_log("script: %s", t);
 #endif
         ctx.r[3] = 0; return; } std::string text;

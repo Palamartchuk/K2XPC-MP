@@ -100,8 +100,8 @@ the player's file (`sub_004B1EC8` in `net.cpp`), so no server is asked and none 
 - A file that is damaged or from a newer version is not overwritten. Entries it does not know are kept.
 - The game asks for its ticket before the page opens. At the choice K2XPC replaces it with one for the server chosen (`renew_ticket` in `net.cpp`).
 - A server that is off, does not answer or has an unknown name ends in the game's error page ("DISCONNECTED FROM THE NETWORK", code -10 or 4002). From there
-  WARZONE shows the list again, and another server can be chosen. One that does not answer at all takes longest, as Windows waits for it.
-- `campaign/syncstatistics.jsp` always takes the first server of the list. This was read in the page, not tried.
+  WARZONE shows the list again, and another server can be chosen. For one that does not answer at all, a connection is given up after 7 s, and those the game tries right after it at once.
+- UPLOAD TO KILLZONE.COM in the campaign's statistics (`campaign/syncstatistics.jsp`) would open the first address of the list without a choice. A K2XPC server has no place for them, so that page gets back to where it came from, and nothing is sent.
 
 ### Private matches
 CREATE GAME has a password under OPTIONS. The search shows such a match with a padlock, and the server compares the password when a player joins.

@@ -179,8 +179,8 @@ NET(gethostbyname) { // struct hostent with 32-bit pointers: {name, aliases, s32
 
 // ---- sockets. The console's are BSD's: sockaddr_in is {u8 length, u8 family, u16 port, u32 address, 8 zero bytes}, the error numbers are BSD's, and
 // 0x1100 of the socket options makes one non-blocking. Windows' errors are BSD's plus 10000.
-enum : u32 { E_BADF = 9, E_ACCES = 13, E_INVAL = 22, E_AGAIN = 35, E_INPROGRESS = 36, E_NOPROTOOPT = 42, E_NETUNREACH = 51, E_CONNRESET = 54 };
-struct Sock { SOCKET s = INVALID_SOCKET; int type = 0; bool nb = false, connecting = false, asked = false, heard = false; }; // asked, heard: a connection that has sent, received something
+enum : u32 { E_BADF = 9, E_ACCES = 13, E_INVAL = 22, E_AGAIN = 35, E_INPROGRESS = 36, E_NOPROTOOPT = 42, E_NETUNREACH = 51, E_CONNRESET = 54, E_TIMEDOUT = 60 };
+struct Sock { SOCKET s = INVALID_SOCKET; int type = 0; bool nb = false, connecting = false, asked = false, heard = false; u64 to = 0; }; // asked, heard: a connection that has sent, received something; to: what a TCP connection was asked for (silent_key)
 static std::mutex lock; static std::map<u32, Sock> socks;
 static bool find(u32 id, Sock& out) { std::lock_guard g(lock); auto i = socks.find(id); if (i == socks.end()) return false; out = i->second; return true; }
 static void set_connecting(u32 id, bool v) { std::lock_guard g(lock); if (auto i = socks.find(id); i != socks.end()) i->second.connecting = v; }
@@ -301,14 +301,21 @@ NET(accept) {
     for (;;) { int n = sizeof h; s = ::accept(k.s, (sockaddr*)&h, &n); if (s == INVALID_SOCKET) return fail(ctx, "accept", A32(0), bsd_error()); if (heard_from(h)) break; closesocket(s); } // a stranger
     u_long nb = k.nb; ioctlsocket(s, FIONBIO, &nb); guest_addr(A32(1), A32(2), h); const u32 id = add_sock(s, 1, k.nb); SAY("accept(%u) = %u", A32(0), id); RET(id);
 }
+// A server that says nothing would hold the menus for 21 s with each of the game's connections, of which it makes several one after the other. Here one takes 7 s, and those that follow at once fail at once
+static std::mutex silent_lock; static std::map<u64, ULONGLONG> silent; // address and port -> until when
+static u64 silent_key(const sockaddr_in& h) { return (u64)h.sin_addr.s_addr << 16 | h.sin_port; }
+static void now_silent(u64 to) { std::lock_guard g(silent_lock); if (silent.size() > 64) silent.clear(); silent[to] = GetTickCount64() + 5000; }
+static bool is_silent(const sockaddr_in& h) { std::lock_guard g(silent_lock); auto i = silent.find(silent_key(h)); return i != silent.end() && GetTickCount64() < i->second; }
+static void hurry(SOCKET s) { struct { u16 ms; u8 again; } v{ 1000, 2 }; DWORD got; static_assert(sizeof v == 4); WSAIoctl(s, _WSAIOW(IOC_VENDOR, 17), &v, sizeof v, nullptr, 0, &got, nullptr, nullptr); } // SIO_TCP_INITIAL_RTO: tries at 0, 1 and 3 s
 NET(connect) {
     set_root(ctx);
     Sock k; const u32 id = A32(0);
     if (!find(id, k)) return fail(ctx, "connect", id, E_BADF);
     sockaddr_in h = host_addr(A32(1)); if (!route(k, h)) return fail(ctx, "connect", id, E_NETUNREACH);
+    if (k.type == 1 && !k.connecting) { if (is_silent(h)) return fail(ctx, "connect", id, E_TIMEDOUT); hurry(k.s); }
     if (!::connect(k.s, (sockaddr*)&h, sizeof h)) { set_connecting(id, false); SAY("connect(%u, %s:%u)", id, net_ip_text(ntohl(h.sin_addr.s_addr)).c_str(), ntohs(h.sin_port)); RET(OK); }
-    u32 e = bsd_error();
-    if (e == E_AGAIN) { e = E_INPROGRESS; set_connecting(id, true); SAY("connect(%u, %s:%u) started", id, net_ip_text(ntohl(h.sin_addr.s_addr)).c_str(), ntohs(h.sin_port)); }
+    u32 e = bsd_error(); if (e == E_TIMEDOUT && k.type == 1) now_silent(silent_key(h));
+    if (e == E_AGAIN) { e = E_INPROGRESS; set_connecting(id, true); { std::lock_guard g(lock); if (auto i = socks.find(id); i != socks.end()) i->second.to = silent_key(h); } SAY("connect(%u, %s:%u) started", id, net_ip_text(ntohl(h.sin_addr.s_addr)).c_str(), ntohs(h.sin_port)); }
     fail(ctx, "connect", id, e);
 }
 static void sent(PPUContext& ctx, const char* f, int r) { if (r < 0) return fail(ctx, f, A32(0), bsd_error()); if (r) mark(A32(0), &Sock::asked); SAY("%s(%u, %u bytes)", f, A32(0), r); ctx.r[3] = (u64)r; }
@@ -352,7 +359,7 @@ NET(socketselect) { // (count, read*, write*, except*, {s64 seconds, s64 microse
         if (k.connecting && (out[1] || out[2])) {
             set_connecting(id, false);
             if (out[2]) { int e = 0, l = 4; ::getsockopt(k.s, SOL_SOCKET, SO_ERROR, (char*)&e, &l);
-            kz_log("net: connecting socket %u failed (%d)", id, e);
+            kz_log("net: connecting socket %u failed (%d)", id, e); if (e == WSAETIMEDOUT && k.type == 1) now_silent(k.to);
             out[0] = out[1] = true; out[2] = false; } } // BSD marks a failed one readable and writable, Windows only as an exception
         for (int i = 0; i < 3; i++) if (out[i] && bit(set[i], id)) on.push_back({ id, i });
     }
@@ -511,19 +518,24 @@ PPU_FUNC(sub_004B0378); PPU_FUNC(sub_00060D78); PPU_FUNC(sub_004A6138); PPU_FUNC
 PPU_FUNC(sub_00025FE0); PPU_FUNC(sub_000274F0); PPU_FUNC(sub_00024E88); PPU_FUNC(sub_00011A88); PPU_FUNC(sub_0001CA50); PPU_FUNC(sub_00010BC8); // two kinds of text: made, set, let go
 template <class... T> static u32 game(void (*f)(PPUContext&, u8*), PPUContext& ctx, u8* base, T... a) { int i = 3; ((ctx.r[i++] = (u64)a), ...); f(ctx, base); return (u32)ctx.r[3]; }
 static const char kPlaceName[] = ".k2xpc.scee.com";
+// UPLOAD TO KILLZONE.COM in the campaign's statistics opens the first server of the list, without a choice. The site is gone and a K2XPC server has no place for them, so that
+// page gets a list whose only address is the page it came from, and nothing is sent
+static std::atomic<ULONGLONG> uploading{ 0 }; void net_upload_asked() { uploading = GetTickCount64(); }
 PPU_FUNC(sub_004B1EC8) { // (network*, which kind of server)
-    const u32 net = (u32)ctx.r[3]; if (!on || cfg.servers.servers.empty() || !net || !ld32(P(net + 8))) { orig_004B1EC8(ctx, base); return; }
+    const bool upload = GetTickCount64() - uploading < 1000;
+    const u32 net = (u32)ctx.r[3]; if (!on || (cfg.servers.servers.empty() && !upload) || !net || !ld32(P(net + 8))) { orig_004B1EC8(ctx, base); return; }
     const u32 state = ld32(P(net + 8)), maker = ld32(P(state + 8)); if (const u32 old = ld32(P(state + 12))) { guest_fn(ctx, ld32(P(ld32(P(maker)) + 40)), maker, old); st32(P(state + 12), 0); }
     game(sub_004B0378, ctx, base, net); const u32 l = game(sub_00060D78, ctx, base, 28u); if (!l) return; game(sub_004A6138, ctx, base, l, 0u);
     auto item = [&](u32 i) { return ld32(P(l + 12)) + i * 28; }; for (u32 i = 0, n = ld32(P(l + 8)); i < n; i++) { game(sub_00024E88, ctx, base, item(i)); for (u32 k = 4; k <= 16; k += 4) game(sub_00010BC8, ctx, base, item(i) + k); }
     if (ld32(P(l + 12))) game(sub_00010AC0, ctx, base, ld32(P(l + 12)), (s64)(s32)(ld32(P(l + 16)) * 28));
-    const u32 n = (u32)places.size(), all = game(sub_000112B0, ctx, base, 0u, 0u, std::max(n, 1u) * 28); static const u32 text = svc_alloc(256, 16); st32(P(l + 8), 0); st32(P(l + 12), all); st32(P(l + 16), all ? std::max(n, 1u) : 0);
+    const u32 n = upload ? 1 : (u32)places.size(), all = game(sub_000112B0, ctx, base, 0u, 0u, std::max(n, 1u) * 28); static const u32 text = svc_alloc(256, 16); st32(P(l + 8), 0); st32(P(l + 12), all); st32(P(l + 16), all ? std::max(n, 1u) : 0);
     auto put = [&](void (*set)(PPUContext&, u8*), u32 to, const std::string& s) { memcpy(P(text), s.c_str(), std::min<size_t>(s.size() + 1, 255)); game(set, ctx, base, to, text); };
     for (u32 i = 0; all && i < n; i++) {
         const u32 e = item(i); memset(P(e), 0, 28); game(sub_00025FE0, ctx, base, e); for (u32 k = 4; k <= 16; k += 4) game(sub_00011A88, ctx, base, e + k);
+        if (upload) { put(sub_000274F0, e, "-"); put(sub_0001CA50, e + 4, "-"); put(sub_0001CA50, e + 8, "file:///kin/menu/campaign/campaignstatistics.jsp"); st32(P(l + 8), 1); rsx::notice_online("NOTHING WAS SENT: CAMPAIGN STATISTICS STAY ON THIS PC"); break; }
         std::string name = places[i]->s.server_name; for (char& c : name) if (c == '<' || c == '>') c = ' '; // the page would read them as its own signs
         const std::string host = "s" + places[i]->id + kPlaceName; put(sub_000274F0, e, name); put(sub_0001CA50, e + 4, host + ":10075"); put(sub_0001CA50, e + 8, "http://" + host + ":10060/KILLZONEPS3_SVML/start.jsp"); st32(P(e + 24), i); st32(P(l + 8), i + 1); }
-    st32(P(l + 4), 1); st32(P(state + 12), l); st32(P(maker + 24), l); kz_log("net: the list of servers has %u", n); // the maker keeps it at +24, and frees that one
+    st32(P(l + 4), 1); st32(P(state + 12), l); st32(P(maker + 24), l); if (upload) kz_log("net: the campaign's statistics are not sent"); else kz_log("net: the list of servers has %u", n); // the maker keeps it at +24, and frees that one
     ctx.r[3] = l;
 }
 PPU_FUNC(sub_004B1FA0) { // (network*, address, name, password)
