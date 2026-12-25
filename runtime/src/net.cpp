@@ -11,6 +11,7 @@
 //   key = C:\test\ticket.key   signs the test tickets, for a test server that checks them with the public half: P-256, 96 bytes (x, y, d)
 //   player_key, server_name   from an invitation (invite.h): signs the tickets, encrypted for this Windows user; what the host calls the server
 //   servers = servers.json    the servers the player has added (server_list.h); with any in it they take the place of server, ca and server_name
+//   tunnel = 0123...:10443 the encrypted way to the server (tunnel.h). Then everything for the server goes through it and nothing past it
 //   told = 203.0.113.5     another address the server gives for itself; it leads to the server as well
 //   rpcn, rpcn_user, rpcn_secret, rpcn_token, rpcn_cert   the sign-in, written by the launcher (rpcn.h); then the name is that of the account
 //   log = 1                most network calls in the log, one line each
@@ -31,6 +32,7 @@
 #include "net.h"
 #include "net_settings.h"
 #include "invite.h"
+#include "tunnel.h"
 #include "gpu/notice.h"
 #include <atomic>
 #include <chrono>
@@ -44,7 +46,7 @@
 // ---- settings
 static bool on; static NetSettings cfg; // addresses in host order
 // The servers the game may go to: one of the settings, or those the player has added (server_list.h). The game is at one of them at a time, or at none yet.
-struct Place { NetSettings s; std::string id; std::mutex one; std::atomic<u32> ip{ 0 }; ULONGLONG again = 0; };
+struct Place { NetSettings s; std::string id; std::mutex one; std::atomic<u32> ip{ 0 }; ULONGLONG again = 0; Tunnel* tunnel = nullptr; }; // with a tunnel the game knows the server by an address nobody has, 192.0.2.64 and up
 static std::vector<std::unique_ptr<Place>> places; static std::atomic<Place*> here;
 static u32 address(Place& p) { // of a server. A name is looked up at the start; when that failed, again when the game asks, but not all the time. 0: not known
     if (const u32 r = p.ip) return r; std::lock_guard g(p.one); if (p.ip || GetTickCount64() < p.again) return p.ip;
@@ -52,18 +54,17 @@ static u32 address(Place& p) { // of a server. A name is looked up at the start;
     if (!p.id.empty() && !net_local(p.s.server)) { kz_log("net: %s is outside the local network and has no encrypted connection: the game does not go there", p.s.server_name.c_str()); p.again = GetTickCount64() + 60000; if (named) p.s.server = 0; return 0; }
     if (named) kz_log("net: the server %s is %s", p.s.host.c_str(), net_ip_text(p.s.server).c_str()); return p.ip = p.s.server; }
 static u32 server() { Place* p = here; return p ? address(*p) : 0; }
-[[maybe_unused]] static Place* server_of(u32 ip) { Place* p = here; return p && ip && ip == address(*p) ? p : nullptr; } // whose address it is; null: nobody's of ours
-static bool on_this_pc() { if (here) return server() >> 24 == 127; for (auto& p : places) if (p->ip >> 24 != 127) return false; return true; } // nothing outside is needed
-static bool allowed(u32 ip) { return ip && (ip == server() || net_local(ip)); }
+static Place* server_of(u32 ip) { Place* p = here; return p && ip && ip == address(*p) ? p : nullptr; } // whose address it is; null: nobody's of ours
+static bool on_this_pc() { auto is = [](Place& p) { return p.tunnel || p.ip >> 24 == 127; }; if (Place* p = here) return address(*p), is(*p); for (auto& p : places) if (!is(*p)) return false; return true; } // nothing outside is needed
+static bool allowed(u32 ip) { Place* p = here; return ip && !(p && p->tunnel) && (ip == server() || net_local(ip)); }
 static void load() {
     const wchar_t* path = _wgetenv(L"KZ_NET"); if (!path || !*path) return;
     if (const std::string wrong = net_settings_read(path, cfg); !wrong.empty()) kz_fatal(nullptr, "KZ_NET: %s", wrong.c_str());
     WSADATA w; if (WSAStartup(MAKEWORD(2, 2), &w)) kz_fatal(nullptr, "KZ_NET: Windows sockets do not start"); on = true;
     kz_log("net: online play is on, server %s, name %s", cfg.servers.servers.empty() ? net_server_text(cfg).c_str() : (std::to_string(cfg.servers.servers.size()) + " in the list").c_str(), cfg.name.c_str());
-    auto add = [](const NetSettings& n, const std::string& id) { places.push_back(std::make_unique<Place>()); places.back()->s = n; places.back()->id = id; if (n.host.empty() && n.told.empty() && (id.empty() || net_local(n.server))) places.back()->ip = n.server; };
-    for (auto& e : cfg.servers.servers) if (cfg.servers.use.empty() || cfg.servers.use == e.id) {
-        if (!e.tunnel.empty()) { kz_log("net: %s is left out: it wants an encrypted connection, which this K2XPC does not have", e.name.c_str()); continue; }
-        add(net_settings_for(cfg, e), e.id); }
+    auto add = [](const NetSettings& n, const std::string& id) { places.push_back(std::make_unique<Place>()); places.back()->s = n; places.back()->id = id; if (n.host.empty() && n.told.empty() && (id.empty() || net_local(n.server))) places.back()->ip = n.server;
+        if (!n.tunnel.empty()) { std::string wrong; places.back()->tunnel = tunnel_to(net_server_text(n), n.tunnel, wrong); if (!places.back()->tunnel) kz_fatal(nullptr, "KZ_NET: %s", wrong.c_str()); places.back()->ip = 0xC0000240 + (u32)places.size(); } };
+    for (auto& e : cfg.servers.servers) if (cfg.servers.use.empty() || cfg.servers.use == e.id) add(net_settings_for(cfg, e), e.id);
     if (cfg.servers.servers.empty()) add(cfg, ""); if (places.size() == 1) here = places[0].get();
     for (auto& p : places) std::thread([p = p.get()] { address(*p); }).detach();
 }
@@ -197,13 +198,17 @@ static bool heard_from(const sockaddr_in& h) { const u32 ip = ntohl(h.sin_addr.s
 static void guest_addr(u32 a, u32 len, const sockaddr_in& h) {
     if (!a) return;
     u32 ip = ntohl(h.sin_addr.s_addr); u16 port = ntohs(h.sin_port);
+    if (Place* p = here; p && p->tunnel && ip == 0x7F000001 && tunnel_from(port, port) == p->tunnel) ip = p->ip;
     if (ip == 0x7F000001 && port == dns_port()) { ip = DNS_IP; port = 53; }
     else if (ip == server()) { std::lock_guard g(who_lock); if (auto i = led.find(port); i != led.end()) ip = i->second; }
     memset(P(a), 0, 16); st8(P(a), 16); st8(P(a + 1), 2); st16(P(a + 2), port); st32(P(a + 4), ip); if (len) st32(P(len), 16); }
-static bool route(sockaddr_in& h) {
+static bool route(const Sock& k, sockaddr_in& h) {
     const u32 ip = ntohl(h.sin_addr.s_addr);
     if (ip == DNS_IP) { h.sin_addr.s_addr = htonl(INADDR_LOOPBACK); h.sin_port = htons(dns_port()); return true; }
     const u32 to = server(); const u16 port = ntohs(h.sin_port);
+    if (Place* p = here; p && p->tunnel && (server_of(ip) || ip >> 24 == 127)) { // 127: what a server behind a tunnel tells as its address
+        if (k.connecting) { h.sin_addr.s_addr = htonl(INADDR_LOOPBACK); return true; } { std::lock_guard g(who_lock); if (ip == to) led.erase(port); else led[port] = ip; }
+        return k.type == 1 ? tunnel_tcp(p->tunnel, k.s, port, &h) : tunnel_udp(p->tunnel, k.s, port, &h); }
     if (to) { std::lock_guard g(who_lock); if (ip == to) { led.erase(port); return true; }
         if (ip && (ip == told_ip() || (to >> 24 == 127 && ip >> 24 != 127 && net_local(ip) && of_this_pc(ip)))) { led[port] = ip; h.sin_addr.s_addr = htonl(to); return true; } }
     if (allowed(ip)) { std::lock_guard g(who_lock); if (spoken.size() < 64) spoken.insert(ip); return true; }
@@ -295,7 +300,7 @@ NET(connect) {
     set_root(ctx);
     Sock k; const u32 id = A32(0);
     if (!find(id, k)) return fail(ctx, "connect", id, E_BADF);
-    sockaddr_in h = host_addr(A32(1)); if (!route(h)) return fail(ctx, "connect", id, E_NETUNREACH);
+    sockaddr_in h = host_addr(A32(1)); if (!route(k, h)) return fail(ctx, "connect", id, E_NETUNREACH);
     if (!::connect(k.s, (sockaddr*)&h, sizeof h)) { set_connecting(id, false); SAY("connect(%u, %s:%u)", id, net_ip_text(ntohl(h.sin_addr.s_addr)).c_str(), ntohs(h.sin_port)); RET(OK); }
     u32 e = bsd_error();
     if (e == E_AGAIN) { e = E_INPROGRESS; set_connecting(id, true); SAY("connect(%u, %s:%u) started", id, net_ip_text(ntohl(h.sin_addr.s_addr)).c_str(), ntohs(h.sin_port)); }
@@ -310,7 +315,7 @@ NET(send) { Sock k; if (!find(A32(0), k)) return fail(ctx, "send", A32(0), E_BAD
 NET(sendto) {
     Sock k; if (!find(A32(0), k)) return fail(ctx, "sendto", A32(0), E_BADF); u32 len = A32(2); const char* b = outgoing(A32(1), len); if (!A32(4)) return sent(ctx, "sendto", ::send(k.s, b, (int)len, flags_of(A32(3))));
     sockaddr_in h = host_addr(A32(4));
-    if (!route(h)) return fail(ctx, "sendto", A32(0), E_NETUNREACH);
+    if (!route(k, h)) return fail(ctx, "sendto", A32(0), E_NETUNREACH);
     sent(ctx, "sendto", ::sendto(k.s, b, (int)len, flags_of(A32(3)), (sockaddr*)&h, sizeof h));
 }
 static void receive(PPUContext& ctx, const char* f, u32 from, u32 from_len) {

@@ -247,6 +247,7 @@ void test_strangers(std::atomic<int>&, std::atomic<int>&, const fs::path&);
 void test_servers(std::atomic<int>&, std::atomic<int>&, const fs::path&, const std::string&);
 std::string test_root();
 void test_tunnel(std::atomic<int>&, std::atomic<int>&);
+void test_entry(std::atomic<int>&, std::atomic<int>&);
 #define NET_TESTS { "net", test_net }, \
     { "rpcn", test_rpcn }, \
     { "net_settings", test_net_settings }, \
@@ -254,6 +255,7 @@ void test_tunnel(std::atomic<int>&, std::atomic<int>&);
     { "invite", [] { test_invite(checks, failures, fs_user_root()); } }, \
     { "servers", [] { test_servers(checks, failures, fs_user_root(), test_root()); } }, \
     { "tunnel", [] { test_tunnel(checks, failures); } }, \
+    { "entry", [] { test_entry(checks, failures); } }, \
     { "strangers", [] { if (by_name("strangers")) test_strangers(checks, failures, fs_user_root()); } },
 #else
 #define NET_TESTS
