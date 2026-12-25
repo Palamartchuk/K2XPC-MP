@@ -426,7 +426,7 @@ PPU_FUNC(sub_004CA098) {
 
 // ---- the list of servers. WARZONE has a page for it, up to ten names, which the game skips when there is one. The closed servers sent the list; here it is made from the
 // servers the player has added, so nobody is asked and no server can put another one into it. The object is the game's own of its offline mode, with five invented entries, in
-// place of the one that asks a server; its entries are {name, address, address of the menus, 2 more, u32, number}, 28 bytes. An address is "<id>.k2xpc.scee.com", which leads to the server chosen.
+// place of the one that asks a server. At +4 is its state (1: ready), at +8 its entries, which are {name, address, address of the menus, 2 more, u32, number}, 28 bytes. An address is "s<id>.k2xpc.scee.com" (the game takes one that starts with a digit for numbers), which leads to the server chosen.
 PPU_FUNC(orig_004B1EC8); PPU_FUNC(sub_004B1EC8); PPU_FUNC(orig_004B1FA0); PPU_FUNC(sub_004B1FA0);
 PPU_FUNC(sub_004B0378); PPU_FUNC(sub_00060D78); PPU_FUNC(sub_004A6138); PPU_FUNC(sub_000112B0); PPU_FUNC(sub_00010AC0);                    // leaves a server; new; that list; memory
 PPU_FUNC(sub_00025FE0); PPU_FUNC(sub_000274F0); PPU_FUNC(sub_00024E88); PPU_FUNC(sub_00011A88); PPU_FUNC(sub_0001CA50); PPU_FUNC(sub_00010BC8); // two kinds of text: made, set, let go
@@ -443,12 +443,13 @@ PPU_FUNC(sub_004B1EC8) { // (network*, which kind of server)
     for (u32 i = 0; all && i < n; i++) {
         const u32 e = item(i); memset(P(e), 0, 28); game(sub_00025FE0, ctx, base, e); for (u32 k = 4; k <= 16; k += 4) game(sub_00011A88, ctx, base, e + k);
         std::string name = places[i]->s.server_name; for (char& c : name) if (c == '<' || c == '>') c = ' '; // the page would read them as its own signs
-        const std::string host = places[i]->id + kPlaceName; put(sub_000274F0, e, name); put(sub_0001CA50, e + 4, host + ":10075"); put(sub_0001CA50, e + 8, "http://" + host + ":10060/KILLZONEPS3_SVML/start.jsp "); st32(P(e + 24), i); st32(P(l + 8), i + 1); }
-    st32(P(state + 12), l); kz_log("net: the list of servers has %u", n); ctx.r[3] = l;
+        const std::string host = "s" + places[i]->id + kPlaceName; put(sub_000274F0, e, name); put(sub_0001CA50, e + 4, host + ":10075"); put(sub_0001CA50, e + 8, "http://" + host + ":10060/KILLZONEPS3_SVML/start.jsp"); st32(P(e + 24), i); st32(P(l + 8), i + 1); }
+    st32(P(l + 4), 1); st32(P(state + 12), l); st32(P(maker + 24), l); kz_log("net: the list of servers has %u", n); // the maker keeps it at +24, and frees that one
+    ctx.r[3] = l;
 }
 PPU_FUNC(sub_004B1FA0) { // (network*, address, name, password)
     const char* to = (const char*)P(A(1)); if (on) { const std::string url(to, strnlen(to, 255)); SAY("goes to %s", url.c_str());
-        for (auto& p : places) if (!p->id.empty() && url.starts_with(p->id + kPlaceName) && here != p.get()) {
+        for (auto& p : places) if (!p->id.empty() && url.starts_with("s" + p->id + kPlaceName) && here != p.get()) {
             here = p.get(); { std::lock_guard g(who_lock); led.clear(); spoken.clear(); } kz_log("net: the player goes to %s (%s)", p->s.server_name.c_str(), net_server_text(p->s).c_str()); } }
     orig_004B1FA0(ctx, base);
 }

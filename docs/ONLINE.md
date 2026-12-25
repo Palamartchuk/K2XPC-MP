@@ -35,6 +35,7 @@ For tests, `KZ_NET=C:\test\net.cfg` names another file, whatever the launcher sa
 | `rpcn`, `rpcn_user` | RPCN server and the name of the account there; empty: no sign-in |
 | `rpcn_secret`, `rpcn_token` | what that server gets for the password, and the token from its mail; encrypted for this Windows user (DPAPI) |
 | `rpcn_cert` | SHA-256 of the RPCN server's certificate; needed for a sign-in |
+| `servers` | file with the servers the player has added (see "Several servers"). With any in it they take the place of `server`, `ca` and `server_name` |
 | `log` | 1: most network calls in the log, one line each |
 
 ### The certificate
@@ -59,6 +60,20 @@ send it privately. To take it back, the host disables or removes the player.
   notice when the server answers `MediusLoginFailed` (-995), and only then. The server has to send the whole answer, as for a success: the game drops a shorter one.
 
 `KZ_TEST_VECTORS=<folder>` with the test `invite` writes tickets, good and bad, to try a server's check with.
+
+### Several servers
+A player can add up to ten servers (`userdata/servers.json`, `server_list.h`). K2XPC has none built in. The game has a page for the choice,
+`universeselect.jsp`, which shows up to ten names and skips itself when there is one. The closed servers sent that list. Now the game makes it from
+the player's file (`sub_004B1EC8` in `net.cpp`), so no server is asked and none can put another one into it.
+
+- The address in the list is `s<id>.k2xpc.scee.com`. When the game goes there (`sub_004B1FA0`), K2XPC takes that server's address and root certificate. The game's
+  sockets reach only the server chosen, until another is chosen.
+- `use` in the file names the server to go to without asking. When it is empty and there are several, the page asks.
+- `id` is the start of the SHA-256 of the root certificate, so a server that changes its certificate is another server.
+- Names and rules are text of other people: length, control characters and letters that turn the line around are checked, and `<` and `>` do not reach the page.
+- A server outside the local network is used only with an encrypted connection (`tunnel`).
+- The player's key and name are the same everywhere. Each server gets only signed tickets, never the key.
+- A file that is damaged or from a newer version is not overwritten. Entries it does not know are kept.
 
 ### Who may send
 Datagrams are given to the game only when they come from the server, from 127.0.0.1, or from an address the game has written to. Others are dropped, and `select`
@@ -141,7 +156,7 @@ These three also apply with online play off:
 - `ppu_thread_join` returns ESRCH for a thread that was joined before, and for a detached one that has ended. The voice library joins until it gets that.
 
 ## Tests
-`services_tests <EBOOT.elf> <empty folder> net` checks the sockets, the name service and the ticket within its own process. It runs only by name, and so do `rpcn` and `strangers`. `strangers` sends datagrams from 127.0.0.2 and checks that the game never sees them. `invite` checks invitations (also 6000 damaged ones), the host's files and the tickets. `net_settings` checks the settings file and the certificates.
+`services_tests <EBOOT.elf> <empty folder> net` checks the sockets, the name service and the ticket within its own process. It runs only by name, and so do `rpcn` and `strangers`. `servers` checks the list of servers and what may be in an entry. `strangers` sends datagrams from 127.0.0.2 and checks that the game never sees them. `invite` checks invitations (also 6000 damaged ones), the host's files and the tickets. `net_settings` checks the settings file and the certificates.
 `rpcn` checks the sign-in and needs an RPCN server with a test account: `KZ_TEST_RPCN="host user password"`. `KZ_NET_BUSY=1` makes the game find its ports in use.
 
 ## Missing
