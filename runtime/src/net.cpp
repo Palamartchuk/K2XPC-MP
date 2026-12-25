@@ -204,6 +204,7 @@ static bool route(sockaddr_in& h) {
     const u32 ip = ntohl(h.sin_addr.s_addr);
     if (ip == DNS_IP) { h.sin_addr.s_addr = htonl(INADDR_LOOPBACK); h.sin_port = htons(dns_port()); return true; }
     const u32 to = server(); const u16 port = ntohs(h.sin_port);
+    if (to && ip != to) for (auto& p : places) if (p.get() != here && p->ip == ip) { h.sin_addr.s_addr = htonl(to); return true; } // the game remembers names, also those of the server it was at before
     if (to) { std::lock_guard g(who_lock); if (ip == to) { led.erase(port); return true; }
         if (ip && (ip == told_ip() || (to >> 24 == 127 && ip >> 24 != 127 && net_local(ip) && of_this_pc(ip)))) { led[port] = ip; h.sin_addr.s_addr = htonl(to); return true; } }
     if (allowed(ip)) { std::lock_guard g(who_lock); if (spoken.size() < 64) spoken.insert(ip); return true; }
