@@ -233,7 +233,9 @@ std::string server_title() { return access.name.empty() ? me.name + "'s server" 
 std::string save_access(bool open) { return host_access_set(access_file(), open, server_title(), me.name, access.rules); }
 void restart_server() { if (server_up()) { local_server_stop(); local_server_start(root); } } // it reads host.json when it starts
 void set_reach(int who, const std::string& address) { // 0: only this PC, 1: invited, 2: anybody
-    HostSettings h; if (who) { h.tunnel = kTunnelPort; h.outside = address; } const bool other = h.tunnel != reach.tunnel; std::string w = host_settings_write(reach_file(), h); if (w.empty()) w = save_access(who == 2); if (other && w.empty()) restart_server(); go(Page::here, who ? L"INVITE" : L"WHO CAN JOIN"); if (!told(w) && who) tell(who == 2 ? "Anybody can join now. INVITE makes a file that you can give to everybody." : "Players you invite can join now. Press INVITE.", true);
+    HostSettings h; if (who) { h.tunnel = kTunnelPort; h.outside = address; } const bool other = h.tunnel != reach.tunnel; std::error_code ec; const auto was = fs::last_write_time(reach_file(), ec); std::string w = host_settings_write(reach_file(), h);
+    if (!other && !ec) fs::last_write_time(reach_file(), was, ec); // the outside address is only for invitations: a running server has nothing to read again
+    if (w.empty()) w = save_access(who == 2); if (other && w.empty()) restart_server(); go(Page::here, who ? L"INVITE" : L"WHO CAN JOIN"); if (!told(w) && who) tell(who == 2 ? "Anybody can join now. INVITE makes a file that you can give to everybody." : "Players you invite can join now. Press INVITE.", true);
 }
 void change_reach(int who) {
     if (!who) { set_reach(0, ""); return; } const std::string mine = reach.outside.empty() ? own_address() : reach.outside; const std::wstring here = wide(own_address());
