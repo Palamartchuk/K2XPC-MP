@@ -45,13 +45,15 @@ std::vector<DWORD> job_pids(HANDLE j) {
 }
 bool running(HANDLE j, const fs::path& root, const Program& p) { const std::wstring want = lower(exe(root, p).filename().wstring()); for (DWORD id : job_pids(j)) if (lower(fs::path(image(id)).filename().wstring()) == want) return true; return false; }
 
-// Who listens on a port of this PC, 0: nobody. The system's table answers at once, where a connection to a closed port takes two seconds.
+// Who listens on a port of this PC where a server at 127.0.0.1 would, 0: nobody; the other loopback addresses do not matter. The system's table answers at once, where a connection to a closed port takes two seconds.
+bool elsewhere(const MIB_TCPROW_OWNER_PID& r) { const DWORD a = ntohl(r.dwLocalAddr); return a >> 24 == 127 && a != INADDR_LOOPBACK; }
+bool elsewhere(const MIB_TCP6ROW_OWNER_PID& r) { return IN6_IS_ADDR_LOOPBACK((const IN6_ADDR*)r.ucLocalAddr); }
 DWORD listener(int port) {
     auto look = [&](ULONG family, auto* row0) -> DWORD {
         using Row = std::remove_pointer_t<decltype(row0)>; ULONG n = 0; std::vector<char> b;
         for (int i = 0; i < 5; i++) { const DWORD r = GetExtendedTcpTable(b.empty() ? nullptr : b.data(), &n, FALSE, family, TCP_TABLE_OWNER_PID_LISTENER, 0); if (r == NO_ERROR && !b.empty()) break; if (r != ERROR_INSUFFICIENT_BUFFER) return 0; n += 1024; b.assign(n, 0); if (i == 4) return 0; }
         const DWORD count = *reinterpret_cast<DWORD*>(b.data()); const Row* rows = reinterpret_cast<const Row*>(b.data() + (family == AF_INET ? offsetof(MIB_TCPTABLE_OWNER_PID, table) : offsetof(MIB_TCP6TABLE_OWNER_PID, table)));
-        for (DWORD i = 0; i < count; i++) if (ntohs((u_short)rows[i].dwLocalPort) == port) return rows[i].dwOwningPid ? rows[i].dwOwningPid : 4;
+        for (DWORD i = 0; i < count; i++) if (ntohs((u_short)rows[i].dwLocalPort) == port && !elsewhere(rows[i])) return rows[i].dwOwningPid ? rows[i].dwOwningPid : 4;
         return 0; };
     const DWORD a = look(AF_INET, (MIB_TCPROW_OWNER_PID*)nullptr); return a ? a : look(AF_INET6, (MIB_TCP6ROW_OWNER_PID*)nullptr);
 }
