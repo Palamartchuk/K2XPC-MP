@@ -44,19 +44,35 @@ MultiServer3 has the key of this root in its public source, the same for everyon
 It may be any RSA root of up to 2048 bits. The game's TLS knows nothing newer than SHA-1, so `net.cpp` (`set_root`) hands it the root without the check of the
 root's signature of itself. The certificate the server shows must be signed with SHA-1 (see "The server").
 
-### Invitations
-The host's launcher makes a key pair (P-256) for each player. The server gets the public half in `server/Horizon/static/players.json`; the private one goes to the
-player in `<player>.k2invite`, with the server's address, the player's name and the root certificate. The file lets anybody who has it play as that player:
-send it privately. To take it back, the host disables or removes the player.
+### Players
+`userdata/player.cfg` (the second player: `userdata/player2/player.cfg`) has the player's own key, P-256, made on this PC when it is first needed and encrypted
+for this Windows user. It is the same for every server; a server only gets the public half. People compare keys by the mark, `AB12-CD34`, the start of its
+SHA-256. A file from another PC cannot be read; `player_renew` makes a new key and keeps the old file, but names at servers belong to the old key.
 
-- `runtime/src/invite.h` has all of it: keys, the file, `players.json`, `host.json` (where the server listens, what address players are told) and the tickets.
-- The file is JSON, at most 16 KB, and is refused whole if anything in it is wrong: an unknown entry, a key whose halves do not belong together, a damaged
+### Entering a server
+`join.h` asks a server who it is (`GET /k2mp/info`) and enters the player there (`POST /k2mp/join`), at the port of the game's https, 10061, with TLS 1.2 or later.
+The certificate must be signed by the root the player has from the invitation, before anything is sent. The request has the name, the public key and the
+invitation's code, and is signed with the key over the server's id and the time, so it is of no use at another server. Asked with an address only
+(`server_look`), the root comes from the server itself: whoever is in between then could give their own.
+
+The ticket the game signs in with names its server too: its serial begins with the server's id (the first 8 bytes of the SHA-256 of its root), and a server takes
+no others. Client and server have to be new enough together: the server refuses an older client.
+
+### Invitations
+A `.k2invite` file, version 2, has the server (name, address, root certificate, rules), a code and an end date. One code can be for one player or a group. The
+code lets in whoever has it as long as it counts, but it does not let anybody play as somebody else: the key stays on the player's PC. The server
+keeps only the code's SHA-256, in `server/access.json`, with the uses left.
+- `runtime/src/invite.h` has the file, the host's `players.json`, `access.json` and `host.json` (where the server listens, what address players are told) and
+  the tickets. Launcher, `k2mp-admin` and server can change the lists at the same time: each holds `<file>.lock` meanwhile. Entries of newer versions stay.
+- The file is JSON, at most 16 KB, and is refused whole if anything in it is wrong: an unknown entry, a damaged
   certificate, an address that is not one, a server name with invisible characters.
-- `invite_accept` puts it into `online.cfg` in place of the server, the name and the sign-in, or changes nothing if that fails.
+- Version 1 is still read: it is for one player and has the private key in it, so whoever has the file plays as that player.
 - The tickets have "K2MP" as their signer, otherwise they are like the test tickets. A server that knows the key is needed. The key itself is never sent.
 - With a key the server may be outside the local network.
 - A refused invitation: the game itself only says "check network connection". `net.cpp` (0x4CA098, the game's function for the answer to the sign-in) shows a
   notice when the server answers `MediusLoginFailed` (-995), and only then. The server has to send the whole answer, as for a success: the game drops a shorter one.
+- `services_tests enter <file or address> <name> <folder>` does what the launcher does with an invitation; `KZ_NET=<folder>/online.cfg` then plays there.
+  `KZ_TEST_JOIN="<address>|<server folder>"` lets the test `join` try all answers of a running server.
 
 `KZ_TEST_VECTORS=<folder>` with the test `invite` writes tickets, good and bad, to try a server's check with.
 

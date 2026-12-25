@@ -199,3 +199,11 @@ void test_join(std::atomic<int>& c, std::atomic<int>& f, const fs::path& folder)
     CHECK(host_players_read(people, l).empty() && l.size() >= 2 && l[l.size() - 2].name == "Anna" && l[l.size() - 2].by.size() == 8); CHECK(host_player_ban(people, "Anna", true).empty() && why("", "Anna", k[0]) == Join::banned); CHECK(host_access_set(access, true, "", "", "").empty() && why("", "Admin", k[2]) == Join::bad_name && why("", "S0ny", k[2]) == Join::bad_name && why("", "Carl", k[2]) == Join::ok, "%s", w.c_str()); CHECK(why("", "Car1", k[3]) == Join::name_taken, "looks like it"); CHECK(why("", "Anna", k[4]) == Join::name_taken, "a banned player's name");
     for (const char* n2 : { "Anna", "4nna-", "Carl" }) host_player_remove(people, n2);
 }
+
+// services_tests enter <invitation, or an open server's address> <name> <player's folder>: what the launcher does with it, for tests with two games. Leaves online.cfg there for KZ_NET
+int test_enter(const char* what, const char* name, const fs::path& folder) {
+    fs::create_directories(folder); Invitation i; Player p; ServerInfo n; NetSettings s; std::string w; const fs::path file = fs::u8path(what); if (fs::exists(file)) w = invite_read(file, i); else w = server_look(what, i.entry, n);
+    if (w.empty()) w = server_info(i.entry, n); if (w.empty()) w = player_load(folder, p); if (w.empty()) w = server_join(i.entry, i.code, name, p.key);
+    if (w.empty()) { p.name = name; w = player_save(folder, p); } ServerList l; if (w.empty()) w = server_list_put(l, i.entry); s.servers_file = folder / "servers.json"; s.servers = l; s.name = name; s.player_key = p.key; if (w.empty()) w = server_list_write(s.servers_file, l); if (w.empty() && !net_settings_write(folder / "online.cfg", s)) w = "online.cfg is not written";
+    printf("%s\n", w.empty() ? ("entered " + i.entry.name + " as " + name + ", key " + p.mark).c_str() : w.c_str()); return w.empty() ? 0 : 1;
+}

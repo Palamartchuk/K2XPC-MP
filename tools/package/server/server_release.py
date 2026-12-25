@@ -11,7 +11,7 @@ import package_check as pc
 
 PROGRAMS = ('Horizon', 'SVO'); UPSTREAM = 'https://github.com/GitHubProUser67/MultiServer3'
 SETTINGS = {'Horizon': ('MultiServerLibrary', 'db.config', 'horizon', 'medius', 'dme', 'muis', 'nat', 'bwps', 'ebootdefs'), 'SVO': ('MultiServerLibrary', 'db.config', 'svo')}
-TOP = ('BUILD.json', 'LICENSE', 'README.txt', 'CHANGES.txt', 'NOTICES.txt')
+TOP = ('BUILD.json', 'LICENSE', 'README.txt', 'CHANGES.txt', 'NOTICES.txt', 'k2mp-admin', 'k2mp-admin.cmd')
 SETTINGS_DIR = 'K2XPC/static'  # in the server's repository: <this>/Horizon/*.json and <this>/SVO/*.json
 
 def stop(*lines): sys.exit('\n'.join(['server_release: ' + lines[0]] + ['  ' + l for l in lines[1:]]))
@@ -209,6 +209,7 @@ README = '''Game server for Killzone 2 online, for K2XPC-MP: Horizon and SVO of 
 A separate program under the GNU General Public License, version 3 (LICENSE), without any warranty. Works of others in it: NOTICES.txt.
 
 K2XPC-MP starts and stops it. It listens on 127.0.0.1, this PC only, until its owner changes that in the launcher.
+Without the launcher: k2mp-admin makes invitations, lists, removes and bans players, opens and closes the server.
 Its keys and certificates are made on this PC at the first start. Never give them, or this folder after use, to others.
 
 Source: commit %s, in the archive %s
@@ -240,6 +241,8 @@ def release(repo, folder, out, test=False):
     for f in keep:
         if f.split('/')[0] in PROGRAMS or f == 'BUILD.json': os.makedirs(os.path.dirname(top + '/' + f), exist_ok=True); shutil.copy(folder + '/' + f, top + '/' + f)
     shutil.copy(tmp + '/src/LICENSE', top + '/LICENSE')
+    for f in ('k2mp-admin', 'k2mp-admin.cmd'):  # the commands for a host without the launcher
+        if os.path.exists(tmp + '/src/K2XPC/' + f): shutil.copy(tmp + '/src/K2XPC/' + f, top + '/' + f)
     if 'GNU GENERAL PUBLIC LICENSE' not in open(top + '/LICENSE', encoding='utf-8').read(400) or os.path.getsize(top + '/LICENSE') < 30000: stop('LICENSE is not the full text of the GPLv3')
     ch = changes(repo, commit); write(top + '/CHANGES.txt', ch); write(top + '/README.txt', README % (commit, name + '-source.zip')); n = notices(folder, keep, tmp + '/src', top)
     extra = tmp + '/extra'; write(extra + '/CHANGES.txt', ch); write(extra + '/BUILDING.txt', BUILDING % (commit, b['dotnet_sdk'])); write(extra + '/COMMIT', commit + '\n')
