@@ -41,7 +41,30 @@ cp build/tools/ppurecomp.exe tools/ppurecomp/hooks.txt "$O/tools/"
 cp tools/spurecomp/spurecomp.py tools/spurecomp/regflow.py tools/spurecomp/floatrun.py tools/spurecomp/spu_isa.py tools/spurecomp/programs.py tools/spurecomp/analyze.py "$O/tools/spurecomp/"
 cp runtime/game/shaders/pipelines.k2x "$O/sdk/shaders/"     # render states and program hashes: tools/shaders/pipeline_list.py
 cp tools/shaders/prepare.py tools/shaders/extract.py tools/shaders/sho.py "$O/tools/shaders/"; cp tools/psarc/psarc.py "$O/tools/psarc/"; cp tools/versions/pspatch.py "$O/tools/versions/"
-if [ -n "$SERVER" ]; then "$TC/python/python" -B tools/package/server/server_release.py lay "$SERVER" "$O/server" || exit 1; fi
+if [ -n "$SERVER" ]; then "$TC/python/python" -B tools/package/server/server_release.py lay "$SERVER" "$O/server" || exit 1
+  sed 's/$/\r/' > "$O/HOSTING.txt" <<'EOT'
+Letting other people play on the server on your PC
+
+In K2XPC press ONLINE, HOST ON THIS PC, INVITE A PLAYER. It asks for the address the others use, then makes a file for one player.
+Send it to that player in a private message.
+
+Which address?
+  - Somebody in the same house: the address of this PC at home. K2XPC suggests it.
+  - Somebody over the internet: your public address, which your router or your internet provider shows.
+
+What has to let them through. K2XPC changes neither of these:
+  - Windows. It may ask whether Horizon and SVO may use the network: allow it, or nobody else gets in.
+  - Your router, only for the internet. Forward these ports to this PC (often called "port forwarding" or "virtual server"):
+
+      TCP  10060, 10061, 10071, 10073, 10075, 10078
+      UDP  50000 to 50063
+
+    They belong to the server alone and are open only while it runs. Port 10077 is the server's own: do not forward it.
+
+The server runs while K2XPC or the game is open on this PC. To remove somebody while you play, open K2XPC again: ONLINE,
+HOST ON THIS PC, PLAYERS.
+EOT
+fi
 cp -r "$TC/llvm/." "$O/toolchain/llvm/"; mkdir -p "$O/toolchain/python"; cp -r "$TC/python/." "$O/toolchain/python/"
 cat > "$O/THIRD_PARTY.txt" <<'EOT'
 K2XPC includes these programs of others, unchanged, to build the game on this PC from your own copy:

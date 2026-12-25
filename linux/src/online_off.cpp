@@ -3,3 +3,4 @@
 ImportFn net_lookup(const char*) { return nullptr; }
 void net_callbacks(PPUContext&) {}
 bool pad_mine() { return true; }
+PPU_FUNC(orig_004CA098); PPU_FUNC(sub_004CA098); PPU_FUNC(sub_004CA098) { orig_004CA098(ctx, base); } // the answer to the sign-in

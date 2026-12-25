@@ -29,13 +29,14 @@ A controller, keyboard or mouse plays in the window you clicked last.
 
 **Other people** (not tried yet with two PCs):
 
-1. On the same page press WHO CAN JOIN and enter the address the others use: this PC's address at home, or your public address for the internet.
+1. On the same page press INVITE A PLAYER. The first time it asks for the address the others use: this PC's address at home, or your public address for the
+   internet. WHO CAN JOIN changes it, or lets only this PC in again.
 2. Windows may ask whether Horizon and SVO may use the network. For the internet, your router has to pass these ports on to this PC: TCP 10060, 10061, 10071, 10073,
-   10075 and 10078, UDP 10070 and 50000 up. K2XPC changes neither Windows' firewall nor the router.
-3. Press INVITE A PLAYER, enter the friend's name and save the file. Send it privately; every player needs one of their own.
+   10075 and 10078, UDP 50000 to 50063. K2XPC changes neither Windows' firewall nor the router.
+3. Enter the friend's name and save the file. Send it privately; every player needs one of their own.
    The first time, K2XPC starts the server for a moment to make its certificate.
 
-PLAYERS lists who can join. REMOVE ends an invitation.
+PLAYERS lists who can join. REMOVE ends an invitation, also while you play: open K2XPC again for it.
 
 ## Meeting in a match
 One player chooses CREATE GAME, the other JOIN GAME. Both set their status to ready.

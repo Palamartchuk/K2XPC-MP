@@ -154,6 +154,7 @@ online::Host host; std::wstring message; bool message_good = false; // message: 
 Invitation invitation; size_t player_at = 0; bool sure = false;   // sure: REMOVE was pressed once
 bool starting = false, offline_now = false; std::string server_wrong; // PLAY waits for the server on this PC; PLAY OFFLINE; why the server did not start
 bool preparing = false, prepared_on = false; // INVITE A PLAYER waits for the server's first run, which makes the certificate; it ran already
+bool runs_elsewhere = false; // the server on this PC, for another K2XPC
 bool reach_late = false; // WHO CAN JOIN was changed, but another K2XPC keeps the server running as it was
 ULONGLONG second_at = 0; // when SECOND PLAYER was pressed: the page says for a while that it is coming
 void tell(const std::string& t, bool good = false) { message = wide(t); message_good = good; }
@@ -167,7 +168,7 @@ bool server_up() { const ServerState s = local_server_state(); return s == Serve
 std::wstring server_words(uint32_t& c) { // the server on this PC, for the player
     std::string why; const ServerState st = local_server_state(&why); c = 0xF4F0EB; if (!server_wrong.empty() || st == ServerState::failed) { c = 0xFF9484; return wide(!server_wrong.empty() ? server_wrong : why.empty() ? "The server on this PC did not start." : why); }
     if (preparing) { c = 0xFFD56A; return L"Preparing the server\x2026"; }
-    if (starting || st == ServerState::starting) { c = 0xFFD56A; return L"Starting the server\x2026"; } if (st == ServerState::on) { c = 0x8FE6A4; return L"\x2713  The server is running."; } if (reach_late) return L"Another K2XPC runs the server."; return L"The server is not running. PLAY starts it.";
+    if (starting || st == ServerState::starting) { c = 0xFFD56A; return L"Starting the server\x2026"; } if (st == ServerState::on) { c = 0x8FE6A4; return L"\x2713  The server is running."; } if (runs_elsewhere) { c = 0x8FE6A4; return L"\x2713  The server is running, for another K2XPC."; } return L"The server is not running. PLAY starts it.";
 }
 bool second_possible() { return launcher_player == 1 && online_on && online_problem.empty() && cfg.rpcn.host.empty() && !invited() && host.ready(); } // an account or an invitation is one player's
 bool second_coming() { return second_at && GetTickCount64() - second_at < 15000; }
@@ -194,7 +195,7 @@ void change_reach() { // WHO CAN JOIN
     if (server_up()) { local_server_stop(); local_server_start(root); } // it reads the file when it starts
 }
 void invite_player() {
-    if (!for_others()) { tell("Only this PC can join. Change WHO CAN JOIN first."); return; } if (!host_wrong.empty()) { tell(host_wrong); return; }
+    if (!host_wrong.empty()) { tell(host_wrong); return; } if (!for_others()) { change_reach(); host_load(); if (!for_others()) return; } // asks for the address, then goes on
     Invitation i; i.server = reach.address; i.server_name = cfg.name + "'s server"; if (const std::string w = enter_own_name(); !w.empty()) { tell(w); return; } save_entry(); // so that nobody else gets the host's name
     if (const fs::path c = local_server_certificate(root); !there(c)) { preparing = true; prepared_on = server_up(); server_wrong.clear(); local_server_start(root); return; } // follow() goes on when it is there
     else if (const std::string w = net_root_read(c, i.root); !w.empty()) { tell(w); return; }
@@ -248,7 +249,7 @@ int buttons(const Add& add, const std::wstring& keep) {
         if (second_possible()) again(L"SECOND PLAYER", [] { second_player(); }); leave(); break;
     case Page::here: {
         if (!server_here || !online_on) { put(L"HOST HERE", [] { choose("host"); go(page); }); leave(); break; }
-        const bool up = server_up(); again(up ? L"STOP SERVER" : L"START SERVER", [up] { server_wrong.clear(); if (up) local_server_stop(); else local_server_start(root); });
+        const bool up = server_up(); if (!runs_elsewhere) again(up ? L"STOP SERVER" : L"START SERVER", [up] { server_wrong.clear(); if (up) local_server_stop(); else local_server_start(root); });
         again(for_others() ? L"WHO CAN JOIN: OTHER PEOPLE" : L"WHO CAN JOIN: ONLY THIS PC", [] { change_reach(); }); again(L"INVITE A PLAYER", [] { invite_player(); });
         if (!players.empty()) put(L"PLAYERS", [] { player_at = 0; second_look(); go(Page::players); }); name(); leave(); break; }
     case Page::players: {
@@ -279,7 +280,9 @@ void follow() {
     if (preparing && st != ServerState::starting) { // the server is not kept running for this
         const bool made = st == ServerState::on && there(local_server_certificate(root)); preparing = false; if (!prepared_on || !made) local_server_stop();
         if (made) invite_player(); else tell(why.empty() ? "The server did not make its certificate." : why); go(page, L"INVITE A PLAYER"); }
-    if (static ULONGLONG next = 0; page == Page::here && GetTickCount64() >= next) { next = GetTickCount64() + 500; reach_late = server_here && st != ServerState::starting && local_server_older(root, reach_file()); }
+    if (static ULONGLONG next = 0; GetTickCount64() >= next) { next = GetTickCount64() + 500;
+        const bool other = online_on && server_here && local_server_elsewhere(root); reach_late = online_on && server_here && st != ServerState::starting && local_server_older(root, reach_file());
+        if (other != runs_elsewhere) { runs_elsewhere = other; if (open()) host.refresh(L""); } }
     static int signing = 0; if (const bool told = tell_sign_in((HWND)host.window); told || signing != sign_state) { signing = sign_state; if (open()) host.refresh(L""); }
 }
 std::wstring key_of_page() {
@@ -310,12 +313,12 @@ void texts(const Row& row, const Say& say, float& y) {
             say(L"Only this PC can join until you choose otherwise. Nothing is installed in Windows.", SOFT); if (invited() || !net_server_text(cfg).empty()) say(L"The server you use now is kept: ENTER AN ADDRESS" + std::wstring(invited() ? L" or the invitation" : L"") + L" brings it back.", SOFT); break; }
         row(L"YOUR NAME", wide(cfg.name), WHITE); row(L"WHO CAN JOIN", for_others() ? L"those you invite, at " + wide(reach.address) : L"only this PC", WHITE); row(L"PLAYERS", players.empty() ? L"nobody yet; you are added when you play" : std::to_wstring(players.size()) + (players.size() == 1 ? L" can join" : L" can join, you included"), WHITE); status(); y += 4;
         if (reach_late) say(L"The change to WHO CAN JOIN applies when all K2XPC windows are closed: another one keeps the server running as it was.", WARN);
-        if (for_others()) say(L"Windows may ask whether Horizon and SVO may use the network: without that nobody else gets in. For friends over the internet your router has to pass the server's ports on to this PC. K2XPC changes neither (docs\\ONLINE.md has the ports).", WARN);
-        say(for_others() ? L"INVITE A PLAYER makes a file for one friend. If your address changes, the invitations have to be made again." : L"To play with others, press WHO CAN JOIN, then INVITE A PLAYER.", SOFT); break;
+        if (for_others()) say(L"Windows may ask whether Horizon and SVO may use the network: without that nobody else gets in. For friends over the internet your router has to pass the server's ports on to this PC. K2XPC changes neither: HOSTING.txt, beside K2XPC.exe, has the ports.", WARN);
+        say(for_others() ? L"INVITE A PLAYER makes a file for one friend. If your address changes, the invitations have to be made again." : L"To play with others, press INVITE A PLAYER. It asks for the address they use to reach this PC.", SOFT); break;
     case Page::players: {
         note(); if (!host_wrong.empty()) row(L"NOTE", wide(host_wrong), BAD); const size_t from = player_at < 5 ? 0 : player_at - 4;
         for (size_t k = from; k < players.size() && k < from + 9; k++) row(k == from ? L"PLAYERS" : L"", (k == player_at ? L"\x25B8  " : L"     ") + wide(players[k].name) + (here_too(players[k]) ? L"   (this PC)" : players[k].enabled ? L"" : L"   (switched off)"), k == player_at ? 0xFFB98A : WHITE);
-        say(sure ? L"The invitation stops working at once. To let this player in again, make a new one." : L"A removed player's invitation stops working.", sure ? WARN : SOFT); break; }
+        say(sure ? L"The invitation stops working at once. To let this player in again, make a new one." : L"A removed player's invitation stops working.", sure ? WARN : SOFT); say(L"You can remove somebody while you play: open K2XPC again and come back to this page.", SOFT); break; }
     case Page::address:
         note(); if (server_here || invited() || server_choice.empty()) { row(L"ADDRESS", L"For a server whose address and certificate you were given, or one of your own on your network.", WHITE); y += 4; if (invited()) say(L"This takes the place of your invitation to " + where() + L". Keep its file if you want to go back.", WARN); break; }
         row(L"ADDRESS", net_server_text(cfg).empty() ? L"\x2717  not set" : where(), net_server_text(cfg).empty() ? WARN : WHITE); row(L"CERTIFICATE", !cfg.ca.empty() ? L"\x2713  chosen" : L"\x2717  not chosen", !cfg.ca.empty() ? WHITE : WARN); row(L"SIGN-IN", cfg.rpcn.host.empty() ? L"none" : L"\x2713  " + wide(cfg.rpcn.host), WHITE); row(L"YOUR NAME", wide(cfg.name), WHITE); status(); y += 4;

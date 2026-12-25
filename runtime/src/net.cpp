@@ -30,6 +30,7 @@
 #include "net.h"
 #include "net_settings.h"
 #include "invite.h"
+#include "gpu/notice.h"
 #include <atomic>
 #include <chrono>
 #include <map>
@@ -347,6 +348,7 @@ NET(sceNpManagerGetChatRestrictionFlag) { st32(P(A(0)), 0); RET(OK); }
 // knows that key. Without that and without a sign-in (settings: rpcn) this one names "TEST" as its signer: signed
 // with the tester's own key (settings: key), or not at all. A server that checks signatures refuses it without that key's public half;
 // MultiServer3 is built without the check. net_place_problem keeps it on the local network.
+bool net_refused(s32 status) { return status == -995 && !cfg.player_key.empty(); } // MediusLoginFailed, to an invitation
 static std::vector<u8> own_ticket(u32 major, u32 minor, const std::string& service) {
     const s64 now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); const bool invited = !cfg.player_key.empty();
     std::vector<u8> t = ticket_make({ cfg.name, cfg.region, service, invited ? "K2MP" : "TEST", invited ? "" : "K2XPC-TEST", now - 60000, now + 900000, major, minor }, invited ? cfg.player_key : cfg.key);
@@ -393,3 +395,14 @@ NET(sceNpLookupDestroyTransactionCtx) { RET(OK); }
 NET(sceNpLookupAbortTransaction) { RET(OK); }
 NET(sceNpLookupNpIdAsync) { char n[17] = {}; memcpy(n, P(A(1)), 16); put_npid(A32(2), n); RET(OK); } // (transaction, name*, NP ID*, priority, option)
 NET(sceNpLookupPollAsync) { if (A32(1)) st32(P(A(1)), 0); RET(OK); }
+
+// ---- the server's answer to the sign-in. The game shows only "check network connection" for a refusal, with the same words as for a server that is not there.
+// Here its own function gets the answer: (answer*, 0 if it was refused; 0; request*, with the server's status at +1C). A K2XPC server says LoginFailed for a player who
+// is not in the host's list, and something else for one who is signed in already or for a fault of its own; only the first is told as that.
+PPU_FUNC(orig_004CA098); PPU_FUNC(sub_004CA098);
+PPU_FUNC(sub_004CA098) {
+    const u32 answer = (u32)ctx.r[3], request = (u32)ctx.r[5]; const s32 status = !answer && request ? (s32)ld32(base + request + 0x1C) : 0;
+    if (status) kz_log("net: the sign-in failed, status %d", status);
+    if (net_refused(status)) rsx::notice_online("THE SERVER DID NOT ACCEPT YOUR INVITATION: ASK THE HOST FOR A NEW ONE");
+    orig_004CA098(ctx, base);
+}

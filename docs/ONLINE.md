@@ -55,6 +55,8 @@ send it privately. To take it back, the host disables or removes the player.
 - `invite_accept` puts it into `online.cfg` in place of the server, the name and the sign-in, or changes nothing if that fails.
 - The tickets have "K2MP" as their signer, otherwise they are like the test tickets. A server that knows the key is needed. The key itself is never sent.
 - With a key the server may be outside the local network.
+- A refused invitation: the game itself only says "check network connection". `net.cpp` (0x4CA098, the game's function for the answer to the sign-in) shows a
+  notice when the server answers `MediusLoginFailed` (-995), and only then. The server has to send the whole answer, as for a success: the game drops a shorter one.
 
 `KZ_TEST_VECTORS=<folder>` with the test `invite` writes tickets, good and bad, to try a server's check with.
 
@@ -92,7 +94,7 @@ SECOND PLAYER starts `K2XPC.exe --player 2 --play`. The built game, the update a
 in `userdata/player2`. While two K2XPC run, a controller acts only on the one in front (`pad_mine`, two_copies.cpp).
 
 ## The way into a match
-Ports are the server's: universe 10071, sign-in 10075, lobby 10078, matches 10073 (TCP) and 50000 up (UDP), address check 10070 (UDP), menus 10060
+Ports are the server's: universe 10071, sign-in 10075, lobby 10078, matches 10073 (TCP) and 50000 up (UDP, one for each connection to a match), menus 10060
 (http) and 10061 (https).
 
 - A guest joins the **party** of the match first and the match after it. The host must be told of the guest there: the game asks for notices with

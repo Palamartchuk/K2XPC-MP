@@ -124,6 +124,10 @@ void work(fs::path root, unsigned me) {
 
 bool local_server_installed(const fs::path& root) { std::error_code ec; return fs::is_regular_file(exe(root, kPrograms[0]), ec) && fs::is_regular_file(exe(root, kPrograms[1]), ec); }
 fs::path local_server_certificate(const fs::path& root) { return root / "server/SVO/static/SSL/MultiServer_rootca.pem"; }
+bool local_server_elsewhere(const fs::path& root) {
+    if (Job::held) return false; Handle j(OpenJobObjectW(JOB_OBJECT_QUERY, FALSE, object_name(root, L"job").c_str()));
+    return j && running(j.h, root, kPrograms[0]) && running(j.h, root, kPrograms[1]);
+}
 bool local_server_older(const fs::path& root, const fs::path& file) {
     WIN32_FILE_ATTRIBUTE_DATA a; if (!GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &a)) return false;
     Handle j(OpenJobObjectW(JOB_OBJECT_QUERY, FALSE, object_name(root, L"job").c_str())); if (!j) return false;

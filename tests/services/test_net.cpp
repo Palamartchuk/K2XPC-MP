@@ -221,9 +221,9 @@ static void test_local_server() {
     HANDLE ready = CreateEventA(nullptr, FALSE, FALSE, "Local\\K2XPC-test-user-ready"), user[2]; const std::wstring arg = L"--use-server \"" + root.wstring() + L"\""; for (auto& u : user) { u = other_program(me, arg); CHECK(u != nullptr); } for (int i = 0; i < 2; i++) CHECK(!WaitForSingleObject(ready, 15000));
     CHECK(runs(0) == 1 && runs(1) == 1, "still one server");
     // A file written now is news to that server. Stopped and started here it goes on, for the others hold it
-    const fs::path news = root / "server/host.json"; CHECK(!local_server_older(root, news), "no such file"); Sleep(50); std::ofstream(news) << 1; CHECK(local_server_older(root, news)); local_server_stop(); local_server_start(root); CHECK(wait(ServerState::on)); CHECK(runs(0) == 1 && local_server_older(root, news), "still the old one");
-    local_server_stop(); CHECK(local_server_state() == ServerState::off); Sleep(300); CHECK(open(10071) == INVALID_SOCKET); TerminateProcess(user[0], 1); Sleep(300); CHECK(open(10071) == INVALID_SOCKET, "the other one still has it");
-    TerminateProcess(user[1], 1); CHECK(gone(), "ends with the last");
+    const fs::path news = root / "server/host.json"; CHECK(!local_server_older(root, news), "no such file"); Sleep(50); std::ofstream(news) << 1; CHECK(local_server_older(root, news)); local_server_stop(); local_server_start(root); CHECK(wait(ServerState::on)); CHECK(runs(0) == 1 && local_server_older(root, news), "still the old one"); CHECK(!local_server_elsewhere(root), "this one has it too");
+    local_server_stop(); CHECK(local_server_state() == ServerState::off); Sleep(300); CHECK(open(10071) == INVALID_SOCKET); CHECK(local_server_elsewhere(root), "it runs for the others"); TerminateProcess(user[0], 1); Sleep(300); CHECK(open(10071) == INVALID_SOCKET, "the other one still has it");
+    TerminateProcess(user[1], 1); CHECK(gone(), "ends with the last"); CHECK(!local_server_elsewhere(root));
     // Two started at the same moment start it once
     for (auto& u : user) { CloseHandle(u); u = other_program(me, arg); } for (int i = 0; i < 2; i++) CHECK(!WaitForSingleObject(ready, 15000)); CHECK(runs(0) == 2 && runs(1) == 2, "%d %d", runs(0), runs(1)); for (auto& u : user) { TerminateProcess(u, 1); CloseHandle(u); } CHECK(gone()); CloseHandle(ready);
     // Half of it dies: said, the other half ends too, and it can be started again
