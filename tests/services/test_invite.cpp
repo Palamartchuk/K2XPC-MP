@@ -35,6 +35,7 @@ static const char root64[] = // a root certificate made for the tests, RSA 1024
     "hvcNAQEFBQADgYEAdNjIRguyL+V0nsBmNG6WOh7Ny3Tszbh7u4mCUta5Q0bthcLl"
     "gMgiU1b5xAP299PNEq2wQHVKPLyLvX9RGIr8dUZYgi+/I4KIPM3lDuU3/APz9V1Z"
     "kERdP0irn2BlJ7TiOc+7p3el+p9YSN9CLI4Ma1Fza1L45w9UcBKS561JUQU=";
+std::string test_root() { std::string s = std::string("-----BEGIN CERTIFICATE-----\n") + root64 + "\n-----END CERTIFICATE-----\n"; net_root_check(s, "root"); return s; }
 static std::string swap(std::string s, const std::string& a, const std::string& b) { const size_t i = s.find(a); return i == s.npos ? s : s.replace(i, a.size(), b); }
 
 static bool signed_by(const std::vector<u8>& t, const std::string& open) { // as a server checks it: over the ticket up to the signature's own header
