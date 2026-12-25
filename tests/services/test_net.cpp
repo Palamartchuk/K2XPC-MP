@@ -12,7 +12,7 @@
 static bool by_name(const char* test) { const bool r = only && !strcmp(only, test); if (!r) printf("  not asked for\n"); return r; }
 // Online play against sockets of this process; only with "net" as the test's name, because the runtime decides once whether it is offline
 static u32 guest_to(u32 ip, u16 port) { u32 a = galloc(16); st8(P(a), 16); st8(P(a + 1), 2); st16(P(a + 2), port); st32(P(a + 4), ip); return a; }
-PPU_FUNC(sub_004B1118); // game_fixes.cpp
+PPU_FUNC(sub_004B1118); PPU_FUNC(sub_00A6152C); // game_fixes.cpp
 static void test_net() {
     if (!by_name("net")) return;
     const u32 v = galloc(4), a = galloc(16), al = galloc(4), buf = galloc(4096), rd = galloc(128), wr = galloc(128), tv = galloc(16);
@@ -83,6 +83,11 @@ static void test_net() {
     CHECK(!lib("sceNpManagerGetTicket", buf, al)); CHECK(size == 8u + ld16(P(buf + 6)), "the length in its header");
     CHECK(ld16(P(buf)) == 0x2101, "%04X", ld16(P(buf))); CHECK(ld16(P(buf + 8)) == 0x3000);
     { PPUContext c{}; memset(P(buf), 0, 64); st32(P(buf + 8), buf + 16); c.r[3] = buf; sub_004B1118(c, g_mem); CHECK(c.r[3] == buf, "no party left: nobody is joined, and address 0 is not read"); }
+    { // closing the game from the menus after a match: the weapon's name for the next level, at +23336, was in memory that is gone by then
+      const u32 o = galloc(0x6000), s = galloc(64), none = galloc(16), was = ld32(P(0x011B0830)); st32(P(0x011B0830), none);
+      auto end = [&](u32 name) { memset(P(o), 0, 0x6000); st32(P(s), 9); st32(P(none), 5); for (u32 i : { 23312u, 23316u, 23328u }) st32(P(o + i), s); st32(P(o + 23336), name); PPUContext c = self(); c.r[1] -= 0x400; c.r[3] = o; sub_00A6152C(c, g_mem); };
+      CHECK(!readable(0x308A24F0)); end(0x308A24F0); CHECK(ld32(P(s)) == 6 && ld32(P(none)) == 5, "%u %u: the others are counted down, the empty one is as before", ld32(P(s)), ld32(P(none)));
+      end(s); CHECK(ld32(P(s)) == 5 && ld32(P(none)) == 5, "%u %u: a name that is there is counted down itself", ld32(P(s)), ld32(P(none))); st32(P(0x011B0830), was); }
     st32(P(al), 7); CHECK(!lib("sceNpBasicAddPlayersHistoryAsync", a, 1, 0, al) && !ld32(P(al)), "no request left open: the game would wait for its end");
     { // friends and blocked players: from the file, and to it when the game adds or blocks somebody
         const fs::path u = fs_user_root(); fs::remove(u / "friends.json"); std::vector<u32> told; const u32 list = buf, info = buf + 64, id = buf + 700;
@@ -94,6 +99,17 @@ static void test_net() {
         CHECK(!lib("sceNpBasicGetFriendPresenceByIndex", 0, info, info + 216, 0) && !strcmp((char*)P(info), "Anna") && !strcmp((char*)P(info + 36), "Anna") && !ld8(P(info + 88)) && !ld32(P(info + 216)) && ld8(P(info + 220)) == 0xEE); CHECK(lib("sceNpBasicGetFriendPresenceByIndex", 1, info, 0, 0));
         lib("cellSysutilCheckCallback"); CHECK(!told.empty(), "the handler is told"); std::string events; for (int i = 0; i < 9 && !lib("sceNpBasicGetEvent", al, info, 0, 0); i++) events += std::to_string(ld32(P(al))) + " "; CHECK(events == "1 11 ", "%s", events.c_str());
         npid(id, "Anna"); npid(id + 36, "Bobby"); npid(id + 72, "Tester_1"); CHECK(!lib("sceNpBasicAddPlayersHistoryAsync", id, 3, 0, al)); const Friends f = friends_read(u); CHECK(f.met.size() == 1 && f.met[0].name == "Bobby", "friends and the player's own name are not among those met"); }
+    { // the list of friends who play, asked for behind the game's back, when the line fails: the game deletes it, or its owner waits for it before it signs out
+        constexpr u32 SENDER = 0xF21224, NP = 0xF21220, LIST = 0xF20F84, OWNER_CLASS = 0xFAF948; enum { WAITING = 0, READY = 1, ENDING = 2 };
+        friends_add(fs_user_root(), "Anna"); const u32 m = galloc(512), o = galloc(16), list = galloc(20), array = galloc(8), kind = galloc(48); memset(P(m), 0, 512); u32 state = READY, asked = 0, made = 0, given_back = 0;
+        const std::pair<u32, u32> was[] = { { OWNER_CLASS + 20, ld32(P(OWNER_CLASS + 20)) }, { OWNER_CLASS + 84, ld32(P(OWNER_CLASS + 84)) }, { OWNER_CLASS + 88, ld32(P(OWNER_CLASS + 88)) } };
+        st32(P(OWNER_CLASS + 20), callback<0>([&](PPUContext&) -> u64 { return state; })); st32(P(kind + 20), callback<1>([&](PPUContext& ctx) -> u64 { CHECK(ARG(0) == list && ld32(P(list)) == kind, "asked of a list that is there"); asked++; return WAITING; }));
+        st32(P(OWNER_CLASS + 84), callback<2>([&](PPUContext&) -> u64 { made++; st32(P(list), kind); st32(P(array), list); st32(P(m + 236), 1); st32(P(LIST), list); return list; })); auto gone = [&] { memset(P(list), 0, 20); st32(P(array), 0); st32(P(m + 236), 0); st32(P(LIST), 0); };
+        st32(P(OWNER_CLASS + 88), callback<3>([&](PPUContext& ctx) -> u64 { CHECK(ARG(1) == list && ld32(P(list)) == kind, "a list that is there is given back"); given_back++; gone(); return 0; }));
+        auto sign_in = [&] { state = READY; st32(P(m), OWNER_CLASS); st32(P(m + 240), array); st32(P(m + 252), 1); st32(P(NP), 1); st32(P(o + 12), m); st32(P(SENDER), o); }; auto sign_out = [&] { st32(P(SENDER), 0); st32(P(NP), 0); }; auto frame = [] { lib("cellSysutilCheckCallback"); };
+        sign_in(); frame(); frame(); CHECK(made == 1 && asked == 1 && !given_back, "%u %u %u", made, asked, given_back); gone(); frame(); frame(); CHECK(made == 1 && asked == 1 && !given_back, "the game has deleted it: not asked again, not given back"); // stopped the game: address 14
+        sign_out(); frame(); sign_in(); frame(); frame(); CHECK(made == 2 && asked == 2, "signed in again: %u %u", made, asked); state = ENDING; frame(); CHECK(given_back == 1 && asked == 2, "its owner ends: given back at once"); frame(); CHECK(made == 2 && given_back == 1, "and no other asked for");
+        sign_out(); frame(); for (auto [at, v] : was) st32(P(at), v); friends_remove(fs_user_root(), "Anna"); }
     CHECK(!lib("sceNpManagerGetNpId", a) && !strcmp((char*)P(a), "Tester_1"));
 }
 // The file of friends, blocked players and players met: what the launcher and the game do to it

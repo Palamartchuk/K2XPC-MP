@@ -3,6 +3,7 @@
 // The server shows a key whose SHA-256 has to be the one of its entry; before that is checked nothing is sent. Then the player's own key signs what the server asks: only players on
 // the host's list get further than its entrance, where one asks about it and joins (join.h). There is no way around it: no tunnel, no connection.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -26,9 +27,11 @@ std::string tunnel_own(const std::filesystem::path& server);                    
 // For the game's sockets (net.cpp): puts the local address that leads to `port` of the server into `to` (a sockaddr_in). The game's socket is bound to 127.0.0.1 if it was not yet
 bool tunnel_tcp(Tunnel* t, uintptr_t game, uint16_t port, void* to);
 bool tunnel_udp(Tunnel* t, uintptr_t game, uint16_t port, void* to);
+bool tunnel_interrupted(Tunnel* t);                                                                // nothing came from the server for a while, less than a minute ago, and now it answers again
 Tunnel* tunnel_from(uint16_t local, uint16_t& port);                                               // whose local port that is, and which port of the server it stands for; null: none of these
 
 // The sealed datagram, for the tests: keys of 32 bytes; number starts at 1
 std::string tunnel_seal(const std::string& key, const std::string& session, uint64_t number, const std::string& plain);
 bool tunnel_unseal(const std::string& key, const std::string& packet, uint64_t& number, std::string& plain);
+struct TunnelEar { std::atomic<uint64_t> last{ 0 }, gap{ 0 }; void heard(uint64_t now); bool interrupted(uint64_t now) const; }; // milliseconds. The server sends something every 10 s (its beats), so 13 s without anything is a line that was cut
 struct TunnelWindow { uint64_t top = 0; uint64_t seen[16]{}; bool take(uint64_t number); };           // false: had it already, or too old to tell

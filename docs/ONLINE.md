@@ -103,7 +103,8 @@ the player's file (`sub_004B1EC8` in `net.cpp`), so no server is asked and none 
 - A file that is damaged or from a newer version is not overwritten. Entries it does not know are kept.
 - The game asks for its ticket before the page opens. At the choice K2XPC replaces it with one for the server chosen (`renew_ticket` in `net.cpp`).
 - A server that is off, does not answer or has an unknown name ends in the game's error page (code -10 or 4002; 5021 when the host leaves during a match; -16 when the server ended the session, also after a ban). The game
-  called that an "unrecoverable error" of the player's network; now the page says that the host has left or the server is off (`edit_error` in `port_menu.cpp`). From there
+  called that an "unrecoverable error" of the player's network; now the page says that the host has left, the server is off or the connection failed (`edit_error` in `port_menu.cpp`). With a tunnel K2XPC knows more:
+  the server sends something every 10 s, so when 13 s passed without anything and it answers again, the page says that the connection was interrupted (`TunnelEar` in `tunnel.cpp`). From there
   WARZONE shows the list again, and another server can be chosen. For one that does not answer at all, a connection is given up after 7 s, and those the game tries right after it at once.
 - UPLOAD TO KILLZONE.COM in the campaign's statistics would open the first address of the list without a choice (`campaign/syncstatistics.jsp`), and crashed the game after it. A K2XPC server has no place for them:
   the button now only says that nothing was sent (`edit_upload` in `port_menu.cpp`).

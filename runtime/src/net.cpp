@@ -59,6 +59,7 @@ static u32 address(Place& p) { // of a server. A name is looked up at the start;
     if (named) kz_log("net: the server %s is %s", p.s.host.c_str(), net_ip_text(p.s.server).c_str()); return p.ip = p.s.server; }
 static u32 server() { Place* p = here; return p ? p->ip.load() : 0; } // never waits: only the name service does (resolve)
 static Place* server_of(u32 ip) { Place* p = here; return p && ip && ip == p->ip ? p : nullptr; } // whose address it is; null: nobody's of ours
+bool net_interrupted() { Place* p = here; return p && p->tunnel && tunnel_interrupted(p->tunnel); }
 static bool on_this_pc() { auto is = [](Place& p) { return p.tunnel || p.ip >> 24 == 127; }; if (Place* p = here) return is(*p); for (auto& p : places) if (!is(*p)) return false; return true; } // nothing outside is needed
 static bool allowed(u32 ip) { Place* p = here; return ip && !(p && p->tunnel) && (ip == server() || net_local(ip)); }
 static void load() {
@@ -475,12 +476,17 @@ static struct { u32 owner = 0, list = 0; ULONGLONG next = 0; std::set<std::pair<
 static bool in_match() { // there is a connection to the server's port for matches
     std::lock_guard g(lock); for (auto& [id, k] : socks) { sockaddr_in h{}; int l = sizeof h; if (k.type == 1 && !k.connecting && !getpeername(k.s, (sockaddr*)&h, &l) && ntohs(h.sin_port) == 10073) return true; } return false; }
 static u32 method(u32 object, u32 at) { return ld32(P(ld32(P(object)) + at)); }
+// The list is M's: it stands in M's array (count at +236, address at +240) until M or the game deletes it. When the connection fails the game throws away the one that static 0xF20F84 names, which
+// is ours while it waits for its answer; asked for its state after that, it was an address in freed memory and the game stopped. And M does not finish its sign-out while the array has a list.
+static bool has_list(u32 m, u32 list) { const u32 n = ld32(P(m + 236)), a = ld32(P(m + 240)); for (u32 i = 0; a && i < std::min(n, 256u); i++) if (ld32(P(a + i * 4)) == list) return true; return false; }
 static void friends_playing(PPUContext& ctx) {
     constexpr u32 SENDER = 0xF21224, NP = 0xF21220, LIST = 0xF20F84, OWNER_CLASS = 0xFAF948, COUNT = 0xEA1AB0, NAME = 0xEA1AD0, STATUS = 0xEA1AD8, GAME = 0xEA1AF0; enum { READY = 1, FAILED = 4, PLAYING = 2 };
     if (const u32 o = ld32(P(SENDER))) if (const u32 m = ld32(P(o + 12)); m && ld32(P(m)) == OWNER_CLASS) watch.owner = m;
-    const u32 m = watch.owner; if (!m) return; if (ld32(P(m)) != OWNER_CLASS || !ld32(P(NP)) || ld32(P(m + 252)) != ld32(P(NP))) { watch.owner = watch.list = 0; return; } // signed out: the lists are gone with it
+    const u32 m = watch.owner; if (!m) return; if (ld32(P(m)) != OWNER_CLASS || !ld32(P(NP)) || ld32(P(m + 252)) != ld32(P(NP))) { watch.owner = watch.list = 0; watch.next = 0; return; } // signed out: the lists are gone with it
+    if (watch.list && !has_list(m, watch.list)) { kz_log("net: the game has deleted the list of friends who play"); watch.list = 0; return; }
     const bool open = ld32(P(LIST)) != 0; if (!open) st64(P(m + 384), 0); // no waiting: the game asked once a minute or so, and JOIN FRIEND opened sooner stayed empty
     GuestFrame f(ctx, 16); auto state = [&](u32 o) { return (u32)guest_fn(ctx, method(o, 20), o); }; const ULONGLONG now = GetTickCount64();
+    if (watch.list && state(m) != READY) { guest_fn(ctx, method(m, 88), m, watch.list); watch.list = 0; return; } // the connection ends: not until the answer that will not come
     if (!watch.list) { if (now < watch.next || open) return; watch.next = now + 30000; { std::lock_guard g(pals.lock); if (pals.f.friends.empty()) return; } if (in_match() || state(m) != READY) return; watch.list = (u32)guest_fn(ctx, method(m, 84), m);
         if (watch.list) st32(P(watch.list + 8), 0); return; } // it begins as ready, with the answer before this one (0x4B4460)
     const u32 s = state(watch.list), list = watch.list; if (s != READY && s != FAILED && now < watch.next) return; std::string who;

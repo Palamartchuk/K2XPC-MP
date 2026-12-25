@@ -2,6 +2,7 @@
 #include "../../runtime/src/net.h"
 ImportFn net_lookup(const char*) { return nullptr; }
 void net_callbacks(PPUContext&) {}
+bool net_interrupted() { return false; }
 bool pad_mine() { return true; }
 PPU_FUNC(orig_004CA098); PPU_FUNC(sub_004CA098); PPU_FUNC(sub_004CA098) { orig_004CA098(ctx, base); } // the answer to the sign-in
 PPU_FUNC(orig_004B1EC8); PPU_FUNC(sub_004B1EC8); PPU_FUNC(sub_004B1EC8) { orig_004B1EC8(ctx, base); } // the list of servers

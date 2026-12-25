@@ -65,6 +65,9 @@ bool unseal(const Key& k, const char* p, size_t size, u64& number, std::string& 
 }
 std::string tunnel_seal(const std::string& key, const std::string& session, u64 number, const std::string& plain) { return seal(Key(key), session, number, plain); }
 bool tunnel_unseal(const std::string& key, const std::string& packet, u64& number, std::string& plain) { return unseal(Key(key), packet.data(), packet.size(), number, plain); }
+constexpr u64 QUIET = 13000, RECENT = 60000;
+void TunnelEar::heard(u64 now) { const u64 was = last.exchange(now); if (was && now > was + QUIET) gap = now; }
+bool TunnelEar::interrupted(u64 now) const { const u64 g = gap, l = last; return g && now < g + RECENT && now <= l + QUIET; }
 bool TunnelWindow::take(u64 n) { // the last 1024 numbers
     if (!n || n + 1024 <= top) return false;
     if (n > top) { if (n - top >= 1024) memset(seen, 0, sizeof seen); else for (u64 i = top + 1; i <= n; i++) seen[i / 64 % 16] &= ~(1ull << i % 64); top = n; }
@@ -130,6 +133,7 @@ struct Session { std::string id; Key out, in; std::atomic<u64> number{ 1 }; Tunn
 struct Tunnel {
     std::string host, hash; u16 port = 0; std::mutex lock; std::string wrong; bool told = false;
     std::map<u16, SOCKET> relays; std::set<u16> flows; std::shared_ptr<Session> session; std::vector<std::string> waiting; SOCKET net = INVALID_SOCKET; bool started = false; // datagrams: a socket on this PC for each port of the server; the game's own ports
+    TunnelEar ear;
     std::string key, server; // who plays, and the server's id: what the proof is made of
     bool enter(Tls& t, u8 kind, u16 to, const std::string& more); bool player(std::string& k, std::string& id); void say(const std::string& w); void control(); void incoming(SOCKET s); void outgoing(SOCKET s, u16 to); void send_out(const std::string& plain); void begin();
 };
@@ -138,6 +142,7 @@ Tunnel* tunnel_to(const std::string& address, const std::string& text, std::stri
     std::string hash; u16 port; if (!tunnel_text(text, hash, port)) { wrong = "The server's tunnel key is not complete. Ask the host for a new invitation."; return nullptr; } if (address.empty()) { wrong = "No address is set for the server."; return nullptr; }
     static const bool ok = [] { WSADATA w; return !WSAStartup(MAKEWORD(2, 2), &w); }(); if (!ok) { wrong = "Windows sockets do not start."; return nullptr; }
     std::lock_guard g(all_lock); Tunnel*& t = all[address + ' ' + hash + ':' + std::to_string(port)]; if (!t) { t = new Tunnel; t->host = address; t->hash = hash; t->port = port; } wrong.clear(); return t; }
+bool tunnel_interrupted(Tunnel* t) { return t->ear.interrupted(GetTickCount64()); }
 std::string tunnel_error(Tunnel* t) { std::lock_guard g(t->lock); return t->wrong; }
 Tunnel* tunnel_from(u16 local, u16& port) { std::lock_guard g(all_lock); const auto i = locals.find(local); if (i == locals.end()) return nullptr; port = i->second.port; return i->second.t; }
 void Tunnel::say(const std::string& w) { std::lock_guard g(lock); if (w != wrong || !told) kz_log("tunnel: %s:%u: %s", host.c_str(), port, w.empty() ? "connected" : w.c_str()); wrong = w; told = true; }
@@ -164,7 +169,7 @@ std::string tunnel_look(const std::string& address, u16 port, std::string& text)
 
 // ---- streams. A listener for this one connection, which says nothing to the game's socket until the server is reached; if it is not, the game sees a refused connection
 static int CALLBACK only(LPWSABUF who, LPWSABUF, LPQOS, LPQOS, LPWSABUF, LPWSABUF, GROUP*, DWORD_PTR port) { const auto* a = (const sockaddr_in*)who->buf; return ntohs(a->sin_port) == (u16)port && a->sin_addr.s_addr == htonl(INADDR_LOOPBACK) ? CF_ACCEPT : CF_REJECT; }
-static void carry(Tls& t, SOCKET game) {
+static void carry(Tls& t, SOCKET game, TunnelEar& ear) {
     constexpr size_t FULL = 1 << 18; std::string to_net, to_game; to_game.swap(t.plain); bool game_ended = false, net_ended = false, told_net = false, told_game = false; u_long nb = 1; ioctlsocket(game, FIONBIO, &nb); std::vector<char> b(65536); bool broken = false;
     { const Tls::Got g = t.unseal(to_game, to_net); net_ended = g == Tls::END; broken = g == Tls::BROKEN; }
     while (!broken) {
@@ -172,7 +177,7 @@ static void carry(Tls& t, SOCKET game) {
         fd_set r, w; FD_ZERO(&r); FD_ZERO(&w); if (!game_ended && to_net.size() < FULL) FD_SET(game, &r); if (!net_ended && to_game.size() < FULL) FD_SET(t.s, &r); if (!to_net.empty()) FD_SET(t.s, &w); if (!to_game.empty()) FD_SET(game, &w);
         const timeval half{ 60, 0 }; const int n = select(0, &r, &w, nullptr, game_ended || net_ended ? &half : nullptr); if (n <= 0) break; // one side is gone and the other has nothing to say
         if (FD_ISSET(game, &r)) { const int k = recv(game, b.data(), (int)b.size(), 0); if (k > 0) broken |= !t.seal(b.data(), (size_t)k, to_net); else if (!k) game_ended = true; else if (WSAGetLastError() != WSAEWOULDBLOCK) broken = true; }
-        if (FD_ISSET(t.s, &r)) { const int k = recv(t.s, b.data(), (int)b.size(), 0); if (k > 0) { t.raw.append(b.data(), (size_t)k); const Tls::Got g = t.unseal(to_game, to_net); if (g == Tls::END) net_ended = true; if (g == Tls::BROKEN) broken = true; } else if (!k || WSAGetLastError() != WSAEWOULDBLOCK) broken = true; } // an end without a goodbye is a lost connection
+        if (FD_ISSET(t.s, &r)) { const int k = recv(t.s, b.data(), (int)b.size(), 0); if (k > 0) { ear.heard(GetTickCount64()); t.raw.append(b.data(), (size_t)k); const Tls::Got g = t.unseal(to_game, to_net); if (g == Tls::END) net_ended = true; if (g == Tls::BROKEN) broken = true; } else if (!k || WSAGetLastError() != WSAEWOULDBLOCK) broken = true; } // an end without a goodbye is a lost connection
         auto push = [&](SOCKET s, std::string& d) { if (d.empty()) return; const int k = send(s, d.data(), (int)d.size(), 0); if (k > 0) d.erase(0, (size_t)k); else if (WSAGetLastError() != WSAEWOULDBLOCK) broken = true; }; push(t.s, to_net); push(game, to_game);
     }
     if (broken) { linger l{ 1, 0 }; setsockopt(game, SOL_SOCKET, SO_LINGER, (char*)&l, sizeof l); } closesocket(game);
@@ -182,7 +187,7 @@ static bool stream(Tunnel* t, uintptr_t game, u8 kind, u16 port, void* to) {
     setsockopt(s, SOL_SOCKET, SO_CONDITIONAL_ACCEPT, (char*)&on, sizeof on); if (::bind(s, (const sockaddr*)&a, sizeof a) || ::listen(s, 4)) { closesocket(s); return false; } const u16 local = port_of(s); { std::lock_guard g(all_lock); locals[local] = { t, port }; } *(sockaddr_in*)to = here(local);
     if (kind == STREAM) t->begin(); std::thread([=] { SOCKET s2 = s; { Tls tls; SOCKET g = INVALID_SOCKET;
         if (t->enter(tls, kind, port, "")) for (int i = 0; i < 100 && g == INVALID_SOCKET; i++) { fd_set f; FD_ZERO(&f); FD_SET(s2, &f); const timeval wait{ 0, 200000 }; if (select(0, &f, nullptr, nullptr, &wait) > 0) g = WSAAccept(s2, nullptr, nullptr, only, from); } // the game connects right after this, or never
-        closesocket(s2); if (g != INVALID_SOCKET) { nodelay(g); carry(tls, g); } }
+        closesocket(s2); if (g != INVALID_SOCKET) { nodelay(g); carry(tls, g, t->ear); } }
         std::lock_guard g(all_lock); locals.erase(local); }).detach();
     return true; }
 bool tunnel_tcp(Tunnel* t, uintptr_t game, u16 port, void* to) { return stream(t, game, STREAM, port, to); }
@@ -200,7 +205,7 @@ void Tunnel::send_out(const std::string& plain) {
 void Tunnel::control() {
     std::string resume(24, '\0'); int pause = 1;
     for (;; Sleep((DWORD)pause * 1000), pause = std::min(pause * 2, 15)) {
-        Tls t; std::string r; if (!enter(t, DATAGRAMS, 0, resume) || !t.read(88, r)) { SecureZeroMemory(resume.data(), 24); continue; } pause = 1; resume = r.substr(0, 24);
+        Tls t; std::string r; if (!enter(t, DATAGRAMS, 0, resume) || !t.read(88, r)) { SecureZeroMemory(resume.data(), 24); continue; } pause = 1; ear.heard(GetTickCount64()); resume = r.substr(0, 24);
         sockaddr_storage to{}; int n = sizeof to; ::getpeername(t.s, (sockaddr*)&to, &n); SOCKET s = ::socket(to.ss_family, SOCK_DGRAM, 0); DWORD off = 0, got; WSAIoctl(s, SIO_UDP_CONNRESET, &off, sizeof off, nullptr, 0, &got, nullptr, nullptr); int room = 1 << 20; setsockopt(s, SOL_SOCKET, SO_RCVBUF, (char*)&room, sizeof room);
         if (s == INVALID_SOCKET || ::connect(s, (sockaddr*)&to, n)) { if (s != INVALID_SOCKET) closesocket(s); continue; }
         auto k = std::make_shared<Session>(r.substr(0, 8), r.substr(24, 32), r.substr(56, 32)); SecureZeroMemory(r.data(), r.size()); std::vector<std::string> first; { std::lock_guard g(lock); session = k; net = s; first.swap(waiting); } std::thread([this, s] { incoming(s); }).detach();
@@ -208,7 +213,7 @@ void Tunnel::control() {
         ULONGLONG heard = GetTickCount64(), spoke = heard;
         for (;;) {
             const ULONGLONG now = GetTickCount64(); if (now - heard > 35000) break; if (now - spoke >= 10000) { spoke = now; t.until = now + 5000; if (!t.write(std::string(1, '\0'))) break; send_out(hello); }
-            fd_set f; FD_ZERO(&f); FD_SET(t.s, &f); const timeval wait{ 1, 0 }; if (select(0, &f, nullptr, nullptr, &wait) <= 0) continue; t.until = GetTickCount64() + 5000; if (!t.get()) break; std::string b; t.plain.clear(); const Tls::Got g = t.unseal(t.plain, b); if (!b.empty()) t.put(b.data(), b.size()); if (g != Tls::MORE) break; heard = GetTickCount64(); }
+            fd_set f; FD_ZERO(&f); FD_SET(t.s, &f); const timeval wait{ 1, 0 }; if (select(0, &f, nullptr, nullptr, &wait) <= 0) continue; t.until = GetTickCount64() + 5000; if (!t.get()) break; std::string b; t.plain.clear(); const Tls::Got g = t.unseal(t.plain, b); if (!b.empty()) t.put(b.data(), b.size()); if (g != Tls::MORE) break; heard = GetTickCount64(); ear.heard(heard); }
         kz_log("tunnel: %s:%u: the connection for datagrams is lost, making a new one", host.c_str(), port); { std::lock_guard g(lock); net = INVALID_SOCKET; session.reset(); } closesocket(s); // ends incoming
     }
 }
@@ -216,7 +221,7 @@ void Tunnel::incoming(SOCKET s) {
     std::vector<char> b(65536); std::shared_ptr<Session> k; { std::lock_guard g(lock); if (net != s) return; k = session; }
     for (;;) {
         const int n = ::recv(s, b.data(), (int)b.size(), 0); if (n < 0) { const int e = WSAGetLastError(); if (e == WSAEMSGSIZE || e == WSAECONNRESET || e == WSAENETRESET) continue; return; }
-        u64 number; std::string plain; if (n < 36 || memcmp(b.data(), k->id.data(), 8) || !unseal(k->in, b.data(), (size_t)n, number, plain) || !k->window.take(number)) continue;
+        u64 number; std::string plain; if (n < 36 || memcmp(b.data(), k->id.data(), 8) || !unseal(k->in, b.data(), (size_t)n, number, plain) || !k->window.take(number)) continue; ear.heard(GetTickCount64());
         const u16 flow = get16(plain.data()), from = get16(plain.data() + 2); SOCKET out = INVALID_SOCKET; { std::lock_guard g(lock); if (flows.count(flow)) if (const auto i = relays.find(from); i != relays.end()) out = i->second; }
         if (out == INVALID_SOCKET) continue; const sockaddr_in to = here(flow); ::sendto(out, plain.data() + 4, (int)plain.size() - 4, 0, (const sockaddr*)&to, sizeof to); } }
 void Tunnel::outgoing(SOCKET s, u16 to) {
