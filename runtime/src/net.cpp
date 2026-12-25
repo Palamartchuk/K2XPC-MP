@@ -48,10 +48,11 @@ static bool on; static NetSettings cfg; // addresses in host order
 // The servers the game may go to: one of the settings, or those the player has added (server_list.h). The game is at one of them at a time, or at none yet.
 struct Place { NetSettings s; std::string id; std::mutex one; std::atomic<u32> ip{ 0 }; ULONGLONG again = 0; Tunnel* tunnel = nullptr; }; // with a tunnel the game knows the server by an address nobody has, 192.0.2.64 and up
 static std::vector<std::unique_ptr<Place>> places; static std::atomic<Place*> here;
+static bool sealed_only(const Place& p) { return !p.id.empty() || !p.s.player_key.empty(); } // servers of an invitation or of the list: outside the local network only through a tunnel
 static u32 address(Place& p) { // of a server. A name is looked up at the start; when that failed, again when the game asks, but not all the time. 0: not known
     if (const u32 r = p.ip) return r; std::lock_guard g(p.one); if (p.ip || GetTickCount64() < p.again) return p.ip;
     const bool named = !p.s.host.empty(); if (const std::string wrong = net_resolve(p.s); !wrong.empty()) { kz_log("net: %s", wrong.c_str()); p.again = GetTickCount64() + 5000; return 0; }
-    if (!p.id.empty() && !net_local(p.s.server)) { kz_log("net: %s is outside the local network and has no encrypted connection: the game does not go there", p.s.server_name.c_str()); p.again = GetTickCount64() + 60000; if (named) p.s.server = 0; return 0; }
+    if (sealed_only(p) && !net_local(p.s.server)) { kz_log("net: %s is outside the local network and has no encrypted connection: the game does not go there", p.s.server_name.empty() ? net_server_text(p.s).c_str() : p.s.server_name.c_str()); p.again = GetTickCount64() + 60000; if (named) p.s.server = 0; return 0; }
     if (named) kz_log("net: the server %s is %s", p.s.host.c_str(), net_ip_text(p.s.server).c_str()); return p.ip = p.s.server; }
 static u32 server() { Place* p = here; return p ? address(*p) : 0; }
 static Place* server_of(u32 ip) { Place* p = here; return p && ip && ip == address(*p) ? p : nullptr; } // whose address it is; null: nobody's of ours
@@ -62,7 +63,7 @@ static void load() {
     if (const std::string wrong = net_settings_read(path, cfg); !wrong.empty()) kz_fatal(nullptr, "KZ_NET: %s", wrong.c_str());
     WSADATA w; if (WSAStartup(MAKEWORD(2, 2), &w)) kz_fatal(nullptr, "KZ_NET: Windows sockets do not start"); on = true;
     kz_log("net: online play is on, server %s, name %s", cfg.servers.servers.empty() ? net_server_text(cfg).c_str() : (std::to_string(cfg.servers.servers.size()) + " in the list").c_str(), cfg.name.c_str());
-    auto add = [](const NetSettings& n, const std::string& id) { places.push_back(std::make_unique<Place>()); places.back()->s = n; places.back()->id = id; if (n.host.empty() && n.told.empty() && (id.empty() || net_local(n.server))) places.back()->ip = n.server;
+    auto add = [](const NetSettings& n, const std::string& id) { places.push_back(std::make_unique<Place>()); places.back()->s = n; places.back()->id = id; if (n.host.empty() && n.told.empty() && (!sealed_only(*places.back()) || net_local(n.server))) places.back()->ip = n.server;
         if (!n.tunnel.empty()) { std::string wrong; places.back()->tunnel = tunnel_to(net_server_text(n), n.tunnel, wrong); if (!places.back()->tunnel) kz_fatal(nullptr, "KZ_NET: %s", wrong.c_str()); places.back()->ip = 0xC0000240 + (u32)places.size(); } };
     for (auto& e : cfg.servers.servers) if (cfg.servers.use.empty() || cfg.servers.use == e.id) add(net_settings_for(cfg, e), e.id);
     if (cfg.servers.servers.empty()) add(cfg, ""); if (places.size() == 1) here = places[0].get();

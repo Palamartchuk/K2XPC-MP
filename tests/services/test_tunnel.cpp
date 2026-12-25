@@ -4,6 +4,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <algorithm>
 #include <atomic>
@@ -11,6 +12,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <list>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -55,6 +58,33 @@ static void against(const std::string& address, const std::string& text) {
     { std::vector<double> took; int lost = 0; for (int i = 0; i < 1000; i++) { t0 = seconds(); if (!pass(0, 0, noise(300, (unsigned)i))) lost++; else took.push_back(seconds() - t0); } std::sort(took.begin(), took.end()); CHECK(lost < 5, "%d", lost); if (!took.empty()) printf("tunnel: datagram there and back %.2f ms, 99%% %.2f ms, lost %d of 1000\n", took[took.size() / 2] * 1000, took[took.size() * 99 / 100] * 1000, lost); }
     { const SOCKET x = ::socket(AF_INET, SOCK_DGRAM, 0); ::setsockopt(x, SOL_SOCKET, SO_RCVTIMEO, (char*)&(ms = 300), 4); ::sendto(x, "hello", 5, 0, (sockaddr*)&to[0][0], sizeof to[0][0]); CHECK(::recv(x, b.data(), 100, 0) < 0, "a socket that is not the game's"); closesocket(x); } for (SOCKET x : u) closesocket(x);
 }
+// Between the client and the gateway: can cut all connections, stay shut, and lose datagrams.
+struct Relay {
+    SOCKET tcp, udp; sockaddr_in to{}; uint16_t port = 0; std::atomic<bool> shut{ false }, over{ false }; std::atomic<int> lose{ 0 }, made{ 0 }; std::mutex m; std::vector<SOCKET> open; std::list<std::thread> threads; // a list: the first one adds to it
+    Relay(const std::string& address, uint16_t gate) {
+        for (int tries = 0; tries < 50 && !port; tries++) take(address, gate); // a port that is free for both
+        if (port) run(); }
+    void take(const std::string& address, uint16_t gate) {
+        to.sin_family = AF_INET; to.sin_port = htons(gate); inet_pton(AF_INET, address.c_str(), &to.sin_addr); sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); int n = sizeof a; tcp = ::socket(AF_INET, SOCK_STREAM, 0); udp = ::socket(AF_INET, SOCK_DGRAM, 0);
+        ::bind(tcp, (sockaddr*)&a, sizeof a); ::getsockname(tcp, (sockaddr*)&a, &n); port = ntohs(a.sin_port); ::listen(tcp, 16); if (::bind(udp, (sockaddr*)&a, sizeof a)) { port = 0; closesocket(tcp); closesocket(udp); } }
+    void run() {
+        threads.emplace_back([this] { for (;;) { const SOCKET c = ::accept(tcp, nullptr, nullptr); if (c == INVALID_SOCKET) return; if (shut) { closesocket(c); continue; } const SOCKET s = ::socket(AF_INET, SOCK_STREAM, 0); if (::connect(s, (sockaddr*)&to, sizeof to)) { closesocket(c); closesocket(s); continue; }
+            made++; std::lock_guard g(m); open.push_back(c); open.push_back(s); for (int i = 0; i < 2; i++) threads.emplace_back([a = i ? s : c, b = i ? c : s] { char d[16384]; int k; while ((k = ::recv(a, d, sizeof d, 0)) > 0 && ::send(b, d, k, 0) == k) {} ::shutdown(b, SD_SEND); }); } });
+        threads.emplace_back([this] { const SOCKET up = ::socket(AF_INET, SOCK_DGRAM, 0); ::connect(up, (sockaddr*)&to, sizeof to); sockaddr_in from{}; char d[65536]; unsigned n = 0; while (!over) { fd_set r; FD_ZERO(&r); FD_SET(udp, &r); FD_SET(up, &r); timeval t{ 0, 50000 }; if (::select(0, &r, nullptr, nullptr, &t) <= 0) continue;
+            for (const SOCKET x : { udp, up }) if (FD_ISSET(x, &r)) { int f = sizeof from; const int k = x == udp ? ::recvfrom(udp, d, sizeof d, 0, (sockaddr*)&from, &f) : ::recv(up, d, sizeof d, 0); if (k <= 0 || shut || (lose && ++n % (unsigned)lose == 0)) continue; if (x == udp) ::send(up, d, k, 0); else ::sendto(udp, d, k, 0, (sockaddr*)&from, sizeof from); } } closesocket(up); }); }
+    void cut() { std::lock_guard g(m); for (SOCKET s : open) ::shutdown(s, SD_BOTH); }
+    ~Relay() { over = true; closesocket(tcp); cut(); for (auto& x : threads) x.join(); for (SOCKET s : open) closesocket(s); closesocket(udp); }
+};
+static void cut_off(const std::string& address, const std::string& text) {
+    std::string hash, w; uint16_t gate; tunnel_text(text, hash, gate); Relay r(address, gate); Tunnel* t = tunnel_to("127.0.0.1", hash + ":" + std::to_string(r.port), w); CHECK(r.port && t, "%s", w.c_str()); if (!r.port || !t) return;
+    const SOCKET u = ::socket(AF_INET, SOCK_DGRAM, 0); sockaddr_in to{}; DWORD ms = 20; ::setsockopt(u, SOL_SOCKET, SO_RCVTIMEO, (char*)&ms, 4); CHECK(tunnel_udp(t, u, 50000, &to)); int number = 0;
+    auto until = [&](double most) { const double t0 = seconds(); while (seconds() - t0 < most) { const std::string m = "n" + std::to_string(++number); ::sendto(u, m.data(), (int)m.size(), 0, (sockaddr*)&to, sizeof to); char b[100]; const int k = ::recv(u, b, sizeof b, 0); if (k == (int)m.size() && !memcmp(b, m.data(), m.size())) return seconds() - t0; } return -1.0; };
+    CHECK(until(5) >= 0); const int before = r.made;
+    r.cut(); Sleep(100); double back = until(10); CHECK(back >= 0 && r.made > before, "%.1f s, %d connections", back, r.made.load()); printf("tunnel: cut off, back after %.2f s\n", back + 0.1);
+    r.shut = true; r.cut(); Sleep(4000); r.shut = false; back = until(15); CHECK(back >= 0, "after 4 s without a way"); printf("tunnel: 4 s without a way, back %.2f s after it\n", back);
+    r.lose = 10; int got = 0; for (int i = 0; i < 300; i++) if (const double x = until(0.03); x >= 0) got++; CHECK(got > 200 && got < 300, "%d of 300 with every tenth lost", got); r.lose = 0; CHECK(until(1) >= 0);
+    std::string why; const SOCKET s = tunnel_socket(t, 10073, why); CHECK(s != INVALID_SOCKET, "%s", why.c_str()); if (s != INVALID_SOCKET) { ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (char*)&(ms = 3000), 4); ::send(s, "x", 1, 0); char b[4]; CHECK(::recv(s, b, 1, 0) == 1); r.cut(); const int k = ::recv(s, b, 1, 0); CHECK(k <= 0 && !(k < 0 && WSAGetLastError() == WSAETIMEDOUT), "a stream that was cut ends"); closesocket(s); }
+    closesocket(u); }
 void test_tunnel(std::atomic<int>& c, std::atomic<int>& f) {
     checks = &c; failures = &f; WSADATA wd; WSAStartup(MAKEWORD(2, 2), &wd); alone(); const char* e = getenv("KZ_TEST_TUNNEL"); if (!e) { printf("tunnel: not against a server (KZ_TEST_TUNNEL)\n"); return; }
-    const std::string s = e; const size_t space = s.find(' '); against(s.substr(0, space), s.substr(space + 1)); }
+    const std::string s = e; const size_t space = s.find(' '); against(s.substr(0, space), s.substr(space + 1)); cut_off(s.substr(0, space), s.substr(space + 1)); }
