@@ -81,7 +81,15 @@ past it: when the tunnel does not work, the game is offline.
 - Each datagram grows by 36 bytes. The largest one the game sent in the matches tried was 237 bytes. Up to 60000 pass; those too large for the network are split by it.
 - Whoever runs the server sees everything: it ends there.
 
-The server's side is a part of its menu server (SVO, `Tunnel/`). The bytes are described in `tunnel.h`.
+The server's side is a part of its menu server (SVO, `Tunnel/`). What goes over the wire, numbers with the high byte first:
+
+- TLS, ALPN `k2mp/1`. The client checks the key before it sends anything, then sends `K2T1`, a byte (1 a stream, 2 datagrams) and the server's port (2 bytes, 0 for
+  datagrams). The answer is a byte: 0 connected, 1 the server behind is not running, 2 not a port of the game, 3 too many connections.
+- A stream then carries the bytes of the game's connection as they are.
+- For datagrams the client adds the session (8 bytes) and the secret (16) of the connection it lost, or zeros. After the 0 the gateway sends a new session, a new
+  secret and two keys of 32 bytes, to the server and from it. Both sides send a zero byte every 10 seconds; after 35 without one the connection counts as lost.
+- A packet: session (8), number (8, from 1, never twice), then sealed: the game's own port (2), the server's port (2) and the datagram; then the tag (16). The nonce
+  is four zero bytes and the number, and the first 16 bytes are the additional data. Numbers more than 1024 behind the highest are dropped.
 
 ### Sign-in
 Without an invitation or a sign-in, K2XPC makes the tickets itself. They prove nothing, so they only go to servers on the local network. For any other server without an invitation the player needs an account
