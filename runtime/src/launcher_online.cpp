@@ -172,8 +172,8 @@ void fill_lines() {
     }
     line_at = 0; for (size_t k = 0; k < lines.size(); k++) if (lines[k].id == keep && lines[k].kind == kind) line_at = k;
 }
-void go(Page p, const wchar_t* choose = L"") { const bool other = p != page; page = p; if (other) { lines.clear(); line_at = 0; } if (p != Page::none) { online_load(); fill_lines(); } if (p == Page::home) watch_start(); else watch_stop(); host.refresh(choose); }
 void select(const std::string& id) { for (size_t k = 0; k < lines.size(); k++) if (lines[k].id == id) line_at = k; }
+void go(Page p, const wchar_t* choose = L"") { const bool other = p != page; page = p; if (other) { lines.clear(); line_at = 0; } if (p != Page::none) { online_load(); fill_lines(); } if (p == Page::home && other) select(where == Where::here ? "here" : where == Where::address ? "address" : in_game() ? "ask" : added.use); if (p == Page::home) watch_start(); else watch_stop(); host.refresh(choose); }
 void ask_first(const std::wstring& text, const std::wstring& yes, std::function<void()> act) { question = { text, yes, std::move(act), page }; page = Page::question; host.refresh(L"NO"); }
 void type(entry::Ask a) { if (!a.cancel) a.cancel = [] { host.refresh(L""); }; auto d = std::move(a.done); a.done = [d](const std::string& s) { d(s); if (!entry::on()) host.refresh(L""); }; entry::open(std::move(a)); host.refresh(L""); }
 void ask_name(std::function<void()> then) {
@@ -307,7 +307,7 @@ void play() {
     if (online_on && !problem().empty()) { if (launcher_player == 1) { if (where != Where::address && me.name.empty() && me_wrong.empty() && where != Where::none) named([] { play(); }); else { const std::string w = problem(); go(Page::home); tell(w); } } return; }
     server_wrong.clear(); if (online_on && where == Where::here) { local_server_start(root); starting = true; host.refresh(L""); } else start_game(online_on);
 }
-void main_buttons(const Add& add) { if (!server_wrong.empty()) add(L"PLAY OFFLINE", [] { start_game(false); }); if (launcher_player == 1) add(L"ONLINE", [] { message.clear(); go(Page::home); if (where == Where::here) select("here"); else if (where == Where::address) select("address"); else select(in_game() ? "ask" : added.use); }); }
+void main_buttons(const Add& add) { if (!server_wrong.empty()) add(L"PLAY OFFLINE", [] { start_game(false); }); if (launcher_player == 1) add(L"ONLINE", [] { message.clear(); go(Page::home); }); }
 int buttons(const Add& add, const std::wstring& keep) {
     if (page == Page::none && !starting && !entry::on()) return -1; int n = 0, focus = -1; static int pressed = 0; static Page of = Page::none; if (page != of) pressed = 0; of = page; // a button that changed its label keeps the focus by its place
     auto put = [&](const std::wstring& l, std::function<void()> f) { if (l == keep) focus = n; add(l, [f = std::move(f), at = n] { pressed = at; message.clear(); f(); }); n++; };
