@@ -471,7 +471,8 @@ static void test_net_settings() {
 // The sign-in, against an RPCN server for tests: KZ_TEST_RPCN="host user password". Runs only by name
 static void test_rpcn() {
     const char* e = getenv("KZ_TEST_RPCN"); CHECK(e != nullptr, "KZ_TEST_RPCN is not set"); if (!e) return; std::istringstream in(e); RpcnAccount a; std::string password, t; in >> a.host >> a.user >> password; a.secret = rpcn_secret(password);
-    const std::string service = "EP9000-BCES00081_00", cookie("\1\0\2", 3); std::string w = rpcn_ticket(a, service, cookie, t); CHECK(w.empty(), "%s", w.c_str()); CHECK(a.pin.size() == 64); CHECK(t.size() > 200 && t.find(service) != t.npos && t.find(a.user) != t.npos && t.find("RPCN") != t.npos && t.find(cookie) != t.npos);
+    std::string pin; CHECK(rpcn_look(a.host, pin).empty() && pin.size() == 64 && rpcn_pin_text(pin).size() == 79); CHECK(!rpcn_look("127.0.0.1:9", pin).empty() && pin.empty()); rpcn_look(a.host, pin);
+    const std::string service = "EP9000-BCES00081_00", cookie("\1\0\2", 3); std::string w = rpcn_ticket(a, service, cookie, t); CHECK(w.empty(), "%s", w.c_str()); CHECK(a.pin.size() == 64 && a.pin == pin); CHECK(t.size() > 200 && t.find(service) != t.npos && t.find(a.user) != t.npos && t.find("RPCN") != t.npos && t.find(cookie) != t.npos);
     w = rpcn_ticket(a, service, "", t); CHECK(w.empty(), "a second time at once: %s", w.c_str());
     auto refused = [&](const char* what, void (*change)(RpcnAccount&)) { RpcnAccount b = a; change(b); std::string none; const std::string r = rpcn_ticket(b, service, "", none); printf("  %s: %s\n", what, r.c_str()); CHECK(!r.empty() && none.empty(), "%s", what); };
     refused("password", [](RpcnAccount& b) { b.secret[0] ^= 1; }); refused("account", [](RpcnAccount& b) { b.user = "Nobody_77"; }); refused("certificate", [](RpcnAccount& b) { b.pin[0] = b.pin[0] == '0' ? '1' : '0'; });
