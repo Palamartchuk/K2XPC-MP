@@ -36,6 +36,7 @@
 #include "friends.h"
 #include "port_text.h"
 #include "gpu/notice.h"
+#include "port_menu.h"
 #include <atomic>
 #include <chrono>
 #include <map>
@@ -509,7 +510,7 @@ PPU_FUNC(orig_004CA098); PPU_FUNC(sub_004CA098);
 PPU_FUNC(sub_004CA098) {
     const u32 answer = (u32)ctx.r[3], request = (u32)ctx.r[5]; const s32 status = !answer && request ? (s32)ld32(base + request + 0x1C) : 0;
     if (status) kz_log("net: the sign-in failed, status %d", status);
-    if (net_refused(status)) rsx::notice_online("THE SERVER DID NOT ACCEPT YOUR INVITATION: ASK THE HOST FOR A NEW ONE");
+    if (net_refused(status)) { port_menu_refused = GetTickCount64(); rsx::notice_online("NOT LET IN: THE HOST REMOVED OR BANNED YOU, OR YOUR INVITATION HAS ENDED. ASK THE HOST"); } // the page that follows says it as well
     orig_004CA098(ctx, base);
 }
 

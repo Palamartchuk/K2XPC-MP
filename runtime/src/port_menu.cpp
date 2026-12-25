@@ -266,6 +266,26 @@ static bool edit_upload(std::string& s) {
     size_t a = s.find(say, i), b = a == s.npos ? a : s.find('"', a + say.size()); if (b == s.npos || a - i > 200) return false; a += say.size();
     s.replace(a, b - a, T("NOTHING WAS SENT: CAMPAIGN STATISTICS STAY ON THIS PC")); s.replace(i, ask.size(), "if (true) then"); return true;
 }
+// The page for every end of a connection speaks of an "unrecoverable error" and of the player's own network. For the codes of a server that is off, a host who left and a refused sign-in
+// it says that instead (PORTZ). The page is in two packages as well, where it must keep its length: what it does not need makes room, blanks fill the rest.
+std::atomic<unsigned long long> port_menu_refused{ 0 };
+static bool edit_error(std::string& s) {
+    const size_t was = s.size(); auto drop = [&](const std::string& a, const std::string& b, bool ends) { const size_t i = s.find(a), e = i == s.npos ? i : s.find(b, i + a.size()); if (e == s.npos) return false; if (ends) s.erase(i, e + b.size() - i); else s.erase(i + a.size(), e - i - a.size()); return true; };
+    if (!drop("<_t name=\"pageSubTitleRight\"", "/> ", true) || !drop("l=\"#FFFFFFC0\" >", "</_t>", false) || !replace_once(s, "ceTrace(\"Show general network error message\")", "")
+        || !replace_once(s, ":SetValue(error_message)", ":SetValue(ceTrace(\"PORTZ\"..gBrowser:GetErrorCode()) or error_message)")
+        || !replace_once(s, ":SetValue(error_str .. \"<br>\" .. error_message)", ":SetValue(ceTrace(\"PORTZ\"..gNet:GetResolvingErrorCodeStr()) or error_str .. \"<br>\" .. error_message)")) return false;
+    if (s.size() > was) return false; s.append(was - s.size(), ' '); return true;
+}
+static std::string error_says(const std::string& code) { // empty: the game's own text
+    const unsigned long long at = port_menu_refused.exchange(0); if (at && GetTickCount64() - at < 30000) return std::string(tr("NOT LET IN: THE HOST REMOVED OR BANNED YOU, OR YOUR INVITATION HAS ENDED. ASK THE HOST")) + "<br>(" + code + ")";
+    static const std::set<std::string> gone = { "-10", "4002", "5021", "3505", "20011" }; kz_log("the game's error page: %s", code.c_str());
+    const char* why = code == "-16" ? "The server ended the connection: it was switched off, or the host removed you" : gone.count(code) ? "The server cannot be reached: the host has left or the server is off" : nullptr;
+    return why ? std::string(tr(why)) + "<br>" + tr("You can go back to WARZONE and try again") + "<br>(" + code + ")" : "";
+}
+static bool edit_error_inside(std::vector<u8>& d) { // in a package, at the same length
+    const std::string first = "<SVML> <PAGEID name=\"kin-preparsed_menu_misc_networkerror\"", all((char*)d.data(), d.size()); const size_t i = all.find(first), e = i == all.npos ? i : all.find("</SVML>", i); if (e == all.npos || all.find(first, i + 1) != all.npos) return false;
+    std::string page = all.substr(i, e - i); if (!edit_error(page)) return false; memcpy(d.data() + i, page.data(), page.size()); return true;
+}
 static bool edit_skirmish(std::string& s) {
     constexpr int ROW = 24, SPIN = 517, FIRST = 3, WEAPONS = 7, SHOWN = 16, ARMS = 12; const int extra = 108 + numbers_after(s, 107); int g = extra + 1, row = FIRST; /* The engine looks for a tag's end from the tag with that number on: a number has to stand behind as many tags at least, so the sixteenth bot gets the first */ std::string list; // three rows of the page's own; WEAPONS stands after so many of ours
     auto num = [](int v) { return std::to_string(v); }; auto item = [&](const std::string& label) { return " <_i name=\"pi" + num(row) + "\" c=\"RoundedBoxListItem\" p=\"," + num(row * ROW) + ",," + num(ROW) + "\" g=\"" + num(g) + "\" t=\"" + label + "\" /> "; };
@@ -314,7 +334,7 @@ static bool edit_skirmish(std::string& s) {
         && replace_once(s, ":SetValue(gCriteriaDescription[listbox:GetSelectedIndex()+1])" + nl, ":SetValue(gCriteriaDescription[listbox:GetSelectedIndex()+1])" + nl + "if listbox:GetSelectedIndex() == " + weapons + " or listbox:GetSelectedIndex() == " + num(reset) + " then" + nl + "gBrowserContext:SetPageValue(\"buttonlegend.ok\", \"" + change + "\")" + nl + "else" + nl + "gBrowserContext:SetPageValue(\"buttonlegend.ok\", \"" + start + "\")" + nl + "end" + nl)
         && replace_once(s, "AddAllMissions( gGameState)" + nl, (plain ? "AddAllMissions( gGameState)" + nl : "PortMissions( gGameState )" + nl + "PortRules()" + nl) + says) && (says.empty() || replace_once(s, "function SetGameState()" + nl + "gGameState:ResetGame()" + nl + "gGameState:SetMaxPlayerCount(16)", "function SetGameState()" + nl + "gGameState:ResetGame()" + nl + "PortSays(\"reset\")" + nl + "gGameState:SetMaxPlayerCount(16)"));
 }
-static const struct Page { const char* package, * file, * id; bool (*edit)(std::string&); } pages[] = { { "(no package)", "/kin/menu/startscreen.jsp", "", edit_title }, { "(no package)", "/kin/menu/intro/introfmvmov.jsp", "", edit_intro }, { "(no package)", "/kin/menu/intro/introsavewarning.jsp", "", edit_notice }, { "(no package)", "/kin/menu/options/languageselect.jsp", "", edit_language }, { "(no package)", "/kin/menu/campaign/campaigndifficultyselect.jsp", "", edit_difficulty }, { "(no package)", "/kin/menu/campaign/campaignstatistics.jsp", "", edit_upload }, { "(no package)", "/kin/menu/botzone/botzonecreategame.jsp", "", edit_skirmish }, { "CachedJspMainMenu.core", "/kin/menu/mainmenu.jsp", "kin-preparsed_menu_mainmenu", edit_page }, { "CachedJspIngameSP.core", "/kin/menu/campaign/options.jsp", "kin-preparsed_menu_campaign_options", edit_pause }, { "CachedJspIngameMP.core", "/kin/menu/online/game/options.jsp", "kin-preparsed_menu_online_game_options", edit_match_pause } };
+static const struct Page { const char* package, * file, * id; bool (*edit)(std::string&); } pages[] = { { "(no package)", "/kin/menu/startscreen.jsp", "", edit_title }, { "(no package)", "/kin/menu/intro/introfmvmov.jsp", "", edit_intro }, { "(no package)", "/kin/menu/intro/introsavewarning.jsp", "", edit_notice }, { "(no package)", "/kin/menu/options/languageselect.jsp", "", edit_language }, { "(no package)", "/kin/menu/campaign/campaigndifficultyselect.jsp", "", edit_difficulty }, { "(no package)", "/kin/menu/campaign/campaignstatistics.jsp", "", edit_upload }, { "(no package)", "/kin/menu/botzone/botzonecreategame.jsp", "", edit_skirmish }, { "(no package)", "/kin/menu/misc/networkerror.jsp", "", edit_error }, { "CachedJspMainMenu.core", "/kin/menu/mainmenu.jsp", "kin-preparsed_menu_mainmenu", edit_page }, { "CachedJspIngameSP.core", "/kin/menu/campaign/options.jsp", "kin-preparsed_menu_campaign_options", edit_pause }, { "CachedJspIngameMP.core", "/kin/menu/online/game/options.jsp", "kin-preparsed_menu_online_game_options", edit_match_pause } };
 // The package is a dump of objects: a table with the size of each, then the objects. A page is {size of what follows, text}, the text {FE, 16-bit length, bytes}.
 static bool edit_package(std::vector<u8>& d, const Page& what, size_t blanks) {
     const std::string first = std::string("<SVML> <PAGEID name=\"") + what.id + "\""; std::string all((char*)d.data(), d.size()); size_t i = all.find(first); if (i == all.npos || i < 12 || all.find(first, i + 1) != all.npos) { kz_log("port menu: the page %s is not there exactly once", what.id); return false; }
@@ -396,10 +416,10 @@ static std::unique_ptr<ArchiveOverlay> build(const std::filesystem::path& file) 
         if (plain) { // the same page as a file of its own: the menu comes from there after it went online
             u8* t = e + i * 30; std::vector<u8> pd; if (!load(t, pd)) continue; as_updated(name, pd); std::string page((char*)pd.data(), pd.size()); if (!what->edit(page)) { kz_log("port menu: %s stays as it is", name.c_str()); skipped++; continue; } if (page.size() % 65536 > 65000) page.append(65536 - page.size() % 65536 + 256, ' '); put(t + 16, 4, blocks + added.size()); put(t + 20, 5, page.size()); put(t + 25, 5, v->size + v->tail.size()); store((const u8*)page.data(), page.size(), [&](u32 n) { added.push_back((u16)n); }); files++; continue; }
         u8* t = e + i * 30; u32 b = (u32)be(t + 16, 4); auto it = done.find(b); if (it != done.end()) { memcpy(t + 16, it->second.data(), 14); changed++; continue; } // the archive names the same data twice
-        u64 size = be(t + 20, 5); if (!load(t, d)) { kz_log("port menu: cannot unpack %s", name.c_str()); skipped++; continue; } as_updated(name, d); const auto original = d; bool ok = edit_package(d, *what, 0);
+        u64 size = be(t + 20, 5); if (!load(t, d)) { kz_log("port menu: cannot unpack %s", name.c_str()); skipped++; continue; } as_updated(name, d); const auto original = d; bool ok = edit_package(d, *what, 0); const bool error_page = !strcmp(what->id, "kin-preparsed_menu_mainmenu") || !strcmp(what->id, "kin-preparsed_menu_online_game_options");
         // The last block is stored with 11 bytes round it and has to stay below 64 KB. Otherwise blanks at the end of the page take it into another one.
         if (ok && d.size() % 65536 > 65000) { const size_t blanks = 65536 - d.size() % 65536 + 256; d = original; ok = edit_package(d, *what, blanks); }
-        if (!ok) { kz_log("port menu: %s stays as it is", name.c_str()); skipped++; continue; }
+        if (!ok) { kz_log("port menu: %s stays as it is", name.c_str()); skipped++; continue; } if (error_page && !edit_error_inside(d)) kz_log("port menu: the error page in %s stays as it is", name.c_str());
         if (name.find("English") != name.npos) kz_log("port menu: %s %zu -> %zu bytes", name.c_str(), original.size(), d.size());
         // The sizes of its blocks take the place of the old ones, or new places at the end when there is one block more.
         const bool more = (d.size() + 65535) / 65536 != (size + 65535) / 65536; u32 to = b;
@@ -442,6 +462,7 @@ static void trace_call(PPUContext& ctx, u8* base) { // "PORTK5": row 5 of the co
     case 'W': trophy_rows_prepare(); ctx.r[3] = 0; return; // the main menu opened: the trophies' icons get ready behind it
     case 'O': trophy_rows_prepare(); /* some may have been completed since */ text = std::string(tr("TROPHIES")) + " " + std::to_string(trophy_done()) + " / " + std::to_string(trophy_count()); break;
     case 'N': case 'E': case 'M': { TrophyLine l; if (!trophy_line(atoi(t + 5), l)) { text = " "; break; } text = t[4] == 'N' ? l.name : t[4] == 'E' ? l.detail : trophy_state(l); if (text.empty()) text = " "; break; }
+    case 'Z': text = error_says(t + 5); break;                // the page of a network error (edit_error)
     case 'B': text = rule_call(t + 5); break;                 // a rule of SKIRMISH (edit_skirmish)
     case 'U': gfx_cut_original(); ctx.r[3] = 0; return; // the warning was declined
     case 'V': { int r = atoi(t + 5); text = r >= 0 && r < ROW_COUNT ? kbm_row_value(r) : " "; break; } case 's': case 'v': { const int r = t[5] - '0'; if (r < 0 || r >= SLIDE_COUNT) break; if (t[4] == 'v') { text = kbm_slider_value(r); break; } char b[16]; snprintf(b, 16, "%.6f", kbm_slider(r)); text = b; break; }
