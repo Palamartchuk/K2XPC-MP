@@ -43,7 +43,10 @@ cp runtime/game/shaders/pipelines.k2x "$O/sdk/shaders/"     # render states and 
 cp tools/shaders/prepare.py tools/shaders/extract.py tools/shaders/sho.py "$O/tools/shaders/"; cp tools/psarc/psarc.py "$O/tools/psarc/"; cp tools/versions/pspatch.py "$O/tools/versions/"
 if [ -n "$SERVER" ]; then "$TC/python/python" -B tools/package/server/server_release.py lay "$SERVER" "$O/server" || exit 1
   sed 's/$/\r/' > "$O/HOSTING.txt" <<'EOT'
-Hosting for other people with K2XPC-MP
+Hosting for other people with K2XPC-MP 0.1.0 (experimental)
+
+Read this first. It was tried on one PC only, never between two PCs or over the internet. You open a program on your PC to
+others: invite only people you trust, and close it again when you no longer need it.
 
 In the launcher: ONLINE, HOST ON THIS PC, WHO CAN JOIN. As long as it says "only this PC", nothing is open to the network.
 
@@ -56,15 +59,16 @@ In the launcher: ONLINE, HOST ON THIS PC, WHO CAN JOIN. As long as it says "only
    Providers change addresses. A name from a dynamic DNS service avoids new invitations.
 
 2. Windows
-   Windows may ask whether SVO may use the network. Allow private networks for your home; for the internet it depends on how
-   your network is set in Windows. Without it nobody gets in.
+   Windows may ask whether SVO.exe may use the network. Nobody else gets in without a yes. Read the part about the firewall below first.
 
 3. The router, only for friends over the internet
    Pass port 10443, TCP and UDP, on to this PC. Routers call it port forwarding or virtual server. Nothing else has to be open.
 
 K2XPC changes neither Windows' firewall nor the router. Undo both when you no longer host.
 
-The connection is encrypted. You, as the host, see the players' internet addresses, and they see yours.
+The connection is encrypted. You, as the host, see the players' internet addresses and what they do, and they see your address.
+Points and ranks are kept on this server only; on another one everybody starts from zero.
+The logs hold names and addresses (userdata\server_horizon.log and server_svo.log): look through them before you share them.
 PLAYERS removes or bans somebody at once.
 
 Keep a copy of server\data (statistics), server\Horizon\static\players.json (players), server\access.json (invitations) and
@@ -72,9 +76,39 @@ server\SVO\static\SSL (your server's identity: private, give it to nobody). With
 
 A newer version of K2XPC-MP: close K2XPC, copy its files over this folder. It has none of the four above, so they stay as they are.
 Players have to change to the newer version too.
+
+
+WINDOWS ASKS ABOUT THE FIREWALL
+
+When you let others join, Windows may ask once whether SVO.exe may be reached from the network. SVO.exe is the one part of your
+server that others connect to. The rest listens on this PC only.
+
+Allow    Windows adds a rule that lets other devices reach SVO.exe, on every port it opens and from any address, on the kinds of
+         network ticked in the question (private, public). Tick "private" only. SVO.exe opens one port to others: 10443.
+Cancel   Windows adds a rule that blocks SVO.exe. You can still play on this PC, but nobody else gets in. Windows does not ask
+         again: remove the rule (below) if you change your mind.
+
+The question by itself opens nothing in your router. Friends outside your home reach you only if you also forward the port there.
+
+A narrower rule, for your home network only
+Choose Cancel first. Then open PowerShell as administrator, put in the folder of your K2XPC, and run:
+
+  $svo = "C:\Games\K2XPC\server\SVO\SVO.exe"
+  Get-NetFirewallApplicationFilter -Program $svo -ErrorAction SilentlyContinue | Get-NetFirewallRule | Remove-NetFirewallRule
+  New-NetFirewallRule -DisplayName "K2XPC server TCP" -Direction Inbound -Action Allow -Program $svo -Protocol TCP -LocalPort 10443 -RemoteAddress LocalSubnet -Profile Private
+  New-NetFirewallRule -DisplayName "K2XPC server UDP" -Direction Inbound -Action Allow -Program $svo -Protocol UDP -LocalPort 10443 -RemoteAddress LocalSubnet -Profile Private
+
+The second line takes away what Windows made from the question: a rule that blocks would win over yours, and a wide one that allows
+would make yours pointless. Your home network has to be set to "private" in Windows' network settings.
+For friends outside your home these two rules are too narrow: leave out "-RemoteAddress LocalSubnet" then.
+
+To remove it all when you no longer host
+In the same PowerShell, the first two lines again. Or: Windows Security > Firewall & network protection > Advanced settings >
+Inbound Rules, and delete every entry named SVO or K2XPC server. If you forwarded port 10443 in your router, delete that too.
 EOT
 fi
 cp -r "$TC/llvm/." "$O/toolchain/llvm/"; mkdir -p "$O/toolchain/python"; cp -r "$TC/python/." "$O/toolchain/python/"
+sed 's/$/\r/' LICENSE > "$O/LICENSE.txt"   # of the fork's changes; package_check.py wants it there, word for word
 cat > "$O/THIRD_PARTY.txt" <<'EOT'
 K2XPC includes these programs of others, unchanged, to build the game on this PC from your own copy:
 
@@ -86,10 +120,27 @@ Python 3.12.10, embeddable package for x64, toolchain/python
   https://www.python.org/downloads/release/python-31210/
   Python Software Foundation License: toolchain/python/LICENSE.txt
 
+The game server for online play, server/, only in packages that have it
+  Horizon and SVO of MultiServer3 (https://github.com/GitHubProUser67/MultiServer3), changed: a separate program
+  GNU General Public License, version 3: server/LICENSE. What was changed: server/CHANGES.txt
+  Works of others in it, .NET among them: server/NOTICES.txt and server/licenses. Where its source is: server/README.txt
+
+K2XPC, by dodoflump, which K2XPC-MP is based on: https://github.com/dodoflump/K2XPC. LICENSE.txt covers only what K2XPC-MP changed in it.
+
 K2XPC contains nothing of the game: no data, no code. You need your own copy.
 EOT
 cat > "$O/README.txt" <<'EOT'
-K2XPC - Killzone 2 on PC, from your own copy
+K2XPC-MP 0.1.0 (experimental) - Killzone 2 on PC with online play, from your own copy
+Based on K2XPC 1.1.0 by dodoflump. Em portugues: LEIA-ME.txt
+
+READ THIS FIRST
+  - This is an experiment. Online play was tried on one PC only, never between two PCs or over the internet. Expect errors.
+  - Join only people you trust. Whoever runs a server sees your internet address, your name and what you do in the game.
+  - There is no voice, no clans, no messages and no text chat in a match. Points and ranks are kept by each server for itself.
+  - The logs and the folder userdata/bug_reports hold names and internet addresses. Look through them before you share them.
+  - The program is not signed, so Windows will warn you. Compare the SHA-256 of the file you downloaded with the one you got from
+    whoever gave it to you:   certutil -hashfile FILE.zip SHA256   If they differ, or if you do not trust it, do not run it.
+
 
 K2XPC contains nothing of the game. It needs your own Killzone 2, put in the folder UPDATE AND GAME DATA HERE (in folders of any name):
   - the European disc, BCES00081, the USA disc, BCUS98116, or the Asian disc, BCAS20066, copied to your PC (the folder holding
@@ -116,7 +167,8 @@ K2XPC Skip Launcher.exe starts the game straight away, without the launcher, onc
 missing it opens the launcher instead. Keep it in this folder; a shortcut to it can go anywhere.
 
 Online: this is K2XPC-MP, K2XPC with online play. It is off until you turn it on: press ONLINE in the launcher. OPEN INVITATION takes the
-.k2invite file a friend sent you; HOST ON THIS PC runs the server here, if this package has it. Then PLAY, and WARZONE in the game.
+.k2invite file a friend sent you; HOST ON THIS PC runs the server here, if this package has it. Then PLAY, and WARZONE in the game
+(ZONA DE GUERRA in Portuguese). To host for other people, read HOSTING.txt, which is there when the server is. ONLINE, MORE, ADVANCED is for other servers.
 
 Updates: copy a newer K2XPC-MP over this folder, with K2XPC closed. K2XPC-MP does not update itself, and does not install the releases of the original K2XPC over itself.
 
@@ -125,11 +177,19 @@ Settings are in the game: PC SETTINGS in the main menu, and PC DISPLAY, GRAPHICS
 OPTIONS in the pause menu. Saves and the logs are in the userdata folder (SAVES in the launcher opens it):
 k2xpc.log is the latest run, k2xpc.1.log to k2xpc.4.log the four before it.
 Something looks wrong (colours, flicker, missing things)? Press F9 while you see it. The game stands still for a few seconds and writes a
-picture and a recording to userdata/bug_reports. Send that folder and the k2xpc logs in userdata to whoever gave you K2XPC.
+picture and a recording to userdata/bug_reports. Look through that folder and the k2xpc logs in userdata: they hold names and addresses. Then send
+them to whoever gave you K2XPC-MP.
 In the game: keyboard and mouse, Xbox, DualShock 4, DualSense (PS5) and PS3 controllers. In the launcher: keyboard, mouse and Xbox controllers.
 PS3 controller: plug it in with its USB cable (no Bluetooth) and press SET UP PS3 CONTROLLER at the top of the launcher, once for each USB
 port. It then uses WinUSB, a driver that is part of Windows, and other programs cannot use it. To undo it: Device Manager, uninstall
 "PLAYSTATION(R)3 Controller", plug it in again.
+
+CREDITS
+K2XPC-MP is a fork of K2XPC by dodoflump, who made the PC port. Its online play uses a changed MultiServer3, by GitHubProUser67 and others (GPLv3).
+Killzone is a trademark of Sony Interactive Entertainment. K2XPC-MP is a fan project, not made or endorsed by Sony Interactive Entertainment,
+Guerrilla Games, or the author of K2XPC. It contains no part of the game: you need your own copy.
+License of the changes: LICENSE.txt. Programs of others: THIRD_PARTY.txt.
 EOT
+{ printf '\357\273\277'; sed 's/$/\r/' tools/package/LEIA-ME.txt; } > "$O/LEIA-ME.txt"
 "$TC/python/python" -B tools/package/package_check.py "$O" || { echo "NOT to be given out as it is"; exit 1; }
 du -sh "$O" | cut -f1

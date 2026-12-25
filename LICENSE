@@ -1,0 +1,28 @@
+MIT License
+
+Copyright (c) 2026 Palamartchuk
+
+This license covers only the changes K2XPC-MP makes to K2XPC: online play, two players on one PC, the launcher's online part, and the tests
+and scripts for them. "git diff" against the upstream commit named in README.md shows them.
+
+It does not cover K2XPC itself, by dodoflump (https://github.com/dodoflump/K2XPC). K2XPC has no license file; its author has said in public
+that it is free and open to use. Any rights in it are its author's to give, not ours.
+It does not cover the works of others either: see THIRD_PARTY.txt. The game server is a separate program under the GNU GPL, version 3.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

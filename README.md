@@ -1,11 +1,12 @@
 <p align="center"><img src="assets/title.svg" alt="K2XPC: Killzone 2 on PC" width="760"></p>
 
-> **This is a fork of [dodoflump/K2XPC](https://github.com/dodoflump/K2XPC)** that works on online multiplayer. It is an experiment for developers: two copies
-> of the game have played in one Warzone match, on one PC, against a modified test server. There is no public server to join and no
-> download here. What works, what doesn't and how it was tried: [docs/ONLINE.md](docs/ONLINE.md). Step by step: [docs/ONLINE-SETUP.md](docs/ONLINE-SETUP.md).
+> **This is K2XPC-MP 0.1.0, an experimental fork of [dodoflump/K2XPC](https://github.com/dodoflump/K2XPC) 1.1.0 with online play.** One player runs the server on their PC
+> and sends the others an invitation; there is no public server. It was tried with two copies of the game on one PC, **never between two PCs or over the internet**.
+> Join only people you trust. No voice, clans, messages or text chat in a match. Step by step: [docs/ONLINE-SETUP.md](docs/ONLINE-SETUP.md). How it works, and what was tried:
+> [docs/ONLINE.md](docs/ONLINE.md).
 >
-> **To play the campaign or Skirmish, get the original [K2XPC](https://github.com/dodoflump/K2XPC/releases/latest).** Everything below is its README, and all of that
-> work is dodoflump's.
+> **For the campaign or Skirmish alone, get the original [K2XPC](https://github.com/dodoflump/K2XPC/releases/latest).** Everything below is its README, and that work is
+> dodoflump's. The fork starts at upstream commit `c54a23f` (K2XPC 1.1.0): `git diff c54a23f` shows its changes. Their license, and what it does not cover: [LICENSE](LICENSE).
 
 **K2XPC runs Killzone 2 natively on Windows, Linux and the Steam Deck, built from your own copy of the game.** It is not an emulator: the game's original
 PS3 code (the main processor and all of its SPU programs) is translated into native x86-64 code on your PC, and its graphics run
@@ -43,7 +44,7 @@ the Steam Deck, so you can play your own copy on modern hardware.
 **What it doesn't do**
 
 - It is not a remaster: no new textures, models or lighting.
-- It has no online multiplayer you can join. This fork has an [experimental start](docs/ONLINE.md).
+- There is no public server to join. This fork lets players host for each other, [as an experiment](docs/ONLINE.md).
 - It doesn't come with the game, and it can't decrypt your files for you.
 - It can't promise smooth performance on every PC.
 
@@ -182,9 +183,6 @@ stays as it is.
 
 ### DLC map packs (optional)
 
-**DLC NEEDS THE NEW [PS3 BINARY DECRYPTER V2](https://www.mediafire.com/file/v6i41vwurtrbkof/PS3_Binary_DecrypterV2.rar/file) TO WORK.** USA DLC decryption has been fixed
-in it. **Asian DLC is not supported with this decrypter.**
-
 Decrypt these three files from your own map packs:
 
 | Decrypt this | You get |
@@ -202,11 +200,7 @@ K2XPC does not decrypt or install anything. These third-party tools can, from yo
 
 - **[PyKG](https://github.com/AphelionWasTaken/PyKG)**: extracts the update packages (.pkg). On Steam Deck and Linux, get
   **[PyKG for Linux](https://github.com/AphelionWasTaken/PyKG/releases/download/v0.1.5/PyKG_Linux.zip)**.
-- **[PS3 Binary Decrypter V2](https://www.mediafire.com/file/v6i41vwurtrbkof/PS3_Binary_DecrypterV2.rar/file)** for Windows: decrypts the update's
-  EBOOT.BIN to EBOOT.elf, and the European and USA DLC files.
-- **[PS3 Decrypter for SteamOS](https://www.mediafire.com/file/7mwnq5s7z3acwgh/PS3Decrypter-SteamOS.zip/file)** for Steam Deck and
-  Linux: decrypts the update's EBOOT.BIN to EBOOT.elf.
-- **Or [RPCS3](https://rpcs3.net)**: install the updates in RPCS3, then use its *Utilities > Decrypt PS3 Binaries* on the EBOOT.BIN.
+- **[RPCS3](https://rpcs3.net)**: install the updates in RPCS3, then use its *Utilities > Decrypt PS3 Binaries* on the EBOOT.BIN.
 
 ## Limits of the port
 
@@ -287,5 +281,9 @@ CMake, Ninja and clang-cl; see [docs/BUILD.md](docs/BUILD.md), and [docs/STEAMDE
 
 ---
 
-*Killzone is a trademark of Sony Interactive Entertainment. K2XPC is a fan project, not made or endorsed by Sony Interactive
-Entertainment or Guerrilla Games. It contains no part of the game.*
+## Credits
+
+K2XPC-MP is a fork of K2XPC by dodoflump, who made the PC port. Its online play uses a changed MultiServer3, by GitHubProUser67 and others (GPLv3).
+
+*Killzone is a trademark of Sony Interactive Entertainment. K2XPC-MP is a fan project, not made or endorsed by Sony Interactive Entertainment,
+Guerrilla Games, or the author of K2XPC. It contains no part of the game: you need your own copy.*

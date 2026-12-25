@@ -1,4 +1,8 @@
-K2XPC source code (1.1.0, 24 December 2026)
+K2XPC-MP source code (0.1.0 experimental)
+
+This is a fork: K2XPC 1.1.0 (24 December 2026) by dodoflump, https://github.com/dodoflump/K2XPC, with online play added.
+The fork's own changes are under the MIT License (LICENSE). K2XPC itself is not covered by it.
+The game server for online play is a separate program with a source archive of its own (GNU GPL, version 3).
 
 What is here: everything written for the port, as it builds.
   runtime/    the runtime, renderer, launcher and input (runtime/src), the game module's side (runtime/game), headers, icon

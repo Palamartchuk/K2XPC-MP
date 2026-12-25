@@ -1,6 +1,8 @@
 # Playing online
 
-You need your own copy of Killzone 2 with updates 1.28 and 1.29, set up as in the [README](../README.md#setup).
+You need your own copy of Killzone 2 with updates 1.28 and 1.29, set up as in the [README](../README.md#setup-on-windows).
+
+**This is an experiment.** It was tried with two copies on one PC, never between two PCs or over the internet. Join only people you trust. There is no voice, no clans, no messages and no text chat in a match.
 
 Online play is off until you choose a server: press ONLINE in the launcher. The first time it asks for your name, which the other players see.
 
@@ -9,10 +11,12 @@ You need its invitation, a `.k2invite` file. A friend sends you one, or somebody
 
 1. Press ONLINE, OPEN INVITATION and choose the file, or drop it on the launcher.
 2. Look at whose server it is and press JOIN.
-3. Press PLAY. In the game choose WARZONE.
+3. Press PLAY. In the game choose WARZONE (ZONA DE GUERRA in Portuguese).
+
+The launcher's online pages are in Portuguese on a Windows that is, and in English on any other.
 
 The server stays on your list (at most ten), with the number of players online. An invitation can end: its maker sets for how many players and how many days it is good.
-A server that is open to everybody can also be found by its address: ONLINE, MORE, ADD BY ADDRESS. Compare the server code with the one its host sees.
+A server that is open to everybody can also be found by its address: ONLINE, MORE, ADD BY ADDRESS. MORE, ADVANCED is for servers that are not K2XPC-MP's own. Compare the server code with the one its host sees.
 
 ## Hosting on this PC
 Only in a K2XPC-MP that was packed with a server (see "Building it").
@@ -26,7 +30,7 @@ Only in a K2XPC-MP that was packed with a server (see "Building it").
 PLAYERS removes or bans somebody, also while you play: open K2XPC again for it. A removed player can come back with a new invitation, a banned one cannot.
 
 For others to reach you, Windows and your router have to let port 10443 (TCP and UDP) through to this PC. See HOSTING.txt in the package. K2XPC changes neither.
-The connection is encrypted. This has not been tried between two real PCs yet.
+The connection is encrypted. Whoever runs the server still sees everything: the players' internet addresses, their names, what they do, and the passwords of matches.
 
 **Second player on this PC:** press ONLINE, MORE, SECOND PLAYER, then BACK and PLAY. The second game opens in a window, with its own name, settings and saves.
 A controller, keyboard or mouse plays in the window you clicked last.
@@ -49,14 +53,18 @@ One player chooses CREATE GAME, the other JOIN GAME. Both set their status to re
 | The launcher says the server did not start | It says why; often another program uses its ports. PLAY OFFLINE starts the game without it |
 | "no answer" beside a server | It is off, or its host's router or Windows does not let port 10443 through |
 | "newer" or "older than this K2XPC" | You and the host need the same version |
-| "The server did not accept your invitation" in the game | You were removed or banned, or your name changed. Ask the host |
-| Error -10 or 20011 | The server is not running |
-| Error 3505 during a match | The server stopped. Choose WARZONE again when it is back |
+| "Not let in" in the game | The host removed or banned you, or your invitation has ended. Ask the host |
+| "The server ended the connection" (-16) | It was switched off, or the host removed you. Choose WARZONE again: it tells which |
+| "Name taken" when you join | Somebody on that server has the name, or one that looks like it. Choose another |
+| "The server cannot be reached: the host has left or the server is off" (-10, 4002, 5021, 3505, 20011) | It is what it says, or your own connection was lost. Choose WARZONE again when the server is back |
 
-For a report, attach `userdata/k2xpc.log`, of the second player `userdata/player2/k2xpc.log`. Never attach `player.cfg` or `online.cfg`: they hold your key and your account.
+Logs and `userdata/bug_reports` hold names and internet addresses: look through them before you share them. For a report, attach `userdata/k2xpc.log`, of the second player `userdata/player2/k2xpc.log`. Never attach `player.cfg` or `online.cfg`: they hold your key and your account.
 
 ## Building it
-Build K2XPC ([BUILD.md](BUILD.md)), then run `tools/package/get_toolchain.sh` and `tools/package/make_package.sh`. The package is in `build/package/K2XPC`, without a server.
+You need what [BUILD.md](BUILD.md) lists: Visual Studio's tools, Python, the Vulkan SDK, `gpg`, your paths in `env.sh`, and the decrypted EBOOT of your own copy of the game.
+The server needs the .NET SDK 10 as well.
+
+Build K2XPC, then run `tools/package/get_toolchain.sh` and `tools/package/make_package.sh`. The package is in `build/package/K2XPC`, without a server.
 
 To add the server for this PC, which is optional (it is a separate program under the GPL, from a repository of its own):
 1. `python tools/package/server/server_release.py build REPO COMMIT build/server` builds it from a commit of the server's repository, never from changed files.
