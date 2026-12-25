@@ -1,6 +1,9 @@
-// The tunnel (tunnel.cpp). What needs no server always runs. KZ_TEST_TUNNEL="<address> <64 hex>[:port]": also against a gateway whose servers are tools/net/echo.py
+// The tunnel (tunnel.cpp). What needs no server always runs. KZ_TEST_TUNNEL="<address> <64 hex>[:port] <server folder>": also against the gateway of that folder, whose servers are tools/net/echo.py
 // (streams at 10073 and 10078, datagrams at 50000 and 50001, a page at 10060, nobody at 10075).
 #include "../../runtime/src/tunnel.h"
+#include "../../runtime/src/invite.h"
+#include "../../runtime/src/join.h"
+#include "../../runtime/src/player_key.h"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <winsock2.h>
@@ -23,6 +26,7 @@ static double seconds() { return std::chrono::duration<double>(std::chrono::stea
 static bool all_of(SOCKET s, size_t n, std::string& out) { out.clear(); std::vector<char> b(65536); while (out.size() < n) { const int k = ::recv(s, b.data(), (int)std::min(b.size(), n - out.size()), 0); if (k <= 0) return false; out.append(b.data(), (size_t)k); } return true; }
 static std::string noise(size_t n, unsigned seed) { std::string s(n, 0); for (char& c : s) { seed = seed * 1664525 + 1013904223; c = (char)(seed >> 24); } return s; }
 
+static std::string own_key, own_server; static std::filesystem::path people; // the player of these tests, whom the server has in its list; the server's id
 static void alone() {
     std::string h, w; uint16_t p = 0; const std::string hash(64, 'a');
     CHECK(tunnel_text(hash, h, p) && h == hash && p == 10443); CHECK(tunnel_text(std::string(64, 'A') + ":5000", h, p) && h == hash && p == 5000);
@@ -38,12 +42,13 @@ static void alone() {
     TunnelWindow v; CHECK(!v.take(0)); CHECK(v.take(1)); CHECK(!v.take(1)); CHECK(v.take(5)); CHECK(v.take(3)); CHECK(!v.take(3)); CHECK(v.take(1028)); CHECK(!v.take(4)); CHECK(!v.take(5)); CHECK(v.take(6)); CHECK(!v.take(6)); CHECK(v.take(100000)); CHECK(!v.take(1028)); CHECK(v.take(100000 - 1023)); CHECK(!v.take(100000 - 1024));
     { TunnelWindow q; std::vector<bool> had(6000); unsigned seed = 5; uint64_t top = 0; int wrong = 0; for (int i = 0; i < 200000; i++) { seed = seed * 1664525 + 1013904223; const uint64_t x = 1 + (uint64_t)i * 5900 / 200000 + (seed >> 24) % 90; const bool fresh = !had[x] && x + 1024 > top; if (q.take(x) != fresh) wrong++; if (fresh) { had[x] = true; top = std::max(top, x); } } CHECK(!wrong, "%d", wrong); }
     // nobody there: refused, with a reason, and soon
-    std::string why; const double t0 = seconds(); CHECK(tunnel_socket(t, 10060, why) == ~(uintptr_t)0 && !why.empty()); CHECK(seconds() - t0 < 12, "%.1f s", seconds() - t0); CHECK(!tunnel_look("127.0.0.1", 1, out).empty());
+    std::string why; CHECK(tunnel_socket(t, 10060, why) == ~(uintptr_t)0 && why.find("invitation") != why.npos, "without a player: %s", why.c_str()); tunnel_as(t, player_key_make(), "0123456789abcdef");
+    const double t0 = seconds(); CHECK(tunnel_socket(t, 10060, why) == ~(uintptr_t)0 && !why.empty()); CHECK(seconds() - t0 < 12, "%.1f s", seconds() - t0); CHECK(!tunnel_look("127.0.0.1", 1, out).empty());
 }
 static void against(const std::string& address, const std::string& text) {
-    std::string w, got; Tunnel* t = tunnel_to(address, text, w); if (!t) { CHECK(false, "%s", w.c_str()); return; } double t0 = seconds(); SOCKET s = tunnel_socket(t, 10073, w); CHECK(s != INVALID_SOCKET && w.empty(), "%s", w.c_str()); if (s == INVALID_SOCKET) return; printf("tunnel: connected in %.0f ms\n", (seconds() - t0) * 1000);
+    std::string w, got; Tunnel* t = tunnel_to(address, text, w); if (!t) { CHECK(false, "%s", w.c_str()); return; } tunnel_as(t, own_key, own_server); double t0 = seconds(); SOCKET s = tunnel_socket(t, 10073, w); CHECK(s != INVALID_SOCKET && w.empty(), "%s", w.c_str()); if (s == INVALID_SOCKET) return; printf("tunnel: connected in %.0f ms\n", (seconds() - t0) * 1000);
     std::string hash, other = text, seen; uint16_t port; tunnel_text(text, hash, port); CHECK(tunnel_look(address, port, seen).empty() && seen == text, "%s", seen.c_str());
-    other[0] = other[0] == '0' ? '1' : '0'; CHECK(tunnel_socket(tunnel_to(address, other, w), 10073, w) == ~(uintptr_t)0 && w.find("Another server") == 0, "%s", w.c_str());
+    other[0] = other[0] == '0' ? '1' : '0'; { Tunnel* o = tunnel_to(address, other, w); tunnel_as(o, own_key, own_server); CHECK(tunnel_socket(o, 10073, w) == ~(uintptr_t)0 && w.find("Another server") == 0, "%s", w.c_str()); }
     CHECK(tunnel_socket(t, 10075, w) == ~(uintptr_t)0 && w.find("not running") != w.npos, "%s", w.c_str()); CHECK(tunnel_socket(t, 22, w) == ~(uintptr_t)0 && !w.empty(), "%s", w.c_str());
     // a stream: small ones back at once, then much in both directions, then an end that is passed on
     { std::vector<double> took; for (int i = 0; i < 300; i++) { t0 = seconds(); ::send(s, "ping", 4, 0); if (!all_of(s, 4, got) || got != "ping") { CHECK(false); break; } took.push_back(seconds() - t0); } std::sort(took.begin(), took.end()); if (!took.empty()) printf("tunnel: stream there and back %.2f ms, 99%% %.2f ms\n", took[took.size() / 2] * 1000, took[took.size() * 99 / 100] * 1000); }
@@ -76,7 +81,7 @@ struct Relay {
     ~Relay() { over = true; closesocket(tcp); cut(); for (auto& x : threads) x.join(); for (SOCKET s : open) closesocket(s); closesocket(udp); }
 };
 static void cut_off(const std::string& address, const std::string& text) {
-    std::string hash, w; uint16_t gate; tunnel_text(text, hash, gate); Relay r(address, gate); Tunnel* t = tunnel_to("127.0.0.1", hash + ":" + std::to_string(r.port), w); CHECK(r.port && t, "%s", w.c_str()); if (!r.port || !t) return;
+    std::string hash, w; uint16_t gate; tunnel_text(text, hash, gate); Relay r(address, gate); Tunnel* t = tunnel_to("127.0.0.1", hash + ":" + std::to_string(r.port), w); CHECK(r.port && t, "%s", w.c_str()); if (!r.port || !t) return; tunnel_as(t, own_key, own_server);
     const SOCKET u = ::socket(AF_INET, SOCK_DGRAM, 0); sockaddr_in to{}; DWORD ms = 20; ::setsockopt(u, SOL_SOCKET, SO_RCVTIMEO, (char*)&ms, 4); CHECK(tunnel_udp(t, u, 50000, &to)); int number = 0;
     auto until = [&](double most) { const double t0 = seconds(); while (seconds() - t0 < most) { const std::string m = "n" + std::to_string(++number); ::sendto(u, m.data(), (int)m.size(), 0, (sockaddr*)&to, sizeof to); char b[100]; const int k = ::recv(u, b, sizeof b, 0); if (k == (int)m.size() && !memcmp(b, m.data(), m.size())) return seconds() - t0; } return -1.0; };
     CHECK(until(5) >= 0); const int before = r.made;
@@ -85,6 +90,26 @@ static void cut_off(const std::string& address, const std::string& text) {
     r.lose = 10; int got = 0; for (int i = 0; i < 300; i++) if (const double x = until(0.03); x >= 0) got++; CHECK(got > 200 && got < 300, "%d of 300 with every tenth lost", got); r.lose = 0; CHECK(until(1) >= 0);
     std::string why; const SOCKET s = tunnel_socket(t, 10073, why); CHECK(s != INVALID_SOCKET, "%s", why.c_str()); if (s != INVALID_SOCKET) { ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (char*)&(ms = 3000), 4); ::send(s, "x", 1, 0); char b[4]; CHECK(::recv(s, b, 1, 0) == 1); r.cut(); const int k = ::recv(s, b, 1, 0); CHECK(k <= 0 && !(k < 0 && WSAGetLastError() == WSAETIMEDOUT), "a stream that was cut ends"); closesocket(s); }
     closesocket(u); }
+// Who gets in: only a player of the list, who signs with their own key for this server; and no longer than they are in it
+static void who(const std::string& address, const std::string& text) {
+    std::string hash, w; uint16_t gate; tunnel_text(text, hash, gate); std::list<Relay> ways; auto way = [&]() -> Tunnel* { ways.emplace_back(address, gate); return tunnel_to("127.0.0.1", hash + ":" + std::to_string(ways.back().port), w); }; // a relay each: they are tunnels of their own
+    auto refused = [&](Tunnel* t, const char* text2, const char* what) { const SOCKET s = tunnel_socket(t, 10073, w); CHECK(s == INVALID_SOCKET && w.find(text2) != w.npos, "%s: %s", what, w.c_str()); if (s != INVALID_SOCKET) closesocket(s); };
+    auto echo = [&](SOCKET s) { char b; ::send(s, "x", 1, 0); return ::recv(s, &b, 1, 0) == 1; }; const char* const no = "not on this server's list";
+    { Tunnel* t = way(); refused(t, "needs an invitation", "nobody"); tunnel_as(t, player_key_make(), own_server); refused(t, no, "a key that is not in the list"); }
+    { Tunnel* t = way(); tunnel_as(t, own_key, "0123456789abcdef"); refused(t, no, "signed for another server"); }
+    // the entrance needs no proof: that is where one becomes a player
+    { ServerEntry e; ServerInfo i; const ServerRoute r = tunnel_route(address, text); w = server_look(address, e, i, r); CHECK(w.empty() && e.id == own_server && i.version == kServerVersion, "%s", w.c_str()); w = server_info(e, i, r); CHECK(w.empty(), "%s", w.c_str());
+      JoinAnswer j; const std::string k = player_key_make(); w = server_join(e, "", "Closed_1", k, &j, r); CHECK(j.why == Join::closed, "%s", w.c_str()); const std::filesystem::path access = people.parent_path().parent_path().parent_path() / "access.json"; CHECK(host_access_set(access, true, "", "", "").empty());
+      w = server_join(e, "", "Tunnel_2", k, &j, r); CHECK(j.why == Join::ok, "%s", w.c_str()); Tunnel* t = way(); tunnel_as(t, k, own_server); const SOCKET s = tunnel_socket(t, 10073, w); CHECK(s != INVALID_SOCKET && echo(s), "an open server lets in who has just joined: %s", w.c_str()); if (s != INVALID_SOCKET) closesocket(s);
+      CHECK(host_access_set(access, false, "", "", "").empty() && host_player_remove(people, "Tunnel_2").empty()); }
+    // a ban ends what is open, both kinds
+    { Tunnel* t = way(); tunnel_as(t, own_key, own_server); const SOCKET s = tunnel_socket(t, 10073, w), u = ::socket(AF_INET, SOCK_DGRAM, 0); sockaddr_in to{}; DWORD ms = 6000; ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (char*)&ms, 4); ms = 100; ::setsockopt(u, SOL_SOCKET, SO_RCVTIMEO, (char*)&ms, 4); CHECK(s != INVALID_SOCKET && echo(s), "%s", w.c_str()); CHECK(tunnel_udp(t, u, 50000, &to));
+      auto passes = [&](double most) { const double t0 = seconds(); while (seconds() - t0 < most) { ::sendto(u, "x", 1, 0, (sockaddr*)&to, sizeof to); char b[8]; if (::recv(u, b, sizeof b, 0) == 1) return true; } return false; }; CHECK(passes(5));
+      CHECK(host_player_ban(people, "Tunnel_1", true).empty()); const double t0 = seconds(); char b; const int k = ::recv(s, &b, 1, 0); CHECK(k == 0 || (k < 0 && WSAGetLastError() != WSAETIMEDOUT), "the stream ends: %d", k); printf("tunnel: banned, the stream ended after %.1f s\n", seconds() - t0); closesocket(s);
+      Sleep(1500); while (::recv(u, &b, 1, 0) > 0) {} CHECK(!passes(1.5), "datagrams of a banned player"); refused(t, no, "banned"); CHECK(host_player_ban(people, "Tunnel_1", false).empty()); const SOCKET again = tunnel_socket(t, 10073, w); CHECK(again != INVALID_SOCKET && echo(again), "let in again: %s", w.c_str()); if (again != INVALID_SOCKET) closesocket(again); CHECK(passes(20), "datagrams too"); closesocket(u); }
+}
 void test_tunnel(std::atomic<int>& c, std::atomic<int>& f) {
     checks = &c; failures = &f; WSADATA wd; WSAStartup(MAKEWORD(2, 2), &wd); alone(); const char* e = getenv("KZ_TEST_TUNNEL"); if (!e) { printf("tunnel: not against a server (KZ_TEST_TUNNEL)\n"); return; }
-    const std::string s = e; const size_t space = s.find(' '); against(s.substr(0, space), s.substr(space + 1)); cut_off(s.substr(0, space), s.substr(space + 1)); }
+    const std::string s = e; const size_t space = s.find(' '), folder = s.find(' ', space + 1); CHECK(folder != s.npos, "KZ_TEST_TUNNEL has no server folder"); if (folder == s.npos) return; const std::string address = s.substr(0, space), text = s.substr(space + 1, folder - space - 1); const std::filesystem::path there = std::filesystem::u8path(s.substr(folder + 1));
+    std::string root, w = net_root_read(there / "SVO/static/SSL/MultiServer_rootca.pem", root); CHECK(w.empty(), "%s", w.c_str()); own_server = server_id(root); own_key = player_key_make(); people = there / "Horizon/static/players.json"; host_player_remove(people, "Tunnel_1"); HostPlayer me{ "Tunnel_1", player_key_public(own_key) }; w = host_player_put(people, me); CHECK(w.empty(), "%s", w.c_str());
+    against(address, text); cut_off(address, text); who(address, text); host_player_remove(people, "Tunnel_1"); }

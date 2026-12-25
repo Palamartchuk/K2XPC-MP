@@ -20,6 +20,8 @@
 #pragma comment(lib, "secur32.lib")
 #pragma comment(lib, "bcrypt.lib")
 #include "tunnel.h"
+#include "net_settings.h"
+#include "player_key.h"
 #include <atomic>
 #include <cstring>
 #include <fstream>
@@ -128,7 +130,8 @@ struct Session { std::string id; Key out, in; std::atomic<u64> number{ 1 }; Tunn
 struct Tunnel {
     std::string host, hash; u16 port = 0; std::mutex lock; std::string wrong; bool told = false;
     std::map<u16, SOCKET> relays; std::set<u16> flows; std::shared_ptr<Session> session; std::vector<std::string> waiting; SOCKET net = INVALID_SOCKET; bool started = false; // datagrams: a socket on this PC for each port of the server; the game's own ports
-    bool enter(Tls& t, u8 kind, u16 to, const std::string& more); void say(const std::string& w); void control(); void incoming(SOCKET s); void outgoing(SOCKET s, u16 to); void send_out(const std::string& plain); void begin();
+    std::string key, server; // who plays, and the server's id: what the proof is made of
+    bool enter(Tls& t, u8 kind, u16 to, const std::string& more); bool player(std::string& k, std::string& id); void say(const std::string& w); void control(); void incoming(SOCKET s); void outgoing(SOCKET s, u16 to); void send_out(const std::string& plain); void begin();
 };
 static std::mutex all_lock; static std::map<std::string, Tunnel*> all; struct Local { Tunnel* t; u16 port; }; static std::map<u16, Local> locals; // by all_lock
 Tunnel* tunnel_to(const std::string& address, const std::string& text, std::string& wrong) {
@@ -138,11 +141,23 @@ Tunnel* tunnel_to(const std::string& address, const std::string& text, std::stri
 std::string tunnel_error(Tunnel* t) { std::lock_guard g(t->lock); return t->wrong; }
 Tunnel* tunnel_from(u16 local, u16& port) { std::lock_guard g(all_lock); const auto i = locals.find(local); if (i == locals.end()) return nullptr; port = i->second.port; return i->second.t; }
 void Tunnel::say(const std::string& w) { std::lock_guard g(lock); if (w != wrong || !told) kz_log("tunnel: %s:%u: %s", host.c_str(), port, w.empty() ? "connected" : w.c_str()); wrong = w; told = true; }
-bool Tunnel::enter(Tls& t, u8 kind, u16 to, const std::string& more) { // connected, the right key, and the gateway agrees
+void tunnel_as(Tunnel* t, const std::string& key, const std::string& server) { std::lock_guard g(t->lock); t->key = key; t->server = server; }
+bool Tunnel::player(std::string& k, std::string& id) { // told by tunnel_as, or the one of the settings the game runs with
+    { std::lock_guard g(lock); if (!key.empty()) { k = key; id = server; return true; } } const wchar_t* path = _wgetenv(L"KZ_NET"); NetSettings s; if (!path || !*path || !net_settings_read(path, s).empty() || s.player_key.empty()) return false;
+    auto here = [&](const NetSettings& n) { std::string h; u16 p; return net_server_text(n) == host && tunnel_text(n.tunnel, h, p) && h == hash && p == port; }; std::string found;
+    for (const ServerEntry& e : s.servers.servers) if (here(net_settings_for(s, e))) found = e.id; if (s.servers.servers.empty() && here(s)) found = server_id(s.ca); if (found.empty()) return false;
+    std::lock_guard g(lock); k = key = s.player_key; id = server = found; return true; }
+constexpr u8 STREAM = 1, DATAGRAMS = 2, ENTRANCE = 3;
+static std::string bytes_of(const std::string& h) { std::string b; auto v = [](char c) { return c <= '9' ? c - '0' : (c | 32) - 'a' + 10; }; for (size_t i = 0; i + 1 < h.size(); i += 2) b += (char)(v(h[i]) << 4 | v(h[i + 1])); return b; }
+bool Tunnel::enter(Tls& t, u8 kind, u16 to, const std::string& more) { // connected, the right key, the player's proof, and the gateway agrees
+    std::string own, id; if (kind != ENTRANCE && !player(own, id)) { say("This server needs an invitation."); return false; }
     t.until = GetTickCount64() + 15000; if (!t.open(host, port)) { say("The server cannot be reached."); return false; } if (!t.secure()) { say("The server does not answer as a K2XPC-MP server."); return false; }
     const std::string pin = t.pin(); if (pin.empty() || pin != hash) { say("Another server answers at this address than the one you were invited to. Nothing was sent to it."); return false; }
-    std::string m = "K2T1", r; m += (char)kind; put16(m, to); m += more; const bool ok = t.write(m) && t.read(1, r); SecureZeroMemory(m.data(), m.size()); if (!ok) { say("The server ended the connection."); return false; }
-    if (r[0]) { say(r[0] == 1 ? "The server's gateway is there, but the game server behind it is not running." : r[0] == 3 ? "The server takes no more connections from this address." : "The server does not take this connection."); return false; } say(""); return true; }
+    std::string m = "K2T2", r; m += (char)kind; put16(m, to); bool ok = t.write(m) && t.read(kind == ENTRANCE ? 1 : 32, r); if (!ok) { say("The server ended the connection. It may be an older one, then its host has to get the new version of K2XPC-MP."); return false; }
+    if (kind != ENTRANCE) { // the server's id and the key it has shown are signed too: of no use to anybody at another server
+        const std::string open = player_key_public(own), sig = player_key_sign(own, "k2mp-tunnel|" + id + "|" + hash + "|" + hex(r.data(), 32) + "|" + std::to_string(kind) + "|" + std::to_string(to) + "|" + open); SecureZeroMemory(own.data(), own.size());
+        if (sig.empty()) { say("Windows could not sign for this player."); return false; } m = bytes_of(open + sig) + more; ok = t.write(m) && t.read(1, r); SecureZeroMemory(m.data(), m.size()); if (!ok) { say("The server ended the connection."); return false; } }
+    if (r[0]) { say(r[0] == 5 ? "You are not on this server's list of players. Its host has to invite you, or has taken you out." : r[0] == 4 ? "The server is newer than this K2XPC-MP. Get the new version of K2XPC-MP." : r[0] == 1 ? "The server's gateway is there, but the game server behind it is not running." : r[0] == 3 ? "The server takes no more connections from this address." : "The server does not take this connection."); return false; } say(""); return true; }
 std::string tunnel_look(const std::string& address, u16 port, std::string& text) {
     std::string wrong; if (!tunnel_to(address, std::string(64, '0'), wrong)) return wrong; Tls t; t.until = GetTickCount64() + 15000; if (!t.open(address, port)) return "The server cannot be reached."; if (!t.secure()) return "There is no K2XPC-MP server at this address.";
     text = t.pin(); if (text.empty()) return "The server shows no key."; if (port != kTunnelPort) text += ':' + std::to_string(port); return {}; }
@@ -162,18 +177,20 @@ static void carry(Tls& t, SOCKET game) {
     }
     if (broken) { linger l{ 1, 0 }; setsockopt(game, SOL_SOCKET, SO_LINGER, (char*)&l, sizeof l); } closesocket(game);
 }
-bool tunnel_tcp(Tunnel* t, uintptr_t game, u16 port, void* to) {
+static bool stream(Tunnel* t, uintptr_t game, u8 kind, u16 port, void* to) {
     const u16 from = own_port((SOCKET)game); SOCKET s = ::socket(AF_INET, SOCK_STREAM, 0); int on = 1; const sockaddr_in a = here(0); if (!from || s == INVALID_SOCKET) { if (s != INVALID_SOCKET) closesocket(s); return false; }
     setsockopt(s, SOL_SOCKET, SO_CONDITIONAL_ACCEPT, (char*)&on, sizeof on); if (::bind(s, (const sockaddr*)&a, sizeof a) || ::listen(s, 4)) { closesocket(s); return false; } const u16 local = port_of(s); { std::lock_guard g(all_lock); locals[local] = { t, port }; } *(sockaddr_in*)to = here(local);
-    t->begin(); std::thread([=] { SOCKET s2 = s; { Tls tls; SOCKET g = INVALID_SOCKET;
-        if (t->enter(tls, 1, port, "")) for (int i = 0; i < 100 && g == INVALID_SOCKET; i++) { fd_set f; FD_ZERO(&f); FD_SET(s2, &f); const timeval wait{ 0, 200000 }; if (select(0, &f, nullptr, nullptr, &wait) > 0) g = WSAAccept(s2, nullptr, nullptr, only, from); } // the game connects right after this, or never
+    if (kind == STREAM) t->begin(); std::thread([=] { SOCKET s2 = s; { Tls tls; SOCKET g = INVALID_SOCKET;
+        if (t->enter(tls, kind, port, "")) for (int i = 0; i < 100 && g == INVALID_SOCKET; i++) { fd_set f; FD_ZERO(&f); FD_SET(s2, &f); const timeval wait{ 0, 200000 }; if (select(0, &f, nullptr, nullptr, &wait) > 0) g = WSAAccept(s2, nullptr, nullptr, only, from); } // the game connects right after this, or never
         closesocket(s2); if (g != INVALID_SOCKET) { nodelay(g); carry(tls, g); } }
         std::lock_guard g(all_lock); locals.erase(local); }).detach();
     return true; }
-uintptr_t tunnel_socket(Tunnel* t, u16 port, std::string& wrong) {
-    SOCKET s = ::socket(AF_INET, SOCK_STREAM, 0); sockaddr_in to{}; if (s == INVALID_SOCKET || !tunnel_tcp(t, s, port, &to)) { if (s != INVALID_SOCKET) closesocket(s); wrong = "Windows gives no socket."; return ~(uintptr_t)0; }
+bool tunnel_tcp(Tunnel* t, uintptr_t game, u16 port, void* to) { return stream(t, game, STREAM, port, to); }
+static uintptr_t connected(Tunnel* t, u8 kind, u16 port, std::string& wrong) {
+    SOCKET s = ::socket(AF_INET, SOCK_STREAM, 0); sockaddr_in to{}; if (s == INVALID_SOCKET || !stream(t, s, kind, port, &to)) { if (s != INVALID_SOCKET) closesocket(s); wrong = "Windows gives no socket."; return ~(uintptr_t)0; }
     if (!::connect(s, (sockaddr*)&to, sizeof to)) { nodelay(s); wrong.clear(); return s; } closesocket(s); wrong = tunnel_error(t); if (wrong.empty()) wrong = "The server cannot be reached."; return ~(uintptr_t)0; }
-std::function<uintptr_t(u16, std::string&)> tunnel_route(const std::string& address, const std::string& text) { return [=](u16 port, std::string& wrong) { Tunnel* t = tunnel_to(address, text, wrong); return t ? tunnel_socket(t, port, wrong) : ~(uintptr_t)0; }; }
+uintptr_t tunnel_socket(Tunnel* t, u16 port, std::string& wrong) { return connected(t, STREAM, port, wrong); }
+std::function<uintptr_t(u16, std::string&)> tunnel_route(const std::string& address, const std::string& text) { return [=](u16 port, std::string& wrong) { Tunnel* t = tunnel_to(address, text, wrong); return t ? connected(t, ENTRANCE, port, wrong) : ~(uintptr_t)0; }; }
 
 // ---- datagrams. One thread keeps the session, one reads the net, one each socket the game sends to. Sockets and threads last as long as the program
 void Tunnel::begin() { std::lock_guard g(lock); if (started) return; started = true; std::thread([this] { control(); }).detach(); }
@@ -183,7 +200,7 @@ void Tunnel::send_out(const std::string& plain) {
 void Tunnel::control() {
     std::string resume(24, '\0'); int pause = 1;
     for (;; Sleep((DWORD)pause * 1000), pause = std::min(pause * 2, 15)) {
-        Tls t; std::string r; if (!enter(t, 2, 0, resume) || !t.read(88, r)) { SecureZeroMemory(resume.data(), 24); continue; } pause = 1; resume = r.substr(0, 24);
+        Tls t; std::string r; if (!enter(t, DATAGRAMS, 0, resume) || !t.read(88, r)) { SecureZeroMemory(resume.data(), 24); continue; } pause = 1; resume = r.substr(0, 24);
         sockaddr_storage to{}; int n = sizeof to; ::getpeername(t.s, (sockaddr*)&to, &n); SOCKET s = ::socket(to.ss_family, SOCK_DGRAM, 0); DWORD off = 0, got; WSAIoctl(s, SIO_UDP_CONNRESET, &off, sizeof off, nullptr, 0, &got, nullptr, nullptr); int room = 1 << 20; setsockopt(s, SOL_SOCKET, SO_RCVBUF, (char*)&room, sizeof room);
         if (s == INVALID_SOCKET || ::connect(s, (sockaddr*)&to, n)) { if (s != INVALID_SOCKET) closesocket(s); continue; }
         auto k = std::make_shared<Session>(r.substr(0, 8), r.substr(24, 32), r.substr(56, 32)); SecureZeroMemory(r.data(), r.size()); std::vector<std::string> first; { std::lock_guard g(lock); session = k; net = s; first.swap(waiting); } std::thread([this, s] { incoming(s); }).detach();

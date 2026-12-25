@@ -1,6 +1,7 @@
 // The encrypted connection to a server that is not on this PC or in the home network (docs/ONLINE.md, "The tunnel"). Each of the game's connections becomes one TLS connection to the
 // server's one open port, its datagrams go sealed with AES-256-GCM to the same port. The game's sockets stay ordinary ones: they lead to sockets on 127.0.0.1 that this file answers.
-// The server shows a key whose SHA-256 has to be the one of its entry; before that is checked nothing is sent. There is no way around it: no tunnel, no connection.
+// The server shows a key whose SHA-256 has to be the one of its entry; before that is checked nothing is sent. Then the player's own key signs what the server asks: only players on
+// the host's list get further than its entrance, where one asks about it and joins (join.h). There is no way around it: no tunnel, no connection.
 #pragma once
 #include <cstdint>
 #include <filesystem>
@@ -12,6 +13,7 @@ constexpr uint16_t kTunnelPort = 10443;
 
 bool tunnel_text(const std::string& text, std::string& hash, uint16_t& port);                      // "<64 hex>" or "<64 hex>:<port>", as in a server entry and in `tunnel =` of the settings
 Tunnel* tunnel_to(const std::string& address, const std::string& text, std::string& wrong);        // the tunnel to that server; connects to nothing yet. Null: `wrong` says why
+void tunnel_as(Tunnel* t, const std::string& key, const std::string& server);                      // who plays there: the player's whole key (player_key.h) and the server's id. Without this it is the player of the settings the game runs with (KZ_NET)
 std::string tunnel_error(Tunnel* t);                                                               // why the last connection did not come about, a sentence for the player; empty: it did
 
 // For the launcher and for join.h: a connected socket to a port of the server; ~0 and a sentence when it fails. Waits up to 15 seconds

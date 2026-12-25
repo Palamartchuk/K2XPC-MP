@@ -1,10 +1,13 @@
 // The game server on this PC (local_server.h). Both programs are in one job object with a name made from the install's folder. Every
 // K2XPC that uses the server has that job open, and Windows ends the programs in it when the last of them lets go, however it ended.
+// The programs have fewer rights than K2XPC (docs/ONLINE.md, "What the server may do on this PC"), and the job limits their number and memory.
 #include "local_server.h"
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <iphlpapi.h>
+#include <aclapi.h>
+#include <sddl.h>
 #include <algorithm>
 #include <atomic>
 #include <cwctype>
@@ -15,14 +18,17 @@
 #include "runtime.h"
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "iphlpapi.lib")
+#pragma comment(lib, "advapi32.lib")
 namespace fs = std::filesystem;
 
 namespace {
 struct Handle { HANDLE h = nullptr; Handle(HANDLE x = nullptr) : h(x == INVALID_HANDLE_VALUE ? nullptr : x) {} ~Handle() { if (h) CloseHandle(h); } Handle(const Handle&) = delete; Handle& operator=(const Handle&) = delete; explicit operator bool() const { return h != nullptr; } };
 struct Job : Handle { static inline std::atomic<int> held{ 0 }; Job(HANDLE x) : Handle(x) { held++; } ~Job() { if (h) CloseHandle(h); h = nullptr; held--; } }; // held: a worker that was told to stop still has its own for a moment
 struct Lock { HANDLE h; bool got; Lock(HANDLE m, DWORD ms) : h(m) { const DWORD r = WaitForSingleObject(m, ms); got = r == WAIT_OBJECT_0 || r == WAIT_ABANDONED; } ~Lock() { if (got) ReleaseMutex(h); } };
-struct Program { const wchar_t* name; const wchar_t* log; std::vector<int> ports; }; // the ports that have to be free
-const Program kPrograms[2] = { { L"Horizon", L"server_horizon.log", { 10071, 10073, 10075, 10078 } }, { L"SVO", L"server_svo.log", { 10060, 10061 } } };
+struct Program { const wchar_t* name; const wchar_t* log; std::vector<int> ports; bool shut_in; }; // the ports that have to be free; shut_in: may open only what the server folder gives it (rights)
+// Horizon reads what players send in many old forms. SVO cannot be shut in as well: Windows' TLS wants its keys in the user's own key store.
+const Program kPrograms[2] = { { L"Horizon", L"server_horizon.log", { 10071, 10073, 10075, 10078 }, true }, { L"SVO", L"server_svo.log", { 10060, 10061 }, false } };
+constexpr LONGLONG kLogMost = 8 << 20; constexpr SIZE_T kMemoryEach = 1ull << 30, kMemoryAll = 3ull << 29; // 32 players in a match took 236 MB for both
 const int kAnswer[] = { 10071, 10075, 10078, 10061 }; // the ones the game needs from the start
 constexpr ULONGLONG kStartLimit = 60000;
 
@@ -74,16 +80,66 @@ std::vector<wchar_t> environment() { // the server's own way to run without a co
     set(L"DOTNET_RUNNING_IN_CONTAINER", L"true"); set(L"DOTNET_ROLL_FORWARD", L"Major");
     std::sort(v.begin(), v.end(), [](const std::wstring& a, const std::wstring& b) { return _wcsicmp(a.c_str(), b.c_str()) < 0; }); std::vector<wchar_t> r; for (auto& e : v) { r.insert(r.end(), e.begin(), e.end()); r.push_back(0); } r.push_back(0); return r;
 }
+// ---- rights. A program that is shut in has a token Windows checks twice: for the user, and again for the short list here. What only the user may open (their documents, this
+// player's key) is closed to it then, and it writes only where the folder names kServer, a SID that means nothing to anybody else.
+struct Sid { PSID p = nullptr; explicit Sid(const wchar_t* s) { if (!ConvertStringSidToSidW(s, &p)) p = nullptr; } ~Sid() { if (p) LocalFree(p); } Sid(const Sid&) = delete; Sid& operator=(const Sid&) = delete; };
+const wchar_t* const kServer = L"S-1-9-1261590608-1398097494-1";
+constexpr DWORD kRead = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE, kChange = kRead | FILE_GENERIC_WRITE | DELETE;
+bool grant(const fs::path& at, DWORD mask, DWORD inherit) { // adds one entry for kServer, once; everything else in the list stays
+    Sid who(kServer); PACL old = nullptr, made = nullptr; PSECURITY_DESCRIPTOR sd = nullptr; std::wstring name = at.wstring(); if (!who.p || GetNamedSecurityInfoW(name.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &old, nullptr, &sd)) return false;
+    bool there = !old; if (old) for (DWORD i = 0; i < old->AceCount; i++) { void* a; if (GetAce(old, i, &a) && ((ACE_HEADER*)a)->AceType == ACCESS_ALLOWED_ACE_TYPE) { auto* e = (ACCESS_ALLOWED_ACE*)a; there |= EqualSid(&e->SidStart, who.p) && e->Mask == mask && e->Header.AceFlags == inherit; } }
+    bool ok = there; if (!there) { EXPLICIT_ACCESSW e{ mask, SET_ACCESS, inherit, { nullptr, NO_MULTIPLE_TRUSTEE, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, (LPWSTR)who.p } };
+        ok = !SetEntriesInAclW(1, &e, old, &made) && !SetNamedSecurityInfoW(name.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, made, nullptr); if (made) LocalFree(made); }
+    LocalFree(sd); return ok;
+}
+void open_folder(const fs::path& server) { // to Horizon: reads the server's files (the private keys are closed to all but the user, SVO sees to that), writes the lobby's own records and how many are online
+    const fs::path set = server / "Horizon/static", records = set / "MediusSimulatedDatabase", status = server / "status.json"; std::error_code ec; fs::create_directories(records, ec); fs::create_directories(server / "SVO/static", ec);
+    Handle(CreateFileW(status.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+    grant(server, kRead, OBJECT_INHERIT_ACE | NO_PROPAGATE_INHERIT_ACE); grant(status, kChange & ~DELETE, 0); grant(server / "Horizon", kRead, OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE);
+    grant(set, kRead | FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY, 0); grant(records, kChange, OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE); grant(server / "SVO/static", kRead, OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE); // set: a settings file that is missing is made anew
+}
+HANDLE fewer_rights(bool shut_in) { // a token for one of the programs, or null. Both: no administrator, no privileges
+    HANDLE me = nullptr, t = nullptr; if (!OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT, &me)) return nullptr; Handle own(me);
+    Sid server(kServer), all(L"S-1-1-0"), users(L"S-1-5-32-545"), code(L"S-1-5-12"), middle(L"S-1-16-8192"); SID_AND_ATTRIBUTES list[4]{ { server.p, 0 }, { all.p, 0 }, { users.p, 0 }, { code.p, 0 } }; if (!server.p || !all.p || !users.p || !code.p || !middle.p) return nullptr;
+    if (!CreateRestrictedToken(me, DISABLE_MAX_PRIVILEGE | LUA_TOKEN, 0, nullptr, 0, nullptr, shut_in ? 4 : 0, shut_in ? list : nullptr, &t)) return nullptr;
+    TOKEN_MANDATORY_LABEL l{ { middle.p, SE_GROUP_INTEGRITY } }; SetTokenInformation(t, TokenIntegrityLevel, &l, sizeof l + GetLengthSid(middle.p)); // for a K2XPC that runs as administrator
+    if (shut_in) { // what it makes in memory has to be open to itself
+        DWORD n = 0; GetTokenInformation(t, TokenDefaultDacl, nullptr, 0, &n); std::vector<char> b(n + 1); PACL a = nullptr; EXPLICIT_ACCESSW e{ GENERIC_ALL, GRANT_ACCESS, 0, { nullptr, NO_MULTIPLE_TRUSTEE, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, (LPWSTR)server.p } };
+        const bool ok = GetTokenInformation(t, TokenDefaultDacl, b.data(), n, &n) && !SetEntriesInAclW(1, &e, ((TOKEN_DEFAULT_DACL*)b.data())->DefaultDacl, &a); TOKEN_DEFAULT_DACL d{ a }; const bool set = ok && SetTokenInformation(t, TokenDefaultDacl, &d, sizeof d); if (a) LocalFree(a); if (!set) { CloseHandle(t); return nullptr; } }
+    return t;
+}
+bool can_work(HANDLE token, const fs::path& server, const Program& p) { // whether a program with this token gets at all it needs: tried, not guessed
+    HANDLE x = nullptr; if (!DuplicateTokenEx(token, TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation, TokenImpersonation, &x)) return false; Handle as(x); if (!ImpersonateLoggedOnUser(x)) return false;
+    auto opens = [](const fs::path& f, DWORD access, DWORD how, DWORD flags = 0) { return bool(Handle(CreateFileW(f.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, how, FILE_ATTRIBUTE_NORMAL | flags, nullptr))); };
+    auto writes = [&](const fs::path& dir) { return opens(dir / "k2xpc_try.tmp", GENERIC_WRITE | DELETE, CREATE_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE); };
+    auto reads = [&](const fs::path& f) { return GetFileAttributesW(f.c_str()) == INVALID_FILE_ATTRIBUTES ? GetLastError() != ERROR_ACCESS_DENIED : opens(f, GENERIC_READ, OPEN_EXISTING); };
+    const fs::path own = server / p.name; bool ok = opens(own / (std::wstring(p.name) + L".exe"), GENERIC_READ | GENERIC_EXECUTE, OPEN_EXISTING) && reads(own / (std::wstring(p.name) + L".dll")) && reads(own / L"coreclr.dll") && reads(server / "host.json") && reads(server / "Horizon/static/players.json");
+    if (p.shut_in) ok = ok && reads(server / "Horizon/static/medius.json") && reads(server / "SVO/static/SSL/MultiServer_rootca.pem") && writes(server / "Horizon/static/MediusSimulatedDatabase") && opens(server / "status.json", GENERIC_WRITE, OPEN_EXISTING);
+    else ok = ok && writes(server) && writes(server / "SVO/static") && writes(server / "Horizon/static");
+    RevertToSelf(); return ok;
+}
+HANDLE rights(const fs::path& server, const Program& p) { // the least with which it works in this folder; null: K2XPC's own
+    if (p.shut_in) { open_folder(server); Handle t(fewer_rights(true)); if (t && can_work(t.h, server, p)) { HANDLE r = t.h; t.h = nullptr; return r; } kz_log("server: this folder does not allow %ls to be shut in, it runs as SVO does", p.name); }
+    Program open = p; open.shut_in = false; Handle t(fewer_rights(false)); if (t && can_work(t.h, server, open)) { HANDLE r = t.h; t.h = nullptr; return r; } kz_log("server: %ls runs with the rights of K2XPC", p.name); return nullptr;
+}
+
+// The server adds to its log, wherever the end is: a log that has grown too long becomes server_x.old.log, and the server goes on in the emptied one
+void trim_log(HANDLE gate, const fs::path& file) {
+    auto long_one = [&] { WIN32_FILE_ATTRIBUTE_DATA a; return GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &a) && ((LONGLONG)a.nFileSizeHigh << 32 | a.nFileSizeLow) > kLogMost; };
+    Handle f(CreateFileW(file.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr)); LARGE_INTEGER size; if (!f || !GetFileSizeEx(f.h, &size) || (size.QuadPart <= kLogMost && !long_one())) return;
+    Lock l(gate, 0); if (!l.got || !GetFileSizeEx(f.h, &size) || size.QuadPart <= kLogMost) return; // another K2XPC does it
+    CopyFileW(file.c_str(), fs::path(file).replace_extension(L".old.log").c_str(), FALSE); SetFilePointerEx(f.h, {}, nullptr, FILE_BEGIN); SetEndOfFile(f.h);
+}
 DWORD spawn(HANDLE j, const fs::path& root, const Program& p) { // 0, or Windows' error. Born inside the job, and given nothing of ours but the two files
     std::error_code ec; fs::create_directories(root / "userdata", ec); SECURITY_ATTRIBUTES sa{ sizeof sa, nullptr, TRUE };
-    Handle none(CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr)), log(CreateFileW((root / "userdata" / p.log).c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+    Handle none(CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr)), log(CreateFileW((root / "userdata" / p.log).c_str(), FILE_APPEND_DATA | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
     if (!log) log.h = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
-    SIZE_T n = 0; InitializeProcThreadAttributeList(nullptr, 2, 0, &n); std::vector<char> b(n); STARTUPINFOEXW si{}; si.StartupInfo.cb = sizeof si; si.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(b.data());
-    if (!InitializeProcThreadAttributeList(si.lpAttributeList, 2, 0, &n)) return GetLastError();
-    HANDLE give[2] = { none.h, log.h }; DWORD err = 0; PROCESS_INFORMATION pi{}; auto env = environment(); const fs::path program = exe(root, p); std::wstring line = L"\"" + program.wstring() + L"\"";
+    SIZE_T n = 0; InitializeProcThreadAttributeList(nullptr, 3, 0, &n); std::vector<char> b(n); STARTUPINFOEXW si{}; si.StartupInfo.cb = sizeof si; si.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(b.data());
+    if (!InitializeProcThreadAttributeList(si.lpAttributeList, 3, 0, &n)) return GetLastError();
+    HANDLE give[2] = { none.h, log.h }; DWORD alone = PROCESS_CREATION_CHILD_PROCESS_RESTRICTED; const Handle token(rights(root / "server", p)); constexpr DWORD flags = DETACHED_PROCESS | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT; DWORD err = 0; PROCESS_INFORMATION pi{}; auto env = environment(); const fs::path program = exe(root, p); std::wstring line = L"\"" + program.wstring() + L"\"";
     si.StartupInfo.dwFlags = STARTF_USESTDHANDLES; si.StartupInfo.hStdInput = none.h; si.StartupInfo.hStdOutput = si.StartupInfo.hStdError = log.h;
-    if (!UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, give, sizeof give, nullptr, nullptr) || !UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &j, sizeof j, nullptr, nullptr)
-        || !CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT, env.data(), program.parent_path().c_str(), &si.StartupInfo, &pi)) err = GetLastError();
+    if (!UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, give, sizeof give, nullptr, nullptr) || !UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &j, sizeof j, nullptr, nullptr) || !UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, &alone, sizeof alone, nullptr, nullptr)
+        || !(token ? CreateProcessAsUserW(token.h, program.c_str(), line.data(), nullptr, nullptr, TRUE, flags, env.data(), program.parent_path().c_str(), &si.StartupInfo, &pi) : CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, TRUE, flags, env.data(), program.parent_path().c_str(), &si.StartupInfo, &pi))) err = GetLastError();
     DeleteProcThreadAttributeList(si.lpAttributeList); if (!err) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); } return err;
 }
 std::string narrow(const std::wstring& w) { const auto u = fs::path(w).u8string(); return { reinterpret_cast<const char*>(u.data()), u.size() }; }
@@ -105,7 +161,7 @@ void work(fs::path root, unsigned me) {
     WSADATA wsa; WSAStartup(MAKEWORD(2, 2), &wsa); Handle gate(CreateMutexW(nullptr, FALSE, object_name(root, L"start").c_str()));
     for (int i = 0; i < 80 && current() && Job::held; i++) Sleep(100); if (!current()) return; // stopped and started again: the old server ends first, or this would find it and keep it
     auto j = std::make_shared<Job>(CreateJobObjectW(nullptr, object_name(root, L"job").c_str()));
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION li{}; li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION li{}; li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_ACTIVE_PROCESS | JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_JOB_MEMORY | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION; li.BasicLimitInformation.ActiveProcessLimit = 2; li.ProcessMemoryLimit = kMemoryEach; li.JobMemoryLimit = kMemoryAll;
     if (!gate || !*j || !SetInformationJobObject(j->h, JobObjectExtendedLimitInformation, &li, sizeof li)) return finish(ServerState::failed, "The server could not be started (Windows error " + std::to_string(GetLastError()) + ").");
     { std::lock_guard g(state_lock); if (!current()) return; job = j; }
     std::string why; { Lock l(gate.h, 60000); if (!current()) return; why = l.got ? bring_up(j->h, root) : "Another K2XPC is busy with the server. Try again."; }
@@ -119,6 +175,7 @@ void work(fs::path root, unsigned me) {
         }
         if (!on && all_answer(j->h)) { on = true; finish(ServerState::on, ""); }
         if (!on && GetTickCount64() - t0 > kStartLimit) { j.reset(); return finish(ServerState::failed, "The server does not answer after a minute. userdata\\server_horizon.log and server_svo.log have the details."); }
+        for (const Program& p : kPrograms) trim_log(gate.h, root / "userdata" / p.log);
         for (int i = on ? 10 : 2; i-- && current();) Sleep(100);
     }
 }

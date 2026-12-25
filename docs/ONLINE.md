@@ -129,6 +129,10 @@ A server on the internet is reached through one port, 10443 TCP and UDP. Everyth
 past it: when the tunnel does not work, the game is offline.
 
 - `tunnel` is the SHA-256 of the server's public key, from the invitation. Another key at that address: nothing is sent, and the log says so.
+- The server asks for proof as well: only a player on the host's list gets through to the game's servers. Anybody else gets to the entrance, where one asks what
+  server it is and joins (see "Entering a server"). A player who is banned or taken off the list loses the open connections within about two seconds.
+- The proof is made with the player's own key. `tunnel_as` says which; without it `tunnel.cpp` reads the settings the game runs with (`KZ_NET`). So a server with
+  a tunnel needs an invitation, or an open server's entry: a sign-in at an RPCN server is not enough.
 - Each connection of the game is a TLS 1.3 connection (Windows' own TLS; Windows 10 has only 1.2). Datagrams are sealed with AES-256-GCM, with keys that come over
   TLS and are new for each connection. A packet that was changed or comes twice is dropped.
 - `tunnel.cpp` leads the game's sockets to sockets on 127.0.0.1 and sends on from there. The game knows the server by an address nobody has (192.0.2.64 and up).
@@ -138,10 +142,18 @@ past it: when the tunnel does not work, the game is offline.
 
 The server's side is a part of its menu server (SVO, `Tunnel/`). What goes over the wire, numbers with the high byte first:
 
-- TLS, ALPN `k2mp/1`. The client checks the key before it sends anything, then sends `K2T1`, a byte (1 a stream, 2 datagrams) and the server's port (2 bytes, 0 for
-  datagrams). The answer is a byte: 0 connected, 1 the server behind is not running, 2 not a port of the game, 3 too many connections.
+- TLS, ALPN `k2mp/1`. The client checks the key before it sends anything, then sends `K2T2`, a byte (1 a stream, 2 datagrams, 3 the entrance) and the server's
+  port (2 bytes, 0 for datagrams).
+- For 1 and 2 the gateway sends a challenge, 32 random bytes. The client answers with its public key (64 bytes) and its signature (64, ECDSA with SHA-256, r and s) under
+  the text `k2mp-tunnel|<server id>|<SHA-256 of the gateway's key>|<challenge>|<kind>|<port>|<public key>`, all in small hex digits, kind and port as decimal numbers. What
+  is signed for one server is of no use at another, nor a second time.
+- Then the answer, a byte: 0 connected, 1 the server behind is not running, 2 not a port of the game, 3 too many connections, 4 the client is too old, 5 not a player
+  of the list, or a wrong signature.
+- The entrance answers 0 and is then the service of "Entering a server" itself, with TLS of its own. SVO answers it in its own process: nothing goes on to a port.
+- A client from before the proof sends `K2T1` and gets 4, except for port 10061, which leads to the entrance: there it reads the server's number, 2, and tells the player
+  to get the new version. Client and server have to be of the same number (`kServerVersion`, `NewPlayers.Version`).
 - A stream then carries the bytes of the game's connection as they are.
-- For datagrams the client adds the session (8 bytes) and the secret (16) of the connection it lost, or zeros. After the 0 the gateway sends a new session, a new
+- For datagrams the client adds, after its signature, the session (8 bytes) and the secret (16) of the connection it lost, or zeros. After the 0 the gateway sends a new session, a new
   secret and two keys of 32 bytes, to the server and from it. Both sides send a zero byte every 10 seconds; after 35 without one the connection counts as lost.
 - A packet: session (8), number (8, from 1, never twice), then sealed: the game's own port (2), the server's port (2) and the datagram; then the tag (16). The nonce
   is four zero bytes and the number, and the first 16 bytes are the additional data. Numbers more than 1024 behind the highest are dropped.
@@ -167,6 +179,19 @@ A package can carry a game server in `server/` (`Horizon/` and `SVO/`; `SERVER=`
 not offer it. With one, the ONLINE page has HOST ON THIS PC (`online_server` in k2xpc.cfg: `address` or `host`). Nothing is chosen
 at first, and the server never starts unless the player chose to host and ONLINE PLAY is on. It has no window, listens on 127.0.0.1 only until the host changes WHO CAN JOIN (`server/host.json`), and ends with the last
 K2XPC that uses it (`local_server.cpp`).
+
+### What the server may do on this PC
+Others send it data, so it has fewer rights than K2XPC. `services_tests ... local_server` checks this with stand-ins for both programs.
+
+- **Horizon** (lobby and matches, the large and old part) is shut in: a restricted token. It cannot open what belongs to the Windows user alone, such as their documents or
+  the player's key, nor the server's own private keys. It reads `server/`, and writes only to `Horizon/static/MediusSimulatedDatabase` and `status.json`; in
+  `Horizon/static` it can add a settings file that is missing. For this the launcher adds entries for the SID `S-1-9-1261590608-1398097494-1` to the access lists in `server/`.
+- **SVO** (tunnel, menus, statistics) has no administrator rights and no privileges, but opens files as the user does. Shut in it does not start: Windows' TLS
+  takes only keys from the user's own key store, which such a program cannot write to. This was tried with a restricted, a write-restricted and a low-integrity token.
+- Neither can start other programs. Together they get 1.5 GB of memory, each at most 1 GB. The network is not limited by this.
+- Before the start the launcher tries whether the program could open what it needs. In a folder where it could not, it gets the next larger rights, and K2XPC's log says so.
+- `userdata/server_horizon.log` and `server_svo.log` begin anew with each start. At 8 MB one is moved to `server_horizon.old.log` or `server_svo.old.log`, which is replaced each time.
+- With a tunnel in `host.json` and `"InvitationOnly": false` in `Horizon/static/medius.json` neither program starts; the log says why.
 
 SECOND PLAYER starts `K2XPC.exe --player 2 --play`. The built game, the update and the player's files are shared; settings, saves, log and the driver's cache are
 in `userdata/player2`. While two K2XPC run, a controller acts only on the one in front (`pad_mine`, two_copies.cpp).
@@ -242,7 +267,7 @@ These three also apply with online play off:
 
 ## Tests
 `services_tests <EBOOT.elf> <empty folder> net` checks the sockets, the name service and the ticket within its own process. It runs only by name, and so do `rpcn` and `strangers`. `servers` checks the list of servers and what may be in an entry, `tunnel` the encrypted connection, `entry` the typing in the launcher. `strangers` sends datagrams from 127.0.0.2 and checks that the game never sees them. `invite` checks invitations (also 6000 damaged ones), the host's files and the tickets. `net_settings` checks the settings file and the certificates. `friends` checks the list of friends, also with damaged files.
-`tunnel` checks the sealed packets by itself; with `KZ_TEST_TUNNEL="<address> <key>[:port]"` also a gateway that has `tools/net/echo.py` behind it.
+`tunnel` checks the sealed packets by itself; with `KZ_TEST_TUNNEL="<address> <key>[:port] <server folder>"` also a gateway that has `tools/net/echo.py` behind it: who gets in, and that a ban ends what is open. It writes to that folder's lists.
 `rpcn` checks the sign-in and needs an RPCN server with a test account: `KZ_TEST_RPCN="host user password"`. `KZ_NET_BUSY=1` makes the game find its ports in use.
 
 ## Missing

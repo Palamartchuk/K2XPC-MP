@@ -10,7 +10,7 @@
 #include "player_key.h"
 #include "server_list.h"
 
-constexpr int kServerVersion = 1; // the number both sides compare
+constexpr int kServerVersion = 2; // the number both sides compare. 2: the tunnel asks for the player's proof
 struct ServerInfo {
     int version = 0; std::string name, who, rules; bool open = false; // who: "operator" of the server
     int players = -1, matches = -1;                                   // online now; -1: it does not say
