@@ -369,7 +369,7 @@ NET(sceNpManagerGetChatRestrictionFlag) { st32(P(A(0)), 0); RET(OK); }
 bool net_refused(s32 status) { return status == -995 && !cfg.player_key.empty(); } // MediusLoginFailed, to an invitation
 static std::vector<u8> own_ticket(u32 major, u32 minor, const std::string& service) {
     const s64 now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); const bool invited = !cfg.player_key.empty();
-    std::vector<u8> t = ticket_make({ cfg.name, cfg.region, service, invited ? "K2MP" : "TEST", invited ? "" : "K2XPC-TEST", now - 60000, now + 900000, major, minor }, invited ? cfg.player_key : cfg.key);
+    std::vector<u8> t = ticket_make({ cfg.name, cfg.region, service, invited ? "K2MP" : "TEST", invited ? "" : "K2XPC-TEST", invited ? server_id(cfg.ca) : "", now - 60000, now + 900000, major, minor }, invited ? cfg.player_key : cfg.key);
     if (t.empty()) kz_log("net: the ticket could not be signed"); return t;
 }
 NET(sceNpManagerRequestTicket2) { // (NP ID*, {u16 major, minor}*, service ID, cookie*, cookie size, entitlement, count)
