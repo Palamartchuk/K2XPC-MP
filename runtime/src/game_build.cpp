@@ -49,7 +49,7 @@ uint64_t be(const uint8_t* p, int n) { uint64_t v = 0; for (int i = 0; i < n; i+
 std::string stamp_of(const fs::path& root, const std::string& segments) {
     Sha256 s; s.add(segments.data(), segments.size()); s.add(&kGameLinkVersion, sizeof kGameLinkVersion);
     std::vector<fs::path> files;
-    for (const char* d : { "sdk", "tools" }) for (auto& e : fs::recursive_directory_iterator(root / d, fs::directory_options::skip_permission_denied)) if (e.is_regular_file()) files.push_back(e.path());
+    for (const char* d : { "sdk", "tools" }) for (auto& e : fs::recursive_directory_iterator(root / d, fs::directory_options::skip_permission_denied)) if (e.is_regular_file() && e.path().parent_path().filename() != "__pycache__") files.push_back(e.path()); // Python leaves those there as it runs
     for (const char* t : { CLANG, LINKER }) files.push_back(root / t);
     std::sort(files.begin(), files.end());
     for (auto& f : files) { std::vector<uint8_t> d; if (!read_all(f, d)) continue; auto n = fs::relative(f, root).generic_string(); s.add(n.data(), n.size()); s.add(d.data(), d.size()); }
