@@ -18,9 +18,16 @@ With RPCN accounts, 24 December 2026: both players signed in at an RPCN server o
 **It is not ready for players.** It was only tried with a modified game server and an RPCN server of our own, both on the same PC.
 
 ## Settings
-The launcher's ONLINE page (`launcher_online.cpp`) offers three ways: OPEN INVITATION, HOST ON THIS PC and ENTER AN ADDRESS. ONLINE PLAY switches it on or off
-(`online` in k2xpc.cfg). It checks each entry, says what is missing, and writes `userdata/online.cfg`, or `online_here.cfg` for the server on this PC; a certificate
-is copied beside it (`online_root.der`). While ONLINE PLAY is on and something is missing, PLAY leads to this page.
+The launcher's ONLINE page (`launcher_online.cpp`) lists the servers the player has added, this PC first if it hosts. PLAY uses the marked one. The other
+pages are OPEN INVITATION, HOST ON THIS PC, FRIENDS and MORE (name, ONLINE PLAY on or off, a K2XPC-MP server by its address, other servers with address,
+certificate and RPCN sign-in). All text is typed in the launcher (`launcher_entry.cpp`), with a drawn keyboard for the controller and the mouse.
+
+What the launcher writes, in `userdata`: `servers.json` and `online_list.cfg` for the added servers, `online_here.cfg` for the server on this PC,
+`online.cfg` for a server given by hand, or by an invitation of version 1. k2xpc.cfg has `online` (0 or 1), `online_server` (`list`, `host` or
+`address`) and one `online_name <id> <name>` for each server the player has entered. While ONLINE PLAY is on and something is missing, PLAY leads to the page.
+A made invitation is put into the folder `invitations` beside K2XPC.exe.
+
+For tests, `KZ_LAUNCHER_KEYS=2.0:right,2.1:enter,4.0:=text,5.0:pad-a,6.0:click=x/y` steers the launcher by itself, a key at each second.
 
 For tests, `KZ_NET=C:\test\net.cfg` names another file, whatever the launcher says. Both have one `name = value` a line; lines with `#` in front are comments:
 
