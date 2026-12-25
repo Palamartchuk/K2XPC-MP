@@ -49,7 +49,10 @@ std::string host_access_set(const std::filesystem::path& file, bool open, const 
 std::string host_code_make(const std::filesystem::path& file, int uses, int64_t until, const std::string& note, std::string& code, std::string* id = nullptr); // for an invitation; uses 1 to 1000, until 0: no end
 std::string host_code_remove(const std::filesystem::path& file, const std::string& id);   // who came in with it stays
 
-struct HostSettings { std::string listen = "127.0.0.1", address = "127.0.0.1"; int tunnel = 0; std::string outside; };         // where the server listens (an address of this PC, 0.0.0.0: all), what players are told (address or name)
+struct HostSettings {
+    std::string listen = "127.0.0.1", address = "127.0.0.1"; // where the server listens (an address of this PC, 0.0.0.0: all), what players are told (address or name)
+    int tunnel = 0; std::string outside;                     // the port of the encrypted way in, 0: none; the address or name others use, only for the launcher
+};
 std::string host_settings_read(const std::filesystem::path& file, HostSettings& h);        // server/host.json
 std::string host_settings_write(const std::filesystem::path& file, const HostSettings& h);
 
