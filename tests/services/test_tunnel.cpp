@@ -99,7 +99,8 @@ static void who(const std::string& address, const std::string& text) {
     { Tunnel* t = way(); tunnel_as(t, own_key, "0123456789abcdef"); refused(t, no, "signed for another server"); }
     // the entrance needs no proof: that is where one becomes a player
     { ServerEntry e; ServerInfo i; const ServerRoute r = tunnel_route(address, text); w = server_look(address, e, i, r); CHECK(w.empty() && e.id == own_server && i.version == kServerVersion, "%s", w.c_str()); w = server_info(e, i, r); CHECK(w.empty(), "%s", w.c_str());
-      JoinAnswer j; const std::string k = player_key_make(); w = server_join(e, "", "Closed_1", k, &j, r); CHECK(j.why == Join::closed, "%s", w.c_str()); const std::filesystem::path access = people.parent_path().parent_path().parent_path() / "access.json"; CHECK(host_access_set(access, true, "", "", "").empty());
+      const std::filesystem::path access = people.parent_path().parent_path().parent_path() / "access.json"; CHECK(host_access_set(access, false, "", "", "").empty()); // the join tests leave it open
+      JoinAnswer j; const std::string k = player_key_make(); w = server_join(e, "", "Closed_1", k, &j, r); CHECK(j.why == Join::closed, "%s", w.c_str()); CHECK(host_access_set(access, true, "", "", "").empty());
       w = server_join(e, "", "Tunnel_2", k, &j, r); CHECK(j.why == Join::ok, "%s", w.c_str()); Tunnel* t = way(); tunnel_as(t, k, own_server); const SOCKET s = tunnel_socket(t, 10073, w); CHECK(s != INVALID_SOCKET && echo(s), "an open server lets in who has just joined: %s", w.c_str()); if (s != INVALID_SOCKET) closesocket(s);
       CHECK(host_access_set(access, false, "", "", "").empty() && host_player_remove(people, "Tunnel_2").empty()); }
     // a ban ends what is open, both kinds
