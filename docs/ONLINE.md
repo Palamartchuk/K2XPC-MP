@@ -18,8 +18,9 @@ With RPCN accounts, 24 December 2026: both players signed in at an RPCN server o
 **It is not ready for players.** It was only tried with a modified game server and an RPCN server of our own, both on the same PC.
 
 ## Settings
-The launcher's ONLINE page has them: ONLINE PLAY on or off (`online` in k2xpc.cfg), SERVER, SIGN-IN, ONLINE NAME and CERTIFICATE. It checks each entry, says what
-is missing, and writes `userdata/online.cfg`; the certificate is copied beside it (`online_root.der`). While ONLINE PLAY is on and something is missing, PLAY leads to this page.
+The launcher's ONLINE page (`launcher_online.cpp`) offers three ways: OPEN INVITATION, HOST ON THIS PC and ENTER AN ADDRESS. ONLINE PLAY switches it on or off
+(`online` in k2xpc.cfg). It checks each entry, says what is missing, and writes `userdata/online.cfg`, or `online_here.cfg` for the server on this PC; a certificate
+is copied beside it (`online_root.der`). While ONLINE PLAY is on and something is missing, PLAY leads to this page.
 
 For tests, `KZ_NET=C:\test\net.cfg` names another file, whatever the launcher says. Both have one `name = value` a line; lines with `#` in front are comments:
 
@@ -83,12 +84,12 @@ programs other than RPCS3.
 
 ## The server on this PC
 A package can carry a game server in `server/` (`Horizon/` and `SVO/`; `SERVER=` of `make_package.sh`). The normal package has none, and then the launcher does
-not offer it. With one, SERVER on the ONLINE page asks: ANOTHER ADDRESS or HOST ON THIS PC (`online_server` in k2xpc.cfg: `address` or `host`). Nothing is chosen
-at first, and the server never starts unless the player chose to host and ONLINE PLAY is on. It has no window, listens on 127.0.0.1 only, and ends with the last
+not offer it. With one, the ONLINE page has HOST ON THIS PC (`online_server` in k2xpc.cfg: `address` or `host`). Nothing is chosen
+at first, and the server never starts unless the player chose to host and ONLINE PLAY is on. It has no window, listens on 127.0.0.1 only until the host changes WHO CAN JOIN (`server/host.json`), and ends with the last
 K2XPC that uses it (`local_server.cpp`).
 
 SECOND PLAYER starts `K2XPC.exe --player 2 --play`. The built game, the update and the player's files are shared; settings, saves, log and the driver's cache are
-in `userdata/player2`. While two K2XPC run, a controller acts only on the one in front (`pad_mine`, input.cpp).
+in `userdata/player2`. While two K2XPC run, a controller acts only on the one in front (`pad_mine`, two_copies.cpp).
 
 ## The way into a match
 Ports are the server's: universe 10071, sign-in 10075, lobby 10078, matches 10073 (TCP) and 50000 up (UDP), address check 10070 (UDP), menus 10060

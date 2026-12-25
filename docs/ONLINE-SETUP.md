@@ -2,27 +2,40 @@
 
 You need your own copy of Killzone 2 with updates 1.28 and 1.29, set up as in the [README](../README.md#setup).
 
-Online play is off until you turn it on: in the launcher press ONLINE, then ONLINE PLAY.
+Online play is off until you choose a server: in the launcher press ONLINE. The button ONLINE PLAY switches it off and on again.
 
 ## Joining a server
-If there is a SERVER button that lets you choose, choose ANOTHER ADDRESS. Then fill in:
+**With an invitation** (a `.k2invite` file from the person who runs the server): drop it on K2XPC.exe, or press ONLINE, OPEN INVITATION. Check the server and press PLAY.
+Keep the file to yourself: whoever has it can play under your name.
 
-- ADDRESS (or SERVER): the server's address on your network.
-- ONLINE NAME: 3 to 16 letters, digits, `-` or `_`; a different one for each player.
+**Without one:** press ONLINE, ENTER AN ADDRESS, USE AN ADDRESS, then fill in:
+
+- ADDRESS: the server's address or name.
+- YOUR NAME: 3 to 16 letters, digits, `-` or `_`; a different one for each player.
 - CERTIFICATE: the server's root certificate. With MultiServer3 it is `MultiServer_rootca.pem` in `static/SSL` of SVO.
 - SIGN-IN: only for a server that asks for an RPCN account.
 
 Press PLAY and choose WARZONE in the game. Two PCs have not been tried yet.
 
 ## Hosting on this PC
-Only in a K2XPC that was packed with a server (see "Building it"). It is for trying online play on one PC: the server answers this PC only.
+Only in a K2XPC that was packed with a server (see "Building it"). The server answers this PC only, until you change WHO CAN JOIN.
 
-1. Press ONLINE, SERVER, HOST ON THIS PC. Nothing runs before you choose this.
+1. Press ONLINE, HOST ON THIS PC, HOST HERE. Nothing runs before you choose this.
 2. Press PLAY. K2XPC starts the server, then the game, and stops the server when the last game closes.
 3. In the game choose WARZONE. The first time, accept the license page of the server and choose a region.
 
 **Second player:** press ONLINE, SECOND PLAYER, then BACK and PLAY. The second game opens in a window, with its own name, settings and saves.
 A controller, keyboard or mouse plays in the window you clicked last.
+
+**Other people** (not tried yet with two PCs):
+
+1. On the same page press WHO CAN JOIN and enter the address the others use: this PC's address at home, or your public address for the internet.
+2. Windows may ask whether Horizon and SVO may use the network. For the internet, your router has to pass these ports on to this PC: TCP 10060, 10061, 10071, 10073,
+   10075 and 10078, UDP 10070 and 50000 up. K2XPC changes neither Windows' firewall nor the router.
+3. Press START SERVER once: the first time, the server makes its certificate.
+4. Press INVITE A PLAYER, enter the friend's name and save the file. Send it privately; every player needs one of their own.
+
+PLAYERS lists who can join. REMOVE ends an invitation.
 
 ## Meeting in a match
 One player chooses CREATE GAME, the other JOIN GAME. Both set their status to ready.
