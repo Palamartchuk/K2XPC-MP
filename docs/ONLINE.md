@@ -25,10 +25,12 @@ For tests, `KZ_NET=C:\test\net.cfg` names another file, whatever the launcher sa
 
 | Name | What |
 |---|---|
-| `server` | IPv4 address. Without a sign-in only one on the local network or this PC. The names of the closed servers lead there |
+| `server` | IPv4 address, or a host name, looked up when the game starts and again if that failed. Without an invitation or a sign-in only one on the local network or this PC. The names of the closed servers lead there |
 | `name`, `region` | online name (3 to 16 letters, digits, `-` or `_`; `Player1` if not given) and two-letter country of the account (`gb` if not given). With a sign-in the name is the account's |
 | `ca` | file with the root certificate the menus' https server is checked against (.pem or .der, see below) |
 | `key` | file of 96 bytes (P-256: x, y, d) to sign the test tickets with. Only for a server that checks signatures and has the public half; without it they are not signed |
+| `player_key`, `server_name` | from an invitation: the key that signs the player's tickets, encrypted for this Windows user (DPAPI), and what the host calls the server |
+| `told` | another address or name the server gives for itself; it leads to `server` as well (see "Who may send") |
 | `rpcn`, `rpcn_user` | RPCN server and the name of the account there; empty: no sign-in |
 | `rpcn_secret`, `rpcn_token` | what that server gets for the password, and the token from its mail; encrypted for this Windows user (DPAPI) |
 | `rpcn_cert` | SHA-256 of the RPCN server's certificate; needed for a sign-in |
@@ -41,12 +43,35 @@ MultiServer3 has the key of this root in its public source, the same for everyon
 It may be any RSA root of up to 2048 bits. The game's TLS knows nothing newer than SHA-1, so `net.cpp` (`set_root`) hands it the root without the check of the
 root's signature of itself. The certificate the server shows must be signed with SHA-1 (see "The server").
 
+### Invitations
+The host's launcher makes a key pair (P-256) for each player. The server gets the public half in `server/Horizon/static/players.json`; the private one goes to the
+player in `<player>.k2invite`, with the server's address, the player's name and the root certificate. The file lets anybody who has it play as that player:
+send it privately. To take it back, the host disables or removes the player.
+
+- `runtime/src/invite.h` has all of it: keys, the file, `players.json`, `host.json` (where the server listens, what address players are told) and the tickets.
+- The file is JSON, at most 16 KB, and is refused whole if anything in it is wrong: an unknown entry, a key whose halves do not belong together, a damaged
+  certificate, an address that is not one, a server name with invisible characters.
+- `invite_accept` puts it into `online.cfg` in place of the server, the name and the sign-in, or changes nothing if that fails.
+- The tickets have "K2MP" as their signer, otherwise they are like the test tickets. A server that knows the key is needed. The key itself is never sent.
+- With a key the server may be outside the local network.
+
+`KZ_TEST_VECTORS=<folder>` with the test `invite` writes tickets, good and bad, to try a server's check with.
+
+### Who may send
+Datagrams are given to the game only when they come from the server, from 127.0.0.1, or from an address the game has written to. Others are dropped, and `select`
+does not report them. A sender's address can be forged, so this keeps out strangers, not somebody who knows the server's address and the port. With the server at
+127.0.0.1 the game's ports are open on 127.0.0.1 only.
+
+A host who plays on the server's own PC reaches it at 127.0.0.1, while the server tells all players its outside address. `told` names that address, and it
+leads to 127.0.0.1. The PC's own addresses on the local network do so without it.
+
 ### Sign-in
-Without one, K2XPC makes the tickets itself. They prove nothing, so they only go to servers on the local network. For any other server the player needs an account
+Without an invitation or a sign-in, K2XPC makes the tickets itself. They prove nothing, so they only go to servers on the local network. For any other server without an invitation the player needs an account
 at an RPCN server, the stand-in for PSN of the RPCS3 project. `rpcn.cpp` signs in there, takes a signed ticket for the game and signs out. It cannot make accounts.
 
 - RPCN servers make their certificates themselves. The first one seen is kept (`rpcn_cert`). If another is shown later, nothing of the account is
   sent, and SIGN-IN asks before it takes the new one.
+- `rpcn_look` gets the certificate's SHA-256 without sending anything of the account, so that it can be shown before the first sign-in.
 - SIGN-IN in the launcher tries the account at once and keeps it only if it works. The game asks for a new ticket each time WARZONE is chosen.
 - When it fails in the game, the game shows "disconnected from the network" with code -2147309046. The reason is in the log; choosing WARZONE again tries again.
 - MultiServer3 knows the tickets of RPCN's public server and adds `@RPCN` to the name on its side. The game does not show it.
@@ -113,7 +138,7 @@ These three also apply with online play off:
 - `ppu_thread_join` returns ESRCH for a thread that was joined before, and for a detached one that has ended. The voice library joins until it gets that.
 
 ## Tests
-`services_tests <EBOOT.elf> <empty folder> net` checks the sockets, the name service and the ticket within its own process. It runs only by name, and so does `rpcn`. `net_settings` checks the settings file and the certificates.
+`services_tests <EBOOT.elf> <empty folder> net` checks the sockets, the name service and the ticket within its own process. It runs only by name, and so do `rpcn` and `strangers`. `strangers` sends datagrams from 127.0.0.2 and checks that the game never sees them. `invite` checks invitations (also 6000 damaged ones), the host's files and the tickets. `net_settings` checks the settings file and the certificates.
 `rpcn` checks the sign-in and needs an RPCN server with a test account: `KZ_TEST_RPCN="host user password"`. `KZ_NET_BUSY=1` makes the game find its ports in use.
 
 ## Missing

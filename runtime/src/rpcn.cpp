@@ -109,11 +109,16 @@ bool ask(Link& l, uint16_t command, uint64_t id, const std::string& data, std::s
     std::string p; put_le(p, REQUEST, 1); put_le(p, command, 2); put_le(p, HEADER + data.size(), 4); put_le(p, id, 8); p += data; const bool sent = l.write(p); SecureZeroMemory(p.data(), p.size()); if (!sent || !reply) return sent;
     uint8_t type; uint64_t from; do if (!packet(l, type, from, *reply)) return false; while (type != REPLY || from != id); return !reply->empty(); } // between them come notifications about friends
 }
+static std::string reach(Link& l, const std::string& server, const std::string& lost, std::string& pin) { // connected, and which certificate it has
+    const size_t colon = server.rfind(':'); const std::string host = server.substr(0, colon), port = colon == server.npos ? "31313" : server.substr(colon + 1);
+    if (!l.open(host, port)) return lost + "cannot be reached."; if (!l.secure(host)) return lost + "does not answer as an RPCN server."; pin = l.certificate(); return pin.empty() ? lost + "has no certificate." : "";
+}
+struct Sockets { WSADATA w; const bool ok = !WSAStartup(MAKEWORD(2, 2), &w); ~Sockets() { if (ok) WSACleanup(); } };
+std::string rpcn_look(const std::string& host, std::string& pin) { pin.clear(); Sockets w; if (!w.ok) return "Windows sockets do not start."; Link l; return reach(l, host, "The sign-in server \"" + host + "\" ", pin); }
+std::string rpcn_pin_text(const std::string& pin) { std::string s; for (size_t i = 0; i < pin.size(); i++) { if (i && i % 4 == 0) s += ' '; s += (char)(pin[i] >= 'a' && pin[i] <= 'f' ? pin[i] - 32 : pin[i]); } return s; }
 std::string rpcn_ticket(RpcnAccount& a, const std::string& service, const std::string& cookie, std::string& ticket) {
-    WSADATA w; if (WSAStartup(MAKEWORD(2, 2), &w)) return "Windows sockets do not start."; struct End { ~End() { WSACleanup(); } } end;
-    const size_t colon = a.host.rfind(':'); const std::string host = a.host.substr(0, colon), port = colon == a.host.npos ? "31313" : a.host.substr(colon + 1), lost = "The sign-in server \"" + a.host + "\" ";
-    Link l; if (!l.open(host, port)) return lost + "cannot be reached."; if (!l.secure(host)) return lost + "does not answer as an RPCN server.";
-    const std::string pin = l.certificate(); a.seen = pin; if (pin.empty()) return lost + "has no certificate."; if (!a.pin.empty() && pin != a.pin) return lost + "shows another certificate than before. If its owner has changed it, sign in again in the launcher."; // nothing of the account was sent
+    Sockets w; if (!w.ok) return "Windows sockets do not start."; const std::string lost = "The sign-in server \"" + a.host + "\" ";
+    Link l; std::string pin, wrong = reach(l, a.host, lost, pin); a.seen = pin; if (!wrong.empty()) return wrong; if (!a.pin.empty() && pin != a.pin) return lost + "shows another certificate than before. If its owner has changed it, sign in again in the launcher."; // nothing of the account was sent
     uint8_t type; uint64_t id; std::string r; if (!packet(l, type, id, r) || type != SERVER_INFO || r.size() < 4) return lost + "does not answer as an RPCN server.";
     if (const uint32_t v = (uint32_t)le(r, 0, 4); v != VERSION) return lost + "speaks version " + std::to_string(v) + " of the protocol, K2XPC version " + std::to_string(VERSION) + ".";
     a.pin = pin; std::string m = a.user + '\0' + a.secret + '\0' + a.token + '\0'; const bool ok = ask(l, LOGIN, 1, m, &r); SecureZeroMemory(m.data(), m.size()); if (!ok) return lost + "ended the connection.";
