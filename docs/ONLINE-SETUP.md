@@ -45,7 +45,7 @@ One player chooses CREATE GAME, the other JOIN GAME. Both set their status to re
 
 **Friends:** ONLINE, FRIENDS in the launcher. Add a name, or a player you met. In the game WARZONE, JOIN GAME, JOIN FRIEND shows the matches they are in.
 
-**Bots:** CREATE GAME, OPTIONS, ADD AI BOTS. The game then makes the match unranked: others find it only with RANKED MATCH set to NO in JOIN GAME.
+**Bots:** CREATE GAME, OPTIONS, ADD AI BOTS. The game then makes the match unranked. JOIN GAME finds it with RANKED MATCH on ALL, as it is at first, or NO. QUICK JOIN takes a ranked match first, then an unranked one.
 
 **Statistics:** points, rank, ribbons and the rankings are kept on each server, in its folder `server/data`. Another server starts you from zero.
 

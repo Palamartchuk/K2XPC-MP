@@ -218,8 +218,9 @@ Ports are the server's: universe 10071, sign-in 10075, lobby 10078, matches 1007
 - `Sync_Profiles.jsp` is opened as a popup on entering a match, which goes on when the page closes itself.
 - The match browser filters with "field 5 greater than 0", the field on the left.
 - What JOIN GAME asks is a list of comparisons that 0x269C58 makes: 5 the player's group of ranks (MY RANK ONLY), 7 password, 9 region, 12 ranked or not. The
-  port changes one (port_menu.cpp, `search_filters`): 5 is always 0, as every match has it here (net.cpp, one group for all). The game asked for the group of the player's points, so that
-  from 200 points on nobody found a match.
+  port changes two (port_menu.cpp, `search_filters`). With RANKED MATCH on ALL, a value the port adds, 12 is left out: a match with bots is unranked and was found only by who set
+  NO. And 5 is always 0, as every match has it here (net.cpp, one group for all): the game asked for the group of the player's points, so that from 200 points on nobody found a match.
+- Japanese, Korean and Chinese have the disc's page for JOIN GAME, which calls `InitFilteredGameList` with nine values where 1.29 takes eleven: in Japanese it did not find a match that was there. The port adds the two.
 - **Open:** in Russian and Korean CREATE GAME ends in error 25 half a second after the match was made (seen 26 December 2026, with the program from before that day's changes too). The match has the game's
   word for WARZONE as its name, and the server's `BinaryWriterExt.Write(string, length)` fills up to `length` letters, not bytes: with other letters than ASCII the message grows and what follows moves.
   That is read from the code, not tried. It would concern every such name.

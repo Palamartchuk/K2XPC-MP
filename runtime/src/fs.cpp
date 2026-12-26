@@ -233,8 +233,8 @@ HLE(cellGameGetParamInt) { // (id, value*)
 // The engine keeps parts of its archives here, the menu pages among them. What was read from an archive with other additions (port_menu.cpp) must not come
 // back, so the folder is emptied when they have changed. It is a cache on the console as well: the system may clear it at any time. Saves are elsewhere.
 bool fs_cache_dir(const char* n) {
-    const fs::path dir = user_root / "dev_hdd1" / n, mark = user_root / "dev_hdd1" / (std::string(n) + ".version"); const ArchiveOverlay* o = port_menu_overlay(disc_root / "PS3_GAME" / "USRDIR" / "data_ps3.psarc");
-    u64 h = 14695981039346656037ull; if (o) for (auto* v : { &o->head, &o->tail }) for (u8 b : *v) h = (h ^ b) * 1099511628211ull;
+    const fs::path dir = user_root / "dev_hdd1" / n, mark = user_root / "dev_hdd1" / (std::string(n) + ".version"); const ArchiveOverlay* o = port_menu_overlay(disc_root / "PS3_GAME" / "USRDIR" / "data_ps3.psarc"), * added = port_menu_overlay(update_root / "USRDIR" / "added_data_ps3.psarc");
+    u64 h = 14695981039346656037ull; for (auto* a : { o, added }) if (a) for (auto* v : { &a->head, &a->tail }) for (u8 b : *v) h = (h ^ b) * 1099511628211ull;
     const std::string want = o ? std::to_string(h) : "original"; std::vector<u8> have; read_file(mark, have); std::error_code ec;
     if (fs::exists(dir, ec) && std::string(have.begin(), have.end()) != want) { u64 k = fs::remove_all(dir, ec); if (ec) kz_log("cache %s cannot be cleared: %s", n, ec.message().c_str()); else kz_log("cache %s belongs to another version of the menu and was cleared (%llu entries)", n, k); }
     bool fresh = fs::create_directories(dir); if (!ec) write_file_synced(mark, want.data(), want.size()); return fresh;

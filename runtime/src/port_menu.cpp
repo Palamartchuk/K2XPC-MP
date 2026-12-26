@@ -362,13 +362,39 @@ static bool edit_region(std::string& s) {
     return replace_once(s, "<_s name=\"regionselect\" >" + nl, "<_s name=\"regionselect\" >" + nl + "local gTaken = false" + nl)
         && replace_once(s, "function RenderLegend()" + nl, "function OnUpdatePage()" + nl + "if not gTaken and gNet:GetUniverse():GetLocationCount() == 1 and gListTag and gListTag:GetSelectedItem() then" + nl + "gTaken = true" + nl + "OnClick()" + nl + "end" + nl + "end" + nl + "function RenderLegend()" + nl);
 }
-static const Page match_pages[] = { { "(no package)", "/kin/index.jsp", "", edit_first }, { "(no package)", "/kin/menu/online/connect/regionselect.jsp", "", edit_region } };
-// 0x269C58 makes the list of what the server has to compare: {how many, address, room}, the ninth of its arguments on the stack, then sixteen bytes each, {field, mask, comparison, value}. Field 5 is
-// MY RANK ONLY, the player's own group of ranks. Online everybody is in one, 0 (net.cpp), and every match says so, but this list asks for the group the points give: from 200 points on nobody found any match
-static PPUFunc* filters_orig;
+// JOIN GAME. The search always asked the server for one kind of match, ranked or unranked, and began with ranked: a match with bots, which the game makes unranked, was never found by who did not know.
+// RANKED MATCH now has ALL as well, in the words of the row above it, and begins with it; YES and NO stay what they were, for as long as the game runs (the profile only has room for those two). With ALL the
+// request goes out without that question: ceTrace("PORTJ"), search_filters. QUICK JOIN looks for a ranked match first, as before, and when there is none, or none lets the player in, for an unranked one.
+// Update 1.28 brought a new page for its 13 languages (added_data_ps3.psarc); the others have the disc's, without the row and with a call the update's engine no longer has.
+static bool edit_search(std::string& s) {
+    const std::string row = "<_l name=\"options_ranked_only\"", call = "gNet:InitFilteredGameList("; const size_t at = s.find(row);
+    if (at == s.npos) { // the disc's page: how many, and whether only maps that are there, are new in the update; ranked or not is the last
+        const std::string old = "mission_type_id, mission_only, map_id, map_only, min_players, max_players, worldwide, rank, secured)", now = "50, mission_type_id, mission_only, map_id, false, min_players, max_players, worldwide, rank, secured, true)";
+        int n = 0; for (size_t i = 0; (i = s.find(call + old, i)) != s.npos; n++) { const std::string to = "ceTrace(\"PORTJ\")" + nl + call + now; s.replace(i, call.size() + old.size(), to); i += to.size(); } return n == 2;
+    }
+    std::string word[3]; const char* const id[3] = { "all", "yes", "no" }; // as PASSWORD PROTECTED has them
+    for (int k = 0; k < 3; k++) { const size_t i = s.find(std::string("<_i name=\"options_secured_") + id[k] + "\""), a = i == s.npos ? i : s.find(" t=\"", i), b = a == s.npos ? a : s.find('"', a + 4); if (b == s.npos || b - i > 200) return false; word[k] = s.substr(a + 4, b - a - 4); }
+    const size_t first = s.find("<_i name=", at), end = s.find("<_l: name=\"!\"", at), g_at = first == s.npos ? first : s.find(" g=\"", first); if (end == s.npos || g_at > end) return false; const int g = atoi(s.c_str() + g_at + 4);
+    std::string items; for (int k = 0; k < 3; k++) items += std::string("<_i name=\"options_ranked_") + id[k] + "\" c=\"_Medium\" p=\"" + std::to_string(400 * (k + 1)) + ",,,\" g=\"" + std::to_string(g + k) + "\" t=\"" + word[k] + "\" v=\"" + (k ? k == 1 ? "1" : "0" : "-1") + "\" />" + tag("i", g + k) + " ";
+    std::string after; for (size_t i = end;;) { const size_t n = s.find(" g=\"", i); if (n == s.npos) { after += s.substr(i); break; } const int v = atoi(s.c_str() + n + 4); const size_t q = s.find('"', n + 4); after += s.substr(i, n + 4 - i) + std::to_string(v >= g + 2 ? v + 1 : v); i = q; } // one more: the numbers behind it move up
+    s = s.substr(0, first) + items + after;
+    const std::string box = "gBrowser:GetTagByName(\"options_ranked_only\")", keep = "gBrowserContext:SetApplicationValue(\"port.ranked\", ";
+    return replace_once(s, "local ranked = " + box + ":GetBoolValue()" + nl + "gPlayerProfile:SaveJoinGameOptions(", "local ranked = " + box + ":GetIntValue()" + nl + keep + "\"\"..ranked)" + nl + "ranked = ranked ~= 0" + nl + "gPlayerProfile:SaveJoinGameOptions(")
+        && replace_once(s, box + ":SetBoolValue(gPlayerProfile:GetJoinGameRankedMatch())" + nl, "local ranked = gBrowserContext:GetApplicationValue(\"port.ranked\")" + nl + "if ranked == nil or ranked == \"\" then" + nl + "ranked = \"-1\"" + nl + "end" + nl + box + ":SetIntValue(0+ranked)" + nl)
+        && replace_once(s, "gPlayerProfile:ResetJoinGame()" + nl, "gPlayerProfile:ResetJoinGame()" + nl + keep + "\"-1\")" + nl)
+        && replace_once(s, "local ranked = " + box + ":GetBoolValue()" + nl + "local worldwide = not myregion" + nl, "local ranked = " + box + ":GetIntValue()" + nl + "if ranked == -1 then" + nl + "ceTrace(\"PORTJ\")" + nl + "end" + nl + "ranked = ranked ~= 0" + nl + "local worldwide = not myregion" + nl)
+        && replace_once(s, "global gQuickJoinGameIndex = 0" + nl, "global gQuickJoinGameIndex = 0" + nl + "global gPortUnranked = false" + nl)
+        && replace_once(s, "\"popup.id\", \"quickjoinsearch\")" + nl, "\"popup.id\", \"quickjoinsearch\")" + nl + "gPortUnranked = false" + nl + "gQuickJoinGameIndex = 0" + nl)
+        && replace_once(s, "local ranked = true" + nl, "local ranked = not gPortUnranked" + nl)
+        && replace_once(s, "if (list ~= nil and list:GetState() == INITIALIZED) then" + nl + "gBrowser:ClosePopup()" + nl, "if (gStatus == STATUS_SEARCHING_QUICKJOIN and not gPortUnranked and list ~= nil and list:GetState() == INITIALIZED and gQuickJoinGameIndex >= list:Count()) then" + nl + "gPortUnranked = true" + nl + "gQuickJoinGameIndex = 0" + nl + "SetQuickJoinSearchOptions()" + nl + "elseif (list ~= nil and list:GetState() == INITIALIZED) then" + nl + "gBrowser:ClosePopup()" + nl);
+}
+static const Page match_pages[] = { { "(no package)", "/kin/index.jsp", "", edit_first }, { "(no package)", "/kin/menu/online/connect/regionselect.jsp", "", edit_region }, { "(no package)", "/kin/menu/online/joingame/joinsearch.jsp", "", edit_search } };
+// 0x269C58 makes the list of what the server has to compare: {how many, address, room}, the fourth of its arguments on the stack, then sixteen bytes each, {field, mask, comparison, value}. Field 12 is ranked or
+// not. Field 5 is MY RANK ONLY, the player's own group of ranks. Online everybody is in one, 0 (net.cpp), and every match says so, but this list asks for the group the points give: from 200 points on nobody found any match
+static std::atomic<bool> any_rank{ false }; static PPUFunc* filters_orig;
 static void search_filters(PPUContext& ctx, u8* base) {
-    const u32 list = ld32(P((u32)ctx.r[1] + 140)); filters_orig(ctx, base); const u32 n = ld32(P(list)), at = ld32(P(list + 4)); if (n > 64) return;
-    for (u32 i = 0; i < n; i++) if (ld32(P(at + i * 16)) == 5) st32(P(at + i * 16 + 12), 0);
+    const u32 list = ld32(P((u32)ctx.r[1] + 140)); filters_orig(ctx, base); const bool any = any_rank.exchange(false); u32 n = ld32(P(list)); const u32 at = ld32(P(list + 4)); if (n > 64) return;
+    for (u32 i = 0; i < n; i++) { u8* const f = P(at + i * 16); const u32 field = ld32(f); if (field == 5) st32(f + 12, 0); else if (field == 12 && any) { memmove(f, f + 16, (n - i - 1) * 16); st32(P(list), --n); i--; } }
 }
 
 // ---- update 1.29: its binary patches (USRDIR/patch_data_ps3/*.pspatch, tools/versions/pspatch.py). A patch rewrites one entry of
@@ -431,12 +457,12 @@ static std::unique_ptr<ArchiveOverlay> build(const std::filesystem::path& file) 
     auto store = [&](const u8* d, size_t size, auto&& block_size) { // whole blocks are stored as they are (size 0), the last one as a zlib stream without compression
         for (size_t o = 0; o < size; o += 65536) { size_t n = std::min<size_t>(65536, size - o); if (n == 65536) { v->tail.insert(v->tail.end(), d + o, d + o + n); block_size(0); continue; }
             u32 s1 = 1, s2 = 0; for (size_t k = 0; k < n; k++) { s1 = (s1 + d[o + k]) % 65521; s2 = (s2 + s1) % 65521; } u8 z[7] = { 0x78, 0x01, 1, (u8)n, (u8)(n >> 8), (u8)~n, (u8)(~n >> 8) }, sum[4]; put(sum, 4, s2 << 16 | s1); v->tail.insert(v->tail.end(), z, z + 7); v->tail.insert(v->tail.end(), d + o, d + o + n); v->tail.insert(v->tail.end(), sum, sum + 4); block_size((u32)n + 11); } };
-    std::string all((char*)names.data(), names.size()); size_t p = 0;
+    std::string all((char*)names.data(), names.size()); size_t p = 0; const bool patched = _stricmp(file.filename().string().c_str(), "added_data_ps3.psarc") != 0; // the update's patches are for the disc's archive
     for (u32 i = 1; i < count && p < all.size(); i++) {
         size_t q = all.find('\n', p); if (q == all.npos) q = all.size(); std::string name = all.substr(p, q - p); p = q + 1; while (!name.empty() && (name.back() == '\r' || !name.back())) name.pop_back();
         auto ends = [&](const std::string& e) { return name.size() >= e.size() && !_stricmp(name.c_str() + name.size() - e.size(), e.c_str()); /* the archive has some files under two spellings; the engine takes either */ }; const Page* what = nullptr; bool plain = false; auto look = [&](const Page& q) { if (ends(q.package) || ends(q.file)) { what = &q; plain = ends(q.file); } }; for (auto& q : pages) look(q); for (auto& q : match_pages) look(q); if (!what) continue; page_lang = text_lang_from(name);
         if (plain) { // the same page as a file of its own: the menu comes from there after it went online
-            u8* t = e + i * 30; std::vector<u8> pd; if (!load(t, pd)) continue; as_updated(name, pd); std::string page((char*)pd.data(), pd.size()); if (!what->edit(page)) { kz_log("port menu: %s stays as it is", name.c_str()); skipped++; continue; } if (page.size() % 65536 > 65000) page.append(65536 - page.size() % 65536 + 256, ' '); put(t + 16, 4, blocks + added.size()); put(t + 20, 5, page.size()); put(t + 25, 5, v->size + v->tail.size()); store((const u8*)page.data(), page.size(), [&](u32 n) { added.push_back((u16)n); }); files++; continue; }
+            u8* t = e + i * 30; std::vector<u8> pd; if (!load(t, pd)) continue; if (patched) as_updated(name, pd); std::string page((char*)pd.data(), pd.size()); if (!what->edit(page)) { kz_log("port menu: %s stays as it is", name.c_str()); skipped++; continue; } if (page.size() % 65536 > 65000) page.append(65536 - page.size() % 65536 + 256, ' '); put(t + 16, 4, blocks + added.size()); put(t + 20, 5, page.size()); put(t + 25, 5, v->size + v->tail.size()); store((const u8*)page.data(), page.size(), [&](u32 n) { added.push_back((u16)n); }); files++; continue; }
         u8* t = e + i * 30; u32 b = (u32)be(t + 16, 4); auto it = done.find(b); if (it != done.end()) { memcpy(t + 16, it->second.data(), 14); changed++; continue; } // the archive names the same data twice
         u64 size = be(t + 20, 5); if (!load(t, d)) { kz_log("port menu: cannot unpack %s", name.c_str()); skipped++; continue; } as_updated(name, d); const auto original = d; bool ok = edit_package(d, *what, 0); const bool error_page = !strcmp(what->id, "kin-preparsed_menu_mainmenu") || !strcmp(what->id, "kin-preparsed_menu_online_game_options");
         // The last block is stored with 11 bytes round it and has to stay below 64 KB. Otherwise blanks at the end of the page take it into another one.
@@ -452,15 +478,15 @@ static std::unique_ptr<ArchiveOverlay> build(const std::filesystem::path& file) 
     if (!added.empty()) { // the table grows over the beginning of the data, so the files there move behind the end
         const u32 now = toc + (u32)added.size() * 2; for (u32 i = 0; i < count; i++) { u8* t = e + i * 30; u64 at = be(t + 25, 5), left = be(t + 20, 5), size = 0; if (at >= now) continue; for (u32 b = (u32)be(t + 16, 4); left; b++) { u32 want = (u32)std::min<u64>(left, 65536), n = (u32)be(sizes + b * 2, 2); size += n ? n : want; left -= want; } std::vector<u8> z((size_t)size); _fseeki64(f, (s64)at, SEEK_SET); if (fread(z.data(), 1, z.size(), f) != z.size()) return nullptr; put(t + 25, 5, v->size + v->tail.size()); v->tail.insert(v->tail.end(), z.begin(), z.end()); }
         for (u16 n : added) { v->head.push_back((u8)(n >> 8)); v->head.push_back((u8)n); } put(v->head.data() + 12, 4, now); }
-    kz_log("port menu: added to %u menu packages and %u pages, %u left alone", changed, files, skipped); if (!changed) return nullptr; return v;
+    kz_log("port menu: added to %u menu packages and %u pages, %u left alone", changed, files, skipped); if (!changed && !files) return nullptr; return v;
 }
 const ArchiveOverlay* port_menu_overlay(const std::filesystem::path& file) {
-    if (file.filename() != "data_ps3.psarc") return nullptr;
+    if (file.filename() != "data_ps3.psarc" && file.filename() != "added_data_ps3.psarc") return nullptr;
     static const bool off = [] { const char* e = getenv("KZ_NO_PORT_MENU"); return e && *e == '1'; }(); if (off) return nullptr;
     static std::mutex m; static std::map<std::filesystem::path, std::unique_ptr<ArchiveOverlay>> known; std::lock_guard g(m); auto it = known.find(file); if (it == known.end()) it = known.emplace(file, build(file)).first; return it->second.get();
 }
 
-// ---- the script function. ceTrace does nothing in the retail game; here "PORTD" tells whether left or right was pressed, "PORTX" whether the cut scene warning is due, "PORTA" whether a cheat changed what the campaign offers, "PORTY" whether Elite can be chosen, "PORTU" undoes UNLOCKED, "PORTG2" moves row 2 of the graphics page that way, "PORTT2" is its text and "PORTR" puts the angles back; "PORTl" is the place of LEVEL OF DETAIL on its slider.
+// ---- the script function. ceTrace does nothing in the retail game; here "PORTD" tells whether left or right was pressed, "PORTX" whether the cut scene warning is due, "PORTA" whether a cheat changed what the campaign offers, "PORTY" whether Elite can be chosen, "PORTU" undoes UNLOCKED, "PORTG2" moves row 2 of the graphics page that way, "PORTT2" is its text and "PORTR" puts the angles back; "PORTl" is the place of LEVEL OF DETAIL on its slider, "PORTJ" lets the next search for matches find ranked and unranked ones.
 void movie_can_skip(); // movie_pause.cpp
 int pad_prompts(); // input.cpp
 static std::string trophy_state(const TrophyLine& l) { // "BRONZE", and when it is completed "BRONZE - COMPLETED 2026-12-22"
@@ -477,6 +503,7 @@ static void trace_call(PPUContext& ctx, u8* base) { // "PORTK5": row 5 of the co
     case 'Q': sysutil_request_exit(); ctx.r[3] = 0; return; // QUIT TO DESKTOP, as closing the window does
     case 'L': text_lang_set(atoi(t + 5)); ctx.r[3] = 0; return; // the page's language (says_lang)
     case 'F': movie_can_skip(); ctx.r[3] = 0; return;      // the intro's timer ran out: X skips it now (edit_intro)
+    case 'J': any_rank = true; ctx.r[3] = 0; return;       // JOIN GAME with RANKED MATCH: ALL (edit_search)
     case 'K': kbm_row_press(atoi(t + 5)); ctx.r[3] = 0; return; case 'S': if (t[5] >= '0' && t[5] < '0' + SLIDE_COUNT) kbm_slider(t[5] - '0', (float)atof(t + 6)); ctx.r[3] = 0; return; case 'G': gfx_step(atoi(t + 5), kbm_menu_side(true)); ctx.r[3] = 0; return; case 'R': gfx_default(); ctx.r[3] = 0; return; case 'l': { char b[16]; const int r = atoi(t + 5); if (r != GFX_LOD && r != GFX_SATURATION) break; snprintf(b, 16, "%.6f", gfx_slider(r)); text = b; break; } case 'T': text = gfx_value(atoi(t + 5)); break;
     case 'Y': text = cheats_elite() ? "1" : "0"; break;       // the page of the difficulties: may Elite be chosen
     case 'P': text = kbm_active() ? "1" : pad_prompts() ? "2" : "0"; break; // used last: keyboard or mouse, an Xbox controller or a Steam Deck (both have MENU), any other
