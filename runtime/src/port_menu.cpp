@@ -354,6 +354,11 @@ static bool edit_package(std::vector<u8>& d, const Page& what, size_t blanks) {
 }
 
 
+// ---- pages on the way into a match
+// The first page of all. A new player's first start went on to the brightness before anything else was seen; it stays where the options have it (GoToGammaCorrection)
+static bool edit_first(std::string& s) { return replace_once(s, "\"index.gotogammacorrection\", \"true\")", "\"index.gotogammacorrection\", \"false\")"); }
+static const Page match_pages[] = { { "(no package)", "/kin/index.jsp", "", edit_first } };
+
 // ---- update 1.29: its binary patches (USRDIR/patch_data_ps3/*.pspatch, tools/versions/pspatch.py). A patch rewrites one entry of
 // data_ps3.psarc and is named by the MD5 of "/DATA_PS3/<path>" in capitals. A package the port edits is patched here first, then
 // edited, and its patch is hidden from the game (fs.cpp): otherwise the game would patch the edited bytes again, which breaks the page.
@@ -417,7 +422,7 @@ static std::unique_ptr<ArchiveOverlay> build(const std::filesystem::path& file) 
     std::string all((char*)names.data(), names.size()); size_t p = 0;
     for (u32 i = 1; i < count && p < all.size(); i++) {
         size_t q = all.find('\n', p); if (q == all.npos) q = all.size(); std::string name = all.substr(p, q - p); p = q + 1; while (!name.empty() && (name.back() == '\r' || !name.back())) name.pop_back();
-        auto ends = [&](const std::string& e) { return name.size() >= e.size() && !_stricmp(name.c_str() + name.size() - e.size(), e.c_str()); /* the archive has some files under two spellings; the engine takes either */ }; const Page* what = nullptr; bool plain = false; for (auto& q : pages) if (ends(q.package) || ends(q.file)) { what = &q; plain = ends(q.file); } if (!what) continue; page_lang = text_lang_from(name);
+        auto ends = [&](const std::string& e) { return name.size() >= e.size() && !_stricmp(name.c_str() + name.size() - e.size(), e.c_str()); /* the archive has some files under two spellings; the engine takes either */ }; const Page* what = nullptr; bool plain = false; auto look = [&](const Page& q) { if (ends(q.package) || ends(q.file)) { what = &q; plain = ends(q.file); } }; for (auto& q : pages) look(q); for (auto& q : match_pages) look(q); if (!what) continue; page_lang = text_lang_from(name);
         if (plain) { // the same page as a file of its own: the menu comes from there after it went online
             u8* t = e + i * 30; std::vector<u8> pd; if (!load(t, pd)) continue; as_updated(name, pd); std::string page((char*)pd.data(), pd.size()); if (!what->edit(page)) { kz_log("port menu: %s stays as it is", name.c_str()); skipped++; continue; } if (page.size() % 65536 > 65000) page.append(65536 - page.size() % 65536 + 256, ' '); put(t + 16, 4, blocks + added.size()); put(t + 20, 5, page.size()); put(t + 25, 5, v->size + v->tail.size()); store((const u8*)page.data(), page.size(), [&](u32 n) { added.push_back((u16)n); }); files++; continue; }
         u8* t = e + i * 30; u32 b = (u32)be(t + 16, 4); auto it = done.find(b); if (it != done.end()) { memcpy(t + 16, it->second.data(), 14); changed++; continue; } // the archive names the same data twice
