@@ -17,11 +17,12 @@ PREPARAR O JOGO
 
 As páginas ONLINE ficam em português se o seu Windows estiver em português. Abaixo, o nome em inglês vem entre parênteses.
 
-ENTRAR NO SERVIDOR DE UM AMIGO
-  1. Peça a ele o arquivo de convite (.k2invite).
-  2. Aperte ONLINE, ABRIR CONVITE (OPEN INVITATION) e escolha o arquivo. Ou arraste o arquivo para a janela.
-  3. Veja de quem é o servidor e aperte ENTRAR (JOIN). Escolha seu nome. Se já estiver em uso, escolha outro.
-  4. Aperte JOGAR (PLAY). No jogo, escolha ZONA DE GUERRA (WARZONE).
+JOGAR ONLINE
+  1. Abra K2XPC.exe. Se ele mostrar um servidor, aperte JOGAR (PLAY) e escolha seu nome. O nome é pedido só uma vez.
+  2. No jogo, escolha ZONA DE GUERRA (WARZONE).
+  Se não aparecer nenhum servidor, peça a um amigo o arquivo de convite dele (.k2invite) e arraste para a janela do K2XPC.
+  Se você ainda não entrou em nenhum servidor, também pode pôr o arquivo na pasta "invitations", ao lado do K2XPC.exe, antes de abrir.
+  Sem servidor só falta a ZONA DE GUERRA: o resto do jogo funciona.
   Para pular o vídeo de abertura: ESC e depois ENTER.
   Um jogador cria a partida (CREATE GAME) e os outros entram (JOIN GAME). Todos marcam que estão prontos.
 

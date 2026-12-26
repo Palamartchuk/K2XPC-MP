@@ -30,6 +30,17 @@ What the launcher writes, in `userdata`: `servers.json` and `online_list.cfg` fo
 `address`) and one `online_name <id> <name>` for each server the player has entered. While ONLINE PLAY is on and something is missing, PLAY leads to the page.
 A made invitation is put into the folder `invitations` beside K2XPC.exe.
 
+### The first start
+Who never had a server (no `servers.json`) and does not host is offered the newest good invitation in `invitations` as soon as the game is ready: PLAY asks for a name, joins and starts the game.
+K2XPC Skip Launcher stops at that page too. When none in the folder is good any more, the launcher's first page says why. Without any, that page says that WARZONE needs a server.
+In the game WARZONE then says the same; chosen again within half a minute it ends the game, and `K2XPC.exe --online <process>` opens the launcher on its ONLINE page (`offline.cpp`, `kz_online_page`).
+
+### A server that comes with the package
+`INVITATION=file` in `make_package.sh` puts an invitation of an open server into the package as `invitations/K2XPC-MP.k2invite`, without a code or a last day (`invitation.py`; anything else is refused).
+It is offered like any other, after a friend's. No K2XPC-MP server for everybody exists, so there is none by default.
+A newer package that is copied over the old one can bring a new address: when a player's list has the same server (the same certificate) it takes over what the file says. Other servers are not touched.
+A server with another certificate is another server: players who have a list already get it only through ONLINE, OPEN INVITATION, where the file is listed.
+
 For tests, `KZ_LAUNCHER_KEYS=2.0:right,2.1:enter,4.0:=text,5.0:pad-a,6.0:click=x/y` steers the launcher by itself, a key at each second.
 
 For tests, `KZ_NET=C:\test\net.cfg` names another file, whatever the launcher says. Both have one `name = value` a line; lines with `#` in front are comments:

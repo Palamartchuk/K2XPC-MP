@@ -4,6 +4,7 @@
 // documented error for that state. No function in this file opens a socket or contacts anything.
 #include "services.h"
 #include "sysutil.h"
+#include "gcm.h"
 #include "gpu/notice.h"
 #include <atomic>
 #include <map>
@@ -24,8 +25,14 @@ HLE(cellNetCtlGetInfo) { // (code, info*): the link state is known, everything e
 HLE(cellNetCtlAddHandler) { std::lock_guard g(lock); if (!ctl_on) RET(0x80130101); for (u32 i = 0; i < 4; i++) if (!handlers.count(i)) { handlers[i] = { A32(0), A32(1) }; if (A32(2)) st32(P(A(2)), i); RET(OK); } RET(0x80130103); } // called on changes of state, of which there are none
 HLE(cellNetCtlDelHandler) { std::lock_guard g(lock); RET(handlers.erase(A32(0)) ? OK : 0x80130104); }
 // The sign-in dialog. With no network the console tells the player so and closes: loaded, finished, and after the unload the result "cancelled".
-static std::atomic<int> dialog{ 0 };
-HLE(cellNetCtlNetStartDialogLoadAsync) { if (dialog.exchange(1)) RET(0x80130193); kz_log("offline: the game asked to go online"); rsx::notice_online("ONLINE IS OFF: TURN IT ON IN THE LAUNCHER"); sysutil_event(0x0801, 0); sysutil_event(0x0802, 0); RET(OK); }
+// Here the message says what is missing. WARZONE chosen once more within half a minute ends the game as QUIT TO DESKTOP does, and the launcher comes back where a server is chosen.
+static std::atomic<int> dialog{ 0 }; bool (*kz_online_page)() = nullptr;
+static void no_server() {
+    if (!kz_online_page) { rsx::notice_online("ONLINE IS OFF: TURN IT ON IN THE LAUNCHER"); return; }
+    static std::atomic<u64> told{ 0 }; const u64 t = gcm_time_ns(), was = told.exchange(t); if (was && t - was < 30000000000ull && kz_online_page()) { kz_log("offline: on to the launcher's ONLINE page"); sysutil_request_exit(); return; }
+    rsx::notice_online("WARZONE NEEDS A SERVER. CHOOSE WARZONE AGAIN TO CLOSE THE GAME AND SET ONE UP IN THE LAUNCHER");
+}
+HLE(cellNetCtlNetStartDialogLoadAsync) { if (dialog.exchange(1)) RET(0x80130193); kz_log("offline: the game asked to go online"); no_server(); sysutil_event(0x0801, 0); sysutil_event(0x0802, 0); RET(OK); }
 HLE(cellNetCtlNetStartDialogUnloadAsync) { if (!dialog.exchange(0)) RET(0x80130192); u32 o = A32(0); if (o) st32(P(o + 4), 0x80130190); sysutil_event(0x0803, 0); RET(OK); } // {u32 size, s32 result}
 
 // ---- sockets. They can be created and configured, but no packet leaves or arrives.

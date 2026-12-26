@@ -4,14 +4,17 @@ You need your own copy of Killzone 2 with updates 1.28 and 1.29, set up as in th
 
 **This is an experiment.** It was tried with two copies of the game on one PC, with the server on that PC or on a second one at home. Never with players on two PCs, never over the internet. Join only people you trust. There is no voice, no clans, no messages and no text chat in a match.
 
-Online play is off until you choose a server: press ONLINE in the launcher. The first time it asks for your name, which the other players see.
+Online play is off until you have a server. The first time K2XPC asks for your name, which the other players see.
 
 ## Joining a server
-You need its invitation, a `.k2invite` file. A friend sends you one, or somebody with an open server posts it.
+If your K2XPC-MP came with a server, there is nothing to look for. Otherwise you need an invitation, a `.k2invite` file: a friend sends you one, or somebody with an open server posts it.
+Put it into the folder `invitations` beside K2XPC.exe before the first start, or drop it on the launcher at any time (ONLINE, OPEN INVITATION finds it too).
 
-1. Press ONLINE, OPEN INVITATION and choose the file, or drop it on the launcher.
-2. Look at whose server it is and press JOIN.
-3. Press PLAY. In the game choose WARZONE (ZONA DE GUERRA in Portuguese).
+1. The launcher shows whose server it is. Press PLAY.
+2. Take the name it suggests, or type your own.
+3. In the game choose WARZONE (ZONA DE GUERRA in Portuguese). The first time it shows the server's text: ACCEPT.
+
+PLAY OFFLINE and NOT NOW leave the server alone. Without one, WARZONE says that it needs a server; choose it once more, and the game closes and the launcher opens where you can get one.
 
 The launcher's online pages are in Portuguese on a Windows that is, and in English on any other.
 
@@ -55,6 +58,7 @@ One player chooses CREATE GAME, the other JOIN GAME. Both set their status to re
 | "newer" or "older than this K2XPC" | You and the host need the same version |
 | "Not let in" in the game | The host removed or banned you, or your invitation has ended. Ask the host |
 | "The server ended the connection" (-16) | It was switched off, or the host removed you. Choose WARZONE again: it tells which |
+| The server does not answer when you press PLAY | It is off, or your internet connection failed. PLAY tries again, PLAY OFFLINE starts the game without WARZONE |
 | "Name taken" when you join | Somebody on that server has the name, or one that looks like it. Choose another |
 | "Connection lost: the host has left, the server is off, or your internet connection failed" (-10, 4002, 5021, 3505, 4512, 20011) | One of the three; the game cannot tell which. Choose WARZONE again when the server or your connection is back |
 | "The connection between you and the server was interrupted. The server answers again" | The line was cut for more than ten seconds and is back. Choose WARZONE again |
@@ -72,6 +76,8 @@ To add the server for this PC, which is optional (it is a separate program under
 2. `python tools/package/server/server_release.py release REPO build/server build/release` makes two archives: the programs with their notices, and exactly their source.
    Give out both, side by side.
 3. Unpack the first one and give its folder to the package: `SERVER=folder tools/package/make_package.sh`.
+
+`INVITATION=file.k2invite tools/package/make_package.sh` gives the package an open server that every new player is offered at the first start. There is none by default.
 
 The scripts stop on private keys, logs, databases, addresses other than 127.0.0.1, libraries without a licence text, and names or folders of your PC.
 `tools/package/package_check.py FOLDER` runs the same check on any folder, `tests/package/test_release.py` tests the checks.

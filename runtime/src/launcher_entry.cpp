@@ -23,17 +23,18 @@ std::vector<std::vector<Key>> layout() {
 }
 const Key& key_at(const std::vector<Key>& row, int x) { for (auto& k : row) if (x >= k.at && x < k.at + k.wide) return k; return row.back(); }
 bool fits(wchar_t c) { return c == L' ' ? ask.spaces : c < 32 || c == 127 ? false : ask.symbols || ask.spaces || (c < 128 && (iswalnum(c) || c == L'-' || c == L'_' || c == L'.' || c == L':')); }
-void put(wchar_t c) { if (fits(c) && ask.value.size() < ask.limit) { ask.value += c; wrong.clear(); } }
+void own() { if (std::exchange(ask.suggested, false)) ask.value.clear(); }
+void put(wchar_t c) { if (fits(c)) own(); if (fits(c) && ask.value.size() < ask.limit) { ask.value += c; wrong.clear(); } }
 void hit(wchar_t c) { if (c == SHIFT) upper = !upper; else if (c == MORE) marks = !marks; else if (c == DEL) erase(); else put(c); }
 std::wstring name(wchar_t c) { return c == SHIFT ? (upper ? L"abc" : L"ABC") : c == MORE ? (marks ? L"abc" : L"#+=") : c == DEL ? L"DELETE" : c == SPACE ? L"SPACE" : std::wstring(1, c); }
 void paste() { if (!OpenClipboard(nullptr)) return; if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) if (const wchar_t* t = (const wchar_t*)GlobalLock(h)) { for (size_t n = 0; t[n] && n < 1000; n++) put(t[n]); GlobalUnlock(h); } CloseClipboard(); }
 }
-void open(Ask a) { ask = std::move(a); shown = grid = true; wrong = ask.why; upper = marks = false; cx = 0; cy = 1; held = -1; since = GetTickCount64(); }
+void open(Ask a) { ask = std::move(a); shown = true; grid = !ask.suggested; /* then DONE is chosen, and one button takes it */ wrong = ask.why; upper = marks = false; cx = 0; cy = 1; held = -1; since = GetTickCount64(); }
 void close() { shown = false; if (!ask.value.empty()) SecureZeroMemory(ask.value.data(), ask.value.size() * sizeof(wchar_t)); ask = {}; }
 bool on() { return shown; }
 bool keys_chosen() { return shown && grid; }
 void letter(wchar_t c) { if (c == L'\b') erase(); else if (c == 0x16) paste(); else if (c != L' ' || GetTickCount64() - since > 150) put(c); } // not the space that pressed the button which opened this
-void erase() { if (!ask.value.empty()) ask.value.pop_back(); wrong.clear(); }
+void erase() { own(); if (!ask.value.empty()) ask.value.pop_back(); wrong.clear(); }
 bool steer(int dx, int dy) {
     const auto l = layout(); const int rows = (int)l.size(); if (!grid) { if (dy >= 0) return false; grid = true; cy = rows - 1; return true; }
     if (dx) { const Key& k = key_at(l[cy], cx), & last = l[cy].back(); const int to = dx > 0 ? k.at + k.wide : k.at - 1; cx = to < 0 ? last.at + last.wide - 1 : to >= last.at + last.wide ? 0 : to; }
