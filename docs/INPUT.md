@@ -26,13 +26,13 @@ and "kbm: play". Checked: Enter at 55 s ended the landing scene and play began, 
 **SKIP on 1.29.** 1.29's intro page takes X only once a timer of 18 s (game time) has run; 1.01 took it at once. (Since 21 December 2026 the port's edit makes it half a second: LOADING is hardly ever seen.) The port's edit of
 that page (port_menu.cpp, edit_intro, all 19 languages) reports the moment with ceTrace("PORTF"). Paused before it, the film's menu
 shows LOADING with a bar filling in real time, drawn over the film's frames (pause_screen.cpp, flip_hidden) while the game runs on
-unheard (audio_hush), since a frozen game would stop the timer too; Enter and X do nothing, Esc or START go back to the film. When the
-timer runs out the menu becomes PAUSED with SKIP and the game stands still; SKIP then ends the film at once (measured: 0.1 s). Should
+unheard (audio_hush), since a frozen game would stop the timer too; Esc or START go back to the film. When the timer runs out the menu
+becomes PAUSED with SKIP and the game stands still, or, after X, Enter, Space or a click, the film ends; SKIP then ends it at once (measured: 0.1 s). Should
 the report not come, 21 s of game time stand in for it. Dropped on the way: tapping X until taken (clicks), holding X (never taken),
 ending the film's file (its player stalls), and a black screen over the wait.
 
-**Movies.** X no longer skips the intro or the credits. START (controller) or Esc / the PAUSE key stops the movie and shows PAUSED with one entry, SKIP: X, Enter, Space or a click
-skips, START, Esc or O goes back. The menu's background movie, the dummy and attract movies are left alone. The game's movie player has a dozen threads, paces pictures
+**Movies.** X, Enter, Space or a click ends the opening film (since 26 December 2026: with a mouse alone nobody got past it, and nobody guessed Esc). It does not end the credits.
+START (controller) or Esc / the PAUSE key stops either and shows PAUSED with one entry, SKIP: X, Enter, Space or a click skips, START, Esc or O goes back. The menu's background movie, the dummy and attract movies are left alone. The game's movie player has a dozen threads, paces pictures
 by the sound and waits on conditions with 4 s time limits; stopping only the sound clock or only the decoders left it stuck. So the whole game stands still
 (movie_pause.cpp): game threads wait at their next system or library call, sound ports and the game's clock stop (the time base, system time, sound block times),
 and time limits of waits run on that clock, so none passes during a pause. Checked: after a pause the movie matched an unpaused run frame for frame; SKIP reaches the title.

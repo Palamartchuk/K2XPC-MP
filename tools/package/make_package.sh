@@ -172,7 +172,7 @@ Online: this is K2XPC-MP, K2XPC with online play. When K2XPC.exe shows you a ser
 put it into the folder "invitations" beside K2XPC.exe before you joined any server. At any time you can also drop the file on K2XPC-MP's window.
 Without a server only WARZONE is missing. ONLINE in the launcher has the rest: your servers, friends, and HOST ON THIS PC, which runs a server
 here if this package has it. To host for other people, read HOSTING.txt, which is there when the server is.
-ESC, then ENTER, skips the opening film. JOIN FRIEND puts you in your friend's squad and team: to play against each other, leave the squad on
+ENTER or a click skips the opening film. JOIN FRIEND puts you in your friend's squad and team: to play against each other, leave the squad on
 the SQUADS page (key Z), then change sides under FACTIONS.
 
 Updates: copy a newer K2XPC-MP over this folder, with K2XPC closed. K2XPC-MP does not update itself, and does not install the releases of the original K2XPC over itself.

@@ -1,5 +1,6 @@
 // Pausing a movie (docs/INPUT.md, "Movies"). On the console X skips the intro and the credits. Here START on a controller or the key for PAUSE (Esc) stops the
-// movie and shows a menu with one entry, SKIP; X, Enter, Space or a click takes it, START, Esc or O goes back to the movie. X alone no longer skips.
+// movie and shows a menu with one entry, SKIP; X, Enter, Space or a click takes it, START, Esc or O goes back to the movie. The opening film also ends with one of
+// those four alone, without the menu: whoever has only a mouse could not get past it, and nobody guessed Esc. The credits do not.
 //
 // The movie player of the engine has a dozen threads and paces pictures by the sound; stopping only the sound clock or only the decoders leaves it stuttering
 // or stopped for good. So the whole game stands still: every game thread waits at its next system call (runtime.cpp, kz_freeze), the sound ports and the game's
@@ -38,9 +39,9 @@ static double since_open_s() { return (kz_guest_us() - film_open_us) / 1e6; }
 static bool ready() { return can_skip || since_open_s() > intro_wait_s + 3; }
 void movie_video(bool open) { video_open = open; if (!open) last_picture = 0; }
 void movie_picture() { last_picture = now_ms(); }
+static bool opening() { std::lock_guard g(lock); return !_strnicmp(movie_name.c_str(), "GameIntro", 9); }
 static bool film() {
-    if (!video_open || now_ms() - last_picture > 1000) return false; std::lock_guard g(lock);
-    return !_strnicmp(movie_name.c_str(), "GameIntro", 9) || !_strnicmp(movie_name.c_str(), "Credits", 7);
+    if (!video_open || now_ms() - last_picture > 1000) return false; if (opening()) return true; std::lock_guard g(lock); return !_strnicmp(movie_name.c_str(), "Credits", 7);
 }
 bool movie_paused() { return paused; }
 // Every controller read the game makes (input.cpp): during a film X and START are ours; after SKIP the game sees X for a moment.
@@ -60,30 +61,31 @@ static void set_paused(bool on, bool keyboard) {
 void movie_pause_start() {
     if (const char* e = getenv("KZ_MOVIE_FILTER"); e && *e == '0') return;      // tests: no pause either, the game alone decides
     std::thread([] {
-        SetThreadDescription(GetCurrentThread(), L"movie pause"); bool start = false, cross = false, circle = false, loading = false, keyboard = false; u32 keys[5]{}; u64 skipped_at = 0;
+        SetThreadDescription(GetCurrentThread(), L"movie pause"); bool start = false, cross = false, circle = false, loading = false, at_once = false, keyboard = false; u32 keys[5]{}; u64 skipped_at = 0;
         const int watch[5] = { kbm_binding(A_PAUSE), 0x1C, 0x39, KEY_MOUSE1, 0x01 };
+        auto skip = [&](bool pad) { skipped_at = now_ms(); skip_until = skipped_at + 3000; set_paused(false, !pad); kz_log("movie: skipped (%s)", pad ? "X" : "Enter, Space or a click"); };
         for (;;) {
             Sleep(8); PadState p; pad_host_state(p); const bool s = p.d1 & 8, x = p.d2 & 0x40, o = p.d2 & 0x20, s_hit = s && !start, x_hit = x && !cross, o_hit = o && !circle; start = s; cross = x; circle = o;
             bool k[5]; for (int i = 0; i < 5; i++) { const u32 n = kbm_presses(watch[i]); k[i] = n != keys[i]; keys[i] = n; } // Esc counts as PAUSE if that is bound elsewhere
             const bool back = k[0] || k[4], take = k[1] || k[2] || k[3];
             if (skipped_at && !video_open) { kz_log("movie: closed %.1f s after SKIP", (now_ms() - skipped_at) / 1000.0); skipped_at = 0; }
             if (loading) { // before the game takes X: the menu shows LOADING over the film, which plays on unheard, as the game's timer must run
-                auto leave = [&] { loading = false; audio_hush = false; rsx_pause_screen(0, keyboard); };
+                auto leave = [&] { loading = false; audio_hush = false; rsx_pause_screen(0, keyboard); }; if (x_hit || take) { at_once = true; keyboard = take; }
                 if (!film()) { leave(); continue; }
-                if (ready()) { leave(); set_paused(true, keyboard); continue; } // now a pause like any other, with SKIP
+                if (ready()) { leave(); if (at_once) skip(!keyboard); else set_paused(true, keyboard); continue; } // now a pause like any other, with SKIP, or the end of the film
                 rsx_pause_progress((float)std::min(1.0, since_open_s() / intro_wait_s));
                 if (s_hit || back || o_hit) { leave(); kz_log("movie: back to the film"); }
                 continue;
             }
             if (!paused) {
-                if ((s_hit || back) && film()) {
-                    if (ready()) set_paused(true, back);
-                    else { loading = true; keyboard = back; audio_hush = true; rsx_pause_progress((float)std::min(1.0, since_open_s() / intro_wait_s)); rsx_pause_screen(2, back); kz_log("movie: LOADING, SKIP in %.1f s of the film", std::max(0.0, intro_wait_s - since_open_s())); }
+                const bool now = !s_hit && !back && (x_hit || take); if ((s_hit || back || now) && film() && (!now || opening())) {
+                    if (ready()) { if (now) skip(x_hit); else set_paused(true, back); }
+                    else { loading = true; at_once = now; keyboard = back || (now && take); audio_hush = true; rsx_pause_progress((float)std::min(1.0, since_open_s() / intro_wait_s)); rsx_pause_screen(2, keyboard); kz_log("movie: LOADING, SKIP in %.1f s of the film", std::max(0.0, intro_wait_s - since_open_s())); }
                 }
                 continue;
             }
             if (s_hit || back || o_hit) set_paused(false, back);
-            else if (x_hit || take) { skipped_at = now_ms(); skip_until = skipped_at + 3000; set_paused(false, take); kz_log("movie: skipped (%s)", x_hit ? "X" : "Enter, Space or a click"); }
+            else if (x_hit || take) skip(x_hit);
         }
     }).detach();
 }
