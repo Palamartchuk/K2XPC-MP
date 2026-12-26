@@ -4,6 +4,7 @@
 # No game data and no generated code goes in: the game module is built from the player's EBOOT on first launch.
 # SERVER=folder: also takes the game server for online play on this PC (docs/ONLINE.md), as server/ (Horizon/ and SVO/). It is not part of this repository: the
 # folder is the unpacked archive of tools/package/server/server_release.py. Anything else is refused: a server that has run has keys, logs and players in it.
+# INVITATION=file.k2invite: an open server that every new player is offered at the first start, so that PLAY, a name and WARZONE are enough (invitation.py). None by default.
 # At the end package_check.py looks through all of it for keys, logs, game files and names or folders of this PC, and the script fails when it finds any.
 # The toolchain comes from build/toolchain (tools/package/get_toolchain.sh): clang-cl and lld-link of the LLVM project's 19.1.5 release
 # (the version of Visual Studio's, so that the game code compiles as in development) and Python's 3.12.10 embeddable package.
@@ -166,9 +167,11 @@ Put this folder somewhere you can write to (not Program Files).
 K2XPC Skip Launcher.exe starts the game straight away, without the launcher, once everything above is done. If something is
 missing it opens the launcher instead. Keep it in this folder; a shortcut to it can go anywhere.
 
-Online: this is K2XPC-MP, K2XPC with online play. It is off until you turn it on: press ONLINE in the launcher. OPEN INVITATION takes the
-.k2invite file a friend sent you; HOST ON THIS PC runs the server here, if this package has it. Then PLAY, and WARZONE in the game
-(ZONA DE GUERRA in Portuguese). To host for other people, read HOSTING.txt, which is there when the server is. ONLINE, MORE, ADVANCED is for other servers.
+Online: this is K2XPC-MP, K2XPC with online play. When K2XPC.exe shows you a server, press PLAY, choose your name, and take WARZONE in the game
+(ZONA DE GUERRA in Portuguese). It does so when this package came with a server, or when a friend sent you an invitation (.k2invite) and you
+put it into the folder "invitations" beside K2XPC.exe before you joined any server. At any time you can also drop the file on K2XPC-MP's window.
+Without a server only WARZONE is missing. ONLINE in the launcher has the rest: your servers, friends, and HOST ON THIS PC, which runs a server
+here if this package has it. To host for other people, read HOSTING.txt, which is there when the server is.
 ESC, then ENTER, skips the opening film. JOIN FRIEND puts you in your friend's squad and team: to play against each other, leave the squad on
 the SQUADS page (key Z), then change sides under FACTIONS.
 
@@ -192,6 +195,7 @@ Killzone is a trademark of Sony Interactive Entertainment. K2XPC-MP is a fan pro
 Guerrilla Games, or the author of K2XPC. It contains no part of the game: you need your own copy.
 License of the changes: LICENSE.txt. Programs of others: THIRD_PARTY.txt.
 EOT
+if [ -n "$INVITATION" ]; then mkdir -p "$O/invitations"; "$TC/python/python" -B tools/package/invitation.py "$INVITATION" "$O/invitations/K2XPC-MP.k2invite" || exit 1; fi
 { printf '\357\273\277'; sed 's/$/\r/' tools/package/LEIA-ME.txt; } > "$O/LEIA-ME.txt"
 "$TC/python/python" -B tools/package/package_check.py "$O" || { echo "NOT to be given out as it is"; exit 1; }
 du -sh "$O" | cut -f1

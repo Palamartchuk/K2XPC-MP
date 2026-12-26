@@ -49,6 +49,11 @@ result('a clean package goes through', not package('', ''))
 result('the name in the license only there', bool(package('README.txt', open(ROOT + '/LICENSE', 'rb').read())))
 result('package with another license', bool(package('LICENSE.txt', 'x')))
 d = '%s/nolicense' % tmp; put(d, 'K2XPC.exe', 'MZ'); result('package without the license', any(f == 'LICENSE.txt' for f, _, _ in pc.check(d)))
+GIVEN = 'invitations/K2XPC-MP.k2invite'; inv = lambda **k: json.dumps({'k2invite': 2, 'server': {'name': 'S', 'address': 'a.example', 'entry': k.pop('entry', 'open')}, 'code': '', 'until': 0} | k)
+result('package with an open server for everybody', not package(GIVEN, inv()))
+for what, f, b in (('a code', GIVEN, inv(code='A' * 26)), ('a last day', GIVEN, inv(until=2000000000)), ('a closed server', GIVEN, inv(entry='code')), ('no invitation', GIVEN, 'x'), ('another name', 'invitations/x.k2invite', inv())): result('package with an invitation: ' + what, bool(package(f, b)))
+take = lambda b: (put(tmp, 'in.k2invite', b), subprocess.run([sys.executable, '-B', T + '/invitation.py', tmp + '/in.k2invite', tmp + '/out.k2invite'], capture_output=True, text=True).returncode)[1]
+result('an invitation for the package loses its code', take(inv(code='A' * 26, until=2000000000)) == 0 and not pc.invitation.wrong(open(tmp + '/out.k2invite', 'rb').read())); result('that of a closed server is refused', take(inv(entry='code')) != 0)
 for f in ('game/k2xpc_game.dll', 'x/EBOOT.elf', 'x/added_data_ps3.psarc', 'userdata/save.bin', 'k2xpc.cfg'): result('package with ' + f, bool(package(f, 'x')))
 
 # a library without a licence

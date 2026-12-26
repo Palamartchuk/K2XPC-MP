@@ -2,6 +2,8 @@
 # game files, addresses in the server's settings other than 127.0.0.1, and names or folders of the PC it runs on, in text and in programs.
 # What it looks for of this PC (user, computer, git identity, where the sources are) is asked from the PC: none of it is written here.
 import hashlib, ipaddress, json, os, re, struct, subprocess, sys, zipfile, zlib
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import invitation
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BAD_NAME = [  # (what, pattern on the lower-case path)
@@ -134,11 +136,13 @@ def check(folder, server='server', names=None):
     for d, sub, files in os.walk(folder):
         for f in files:
             p = os.path.join(d, f); rel = os.path.relpath(p, folder).replace('\\', '/')
+            given = server and rel == invitation.NAME  # the one invitation that is meant for everybody
             for what, pat in BAD_NAME:
-                if re.search(pat, rel.lower()): bad.append((rel, what, ''))
+                if re.search(pat, rel.lower()) and not given: bad.append((rel, what, ''))
             for what, _, pat in names:
                 if pat.search(rel.encode()): bad.append((rel, what + ' in the file name', ''))
             data = open(p, 'rb').read()
+            if given and invitation.wrong(data): bad.append((rel, 'invitation that is not for everybody', invitation.wrong(data)))
             bad += [(rel, w, s) for w, s in look(data, names)]
             for i, b in enumerate(embedded(data) if f.lower().endswith(('.dll', '.exe')) else ()):
                 bad += [('%s (inside, no. %d)' % (rel, i), w, s) for w, s in look(b, names)]
