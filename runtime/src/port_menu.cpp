@@ -365,10 +365,15 @@ static bool edit_region(std::string& s) {
 // JOIN GAME. The search always asked the server for one kind of match, ranked or unranked, and began with ranked: a match with bots, which the game makes unranked, was never found by who did not know.
 // RANKED MATCH now has ALL as well, in the words of the row above it, and begins with it; YES and NO stay what they were, for as long as the game runs (the profile only has room for those two). With ALL the
 // request goes out without that question: ceTrace("PORTJ"), search_filters. QUICK JOIN looks for a ranked match first, as before, and when there is none, or none lets the player in, for an unranked one.
-// Update 1.28 brought a new page for its 13 languages (added_data_ps3.psarc); the others have the disc's, without the row and with a call the update's engine no longer has.
+// Where nothing is found the page says what to do. Update 1.28 brought a new page for its 13 languages (added_data_ps3.psarc); the others have the disc's, without the row and with a call the update's engine no longer has.
 static bool edit_search(std::string& s) {
-    const std::string row = "<_l name=\"options_ranked_only\"", call = "gNet:InitFilteredGameList("; const size_t at = s.find(row);
-    if (at == s.npos) { // the disc's page: how many, and whether only maps that are there, are new in the update; ranked or not is the last
+    const std::string how = "<br><br>" + T("To start one yourself, go back to WARZONE and choose CREATE GAME. Others can then join you"); int said = 0;
+    for (const char* say : { "gSearchMsg:SetValue(\"", "DisplayError( \"" }) for (size_t i = 0; (i = s.find(say, i)) != s.npos;) { i += strlen(say); const size_t e = s.find('"', i); if (e == s.npos) return false; if (e - i > 1) { s.insert(e, how); said++; } }
+    if (said < 2 || s.find("<_i name=\"itemGameEmptyList\"") == s.npos) { kz_log("port menu: the search does not say where it should that nothing was found"); return false; }
+    auto within = [&](const std::string& from, const std::string& a, const std::string& b) { const size_t i = s.find(from), e = i == s.npos ? i : s.find(" />", i), k = e == s.npos ? e : s.find(a, i); if (k >= e) return false; s.replace(k, a.size(), b); return true; };
+    const std::string row = "<_l name=\"options_ranked_only\"", call = "gNet:InitFilteredGameList("; const size_t at = s.find(row); const bool wide = at == s.npos; // one line became several: beside what a match has, or in the disc's page over the empty table
+    if (!within("<_i name=\"itemGameEmptyList\"", ",42,,42\"", wide ? ",42,800,300\"" : ",42,400,300\"") || !within("<_t name=\"textGameEmpty\"", "av=\"middle\"", "av=\"top\"") || !within("<_t name=\"textGameEmpty\"", wide ? ",,-25,\"" : ",,-10,\"", wide ? ",,740,\"" : ",,375,\"")) return false;
+    if (wide) { // the disc's page: how many, and whether only maps that are there, are new in the update; ranked or not is the last
         const std::string old = "mission_type_id, mission_only, map_id, map_only, min_players, max_players, worldwide, rank, secured)", now = "50, mission_type_id, mission_only, map_id, false, min_players, max_players, worldwide, rank, secured, true)";
         int n = 0; for (size_t i = 0; (i = s.find(call + old, i)) != s.npos; n++) { const std::string to = "ceTrace(\"PORTJ\")" + nl + call + now; s.replace(i, call.size() + old.size(), to); i += to.size(); } return n == 2;
     }
