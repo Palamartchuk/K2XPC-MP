@@ -357,7 +357,12 @@ static bool edit_package(std::vector<u8>& d, const Page& what, size_t blanks) {
 // ---- pages on the way into a match
 // The first page of all. A new player's first start went on to the brightness before anything else was seen; it stays where the options have it (GoToGammaCorrection)
 static bool edit_first(std::string& s) { return replace_once(s, "\"index.gotogammacorrection\", \"true\")", "\"index.gotogammacorrection\", \"false\")"); }
-static const Page match_pages[] = { { "(no package)", "/kin/index.jsp", "", edit_first } };
+// A new player's first WARZONE asks for a region, from the server's list. With one entry there is nothing to choose: the page takes it by itself, as a press on it does. OPTIONS, CHANGE REGION is another page
+static bool edit_region(std::string& s) {
+    return replace_once(s, "<_s name=\"regionselect\" >" + nl, "<_s name=\"regionselect\" >" + nl + "local gTaken = false" + nl)
+        && replace_once(s, "function RenderLegend()" + nl, "function OnUpdatePage()" + nl + "if not gTaken and gNet:GetUniverse():GetLocationCount() == 1 and gListTag and gListTag:GetSelectedItem() then" + nl + "gTaken = true" + nl + "OnClick()" + nl + "end" + nl + "end" + nl + "function RenderLegend()" + nl);
+}
+static const Page match_pages[] = { { "(no package)", "/kin/index.jsp", "", edit_first }, { "(no package)", "/kin/menu/online/connect/regionselect.jsp", "", edit_region } };
 
 // ---- update 1.29: its binary patches (USRDIR/patch_data_ps3/*.pspatch, tools/versions/pspatch.py). A patch rewrites one entry of
 // data_ps3.psarc and is named by the MD5 of "/DATA_PS3/<path>" in capitals. A package the port edits is patched here first, then
