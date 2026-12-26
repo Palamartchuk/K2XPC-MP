@@ -221,9 +221,8 @@ Ports are the server's: universe 10071, sign-in 10075, lobby 10078, matches 1007
   port changes two (port_menu.cpp, `search_filters`). With RANKED MATCH on ALL, a value the port adds, 12 is left out: a match with bots is unranked and was found only by who set
   NO. And 5 is always 0, as every match has it here (net.cpp, one group for all): the game asked for the group of the player's points, so that from 200 points on nobody found a match.
 - Japanese, Korean and Chinese have the disc's page for JOIN GAME, which calls `InitFilteredGameList` with nine values where 1.29 takes eleven: in Japanese it did not find a match that was there. The port adds the two.
-- **Open:** in Russian and Korean CREATE GAME ends in error 25 half a second after the match was made (seen 26 December 2026, with the program from before that day's changes too). The match has the game's
-  word for WARZONE as its name, and the server's `BinaryWriterExt.Write(string, length)` fills up to `length` letters, not bytes: with other letters than ASCII the message grows and what follows moves.
-  That is read from the code, not tried. It would concern every such name.
+- A match gets the game's word for WARZONE as its name. In Russian and Korean CREATE GAME ended in error 25 half a second after the match was made: the server filled its text fields up to so many
+  letters, not bytes, so with other letters than ASCII the message grew and what follows moved ("СЕТЕВАЯ ИГРА": 75 bytes in a field of 64). The server measures bytes since 26 December 2026.
 - For the match the game takes UDP ports from 6000 to 6999, and gives up (network error 5015) when one is in use, as with two copies on one PC. `net.cpp` then
   gives it a free one. The game does not learn the other number, so this needs a server that answers to where a packet came from, as MultiServer3 does.
 - `game/tempgame.jsp` belongs to the statistics, which the server keeps (`server/data`). On a server without that page the game offers to play without them.
@@ -256,7 +255,7 @@ This needs a server with the changes for it (`Killzone2/Friends.cs`): as it is, 
 
 ## The server
 Tried with [MultiServer3](https://github.com/GitHubProUser67/MultiServer3) (commit eec8fdc, 14 December 2026) on the same PC. As it is, it does not get
-two players into a match. It needed these changes, which are not in this repository and not published yet:
+two players into a match. It needed these changes. They are not in this repository but in the server's source, `K2XPC-MP-server-…-source.zip` on the release page:
 
 - App id 20404 (Killzone 2) in the lists of supported games, with the address of its menus. The test tickets need no change: this version is built without the
   check of PSN signatures (`DISABLE_PSN_XI5_VERIFICATION`).
