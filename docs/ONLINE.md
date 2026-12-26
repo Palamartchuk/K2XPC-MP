@@ -217,6 +217,12 @@ Ports are the server's: universe 10071, sign-in 10075, lobby 10078, matches 1007
   0x21 in its connect message, without the 8 that servers know.
 - `Sync_Profiles.jsp` is opened as a popup on entering a match, which goes on when the page closes itself.
 - The match browser filters with "field 5 greater than 0", the field on the left.
+- What JOIN GAME asks is a list of comparisons that 0x269C58 makes: 5 the player's group of ranks (MY RANK ONLY), 7 password, 9 region, 12 ranked or not. The
+  port changes one (port_menu.cpp, `search_filters`): 5 is always 0, as every match has it here (net.cpp, one group for all). The game asked for the group of the player's points, so that
+  from 200 points on nobody found a match.
+- **Open:** in Russian and Korean CREATE GAME ends in error 25 half a second after the match was made (seen 26 December 2026, with the program from before that day's changes too). The match has the game's
+  word for WARZONE as its name, and the server's `BinaryWriterExt.Write(string, length)` fills up to `length` letters, not bytes: with other letters than ASCII the message grows and what follows moves.
+  That is read from the code, not tried. It would concern every such name.
 - For the match the game takes UDP ports from 6000 to 6999, and gives up (network error 5015) when one is in use, as with two copies on one PC. `net.cpp` then
   gives it a free one. The game does not learn the other number, so this needs a server that answers to where a packet came from, as MultiServer3 does.
 - `game/tempgame.jsp` belongs to the statistics, which the server keeps (`server/data`). On a server without that page the game offers to play without them.

@@ -363,6 +363,13 @@ static bool edit_region(std::string& s) {
         && replace_once(s, "function RenderLegend()" + nl, "function OnUpdatePage()" + nl + "if not gTaken and gNet:GetUniverse():GetLocationCount() == 1 and gListTag and gListTag:GetSelectedItem() then" + nl + "gTaken = true" + nl + "OnClick()" + nl + "end" + nl + "end" + nl + "function RenderLegend()" + nl);
 }
 static const Page match_pages[] = { { "(no package)", "/kin/index.jsp", "", edit_first }, { "(no package)", "/kin/menu/online/connect/regionselect.jsp", "", edit_region } };
+// 0x269C58 makes the list of what the server has to compare: {how many, address, room}, the ninth of its arguments on the stack, then sixteen bytes each, {field, mask, comparison, value}. Field 5 is
+// MY RANK ONLY, the player's own group of ranks. Online everybody is in one, 0 (net.cpp), and every match says so, but this list asks for the group the points give: from 200 points on nobody found any match
+static PPUFunc* filters_orig;
+static void search_filters(PPUContext& ctx, u8* base) {
+    const u32 list = ld32(P((u32)ctx.r[1] + 140)); filters_orig(ctx, base); const u32 n = ld32(P(list)), at = ld32(P(list + 4)); if (n > 64) return;
+    for (u32 i = 0; i < n; i++) if (ld32(P(at + i * 16)) == 5) st32(P(at + i * 16 + 12), 0);
+}
 
 // ---- update 1.29: its binary patches (USRDIR/patch_data_ps3/*.pspatch, tools/versions/pspatch.py). A patch rewrites one entry of
 // data_ps3.psarc and is named by the MD5 of "/DATA_PS3/<path>" in capitals. A package the port edits is patched here first, then
@@ -508,6 +515,7 @@ void port_menu_init() {
     if (getenv("KZ_LUA_LIVE")) { PPUFunc*& f = kz_func_table[(0x2B9B80 - kz_text_begin) / 4]; game_time_orig = f; f = game_time; }
 #endif
     port_menu_overlay(fs_disc_root() / "PS3_GAME" / "USRDIR" / "data_ps3.psarc"); // now: the patches it takes over are hidden before the game lists them
+    if (constexpr u32 filters = 0x269C58; ld32(P(filters)) == 0xF821FEF1) { PPUFunc*& f = kz_func_table[(filters - kz_text_begin) / 4]; filters_orig = f; f = search_filters; } else kz_log("port menu: the search for matches is not where it should be");
     // Japanese with English voices is a folder Japanese_English to the engine, as on the Asian discs. The European and American ones have the same thing as Japanese.
     if (constexpr u32 folder = 0xBD95F8; !strcmp((const char*)P(folder), "Japanese_English")) *(char*)P(folder + 8) = 0; else kz_log("port menu: the name of the Japanese folder is not where it should be");
     // v1.00: the table of global script functions has {"ceTrace", function} at BF1B2C, the function being "return 0" at 3E2630
