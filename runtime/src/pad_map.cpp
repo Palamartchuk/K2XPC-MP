@@ -86,9 +86,9 @@ static void bind(PadLayout& l, int b, int button) { // what was on that button g
     bool room = was >= 0; for (int o : out) if (room && taken(l, o, was)) room = false; // those that shared the button go on sharing
     for (int o : out) { int to = -1; if (room) to = was; else for (int n = 0; n < PB_COUNT && to < 0; n++) if (n != PB_START && n != button && !taken(l, o, n)) to = n; give(l, o, to); along(o, button, to); }
 }
-static PadLayout modern(PadLayout l) { // triggers aim and fire, a stick click for melee, crouching on circle: what players know from later games. Sensitivities and sticks stay the player's
+static PadLayout modern(PadLayout l) { // triggers aim and fire, a stick click for melee, crouching on circle, using on the button that reloads: what players know from later games. Sensitivities and sticks stay the player's
     const PadLayout f = pad_first_layout(); memcpy(l.button, f.button, PAD_FN); auto put = [&](int button, std::initializer_list<int> fn) { for (int x : fn) l.button[x] = (signed char)button; };
-    put(PB_R2, { 0, 1, 43, 37 }); put(PB_L2, { 2, 15, 42, 44, 36 }); put(PB_R1, { 8 }); put(PB_L1, { 6, 14 }); put(PB_CIRCLE, { 10, 11 }); put(PB_R3, { 16, 17 }); l.aim_toggle = false; l.sprint_toggle = true; l.crouch_toggle = true; return l;
+    put(PB_R2, { 0, 1, 43, 37 }); put(PB_L2, { 2, 15, 42, 44, 36 }); put(PB_R1, { 8 }); put(PB_SQUARE, { 6, 14 }); put(PB_CIRCLE, { 10, 11 }); put(PB_R3, { 16, 17 }); l.aim_toggle = false; l.sprint_toggle = true; l.crouch_toggle = true; return l;
 }
 
 // ---- the rows
@@ -119,7 +119,7 @@ void pad_row_step(int r, int way) {
 }
 void pad_row_press(int r) {
     if (r < 0 || r > PR_COPY) return; if (pad_row_kind(r) == PK_VALUE) return pad_row_step(r, 1); std::lock_guard g(lock); if (!on || pad_row_kind(r) == PK_SLIDER) return;
-    if (r == PR_LOAD) { if (preset == MODERN) mine = modern(mine); else if (full[preset]) mine = kept[preset]; else return; kz_log("controller: preset %d loaded", preset + 1); done(r); return; }
+    if (r == PR_LOAD) { if (preset == MODERN) { mine = modern(mine); share = true; /* using, reloading and picking up are one button there */ } else if (full[preset]) mine = kept[preset]; else return; kz_log("controller: preset %d loaded", preset + 1); done(r); return; }
     if (r == PR_SAVE) { if (preset == MODERN) return; if (full[preset] && ask_row != r) { ask_row = r; said_row = -1; changed = true; return; } kept[preset] = mine; full[preset] = true; kz_log("controller: preset %d saved", preset + 1); done(r); return; }
     if (r == PR_COPY) { copy_game(); kz_log("controller: the game's controls copied"); done(-1); return; }
     said_row = ask_row = -1; armed = false; wait_since = ms(); waiting = r; changed = true;

@@ -6,6 +6,7 @@
 #include "hle.h"
 #include "pad.h"
 #include "pad_map.h"
+#include "pad_share.h"
 #include "stick_curve.h"
 #include "port_settings.h"
 #include "trophy.h"
@@ -122,7 +123,7 @@ static bool mem_ok(u32 a) { return a >= 0x10000 && a < 0xE0000000 && !(a & 3); }
 static float ldf(u32 a) { u32 v = ld32(P(a)); float f; memcpy(&f, &v, 4); return f; }
 static void stf(u32 a, float f) { u32 v; memcpy(&v, &f, 4); st32(P(a), v); }
 static bool game_listens() { u32 top = ld32(P(MODES + 0x234)) - 4 + ld32(P(MODES + 0x230)) * 4; return mem_ok(top) && ld32(P(top)) == ld32(P(GAME)); } // the engine's own test: is the game, and not a menu, on top
-struct Joy { bool was_on = false, crouch_key = false; int want = -1, tries = 0; u64 again = 0; u64 push = 0; u32 at = 0; u64 used = 0; u32 st[A_COUNT]{}, fn[FN]{}, seen[KEY_COUNT]{}; s64 round = 0, side = 0; u64 wheel_since = 0; int wheel = 0; bool pad_low = false; u32 pad_crouch = 0; /* CUSTOM CONTROLS, CROUCH: TOGGLE */ double mx = 0, my = 0, dx = 0, dy = 0, spin = 0; };
+struct Joy { bool was_on = false, crouch_key = false; int want = -1, tries = 0; u64 again = 0; u64 push = 0; u32 at = 0; u64 used = 0; u32 st[A_COUNT]{}, fn[FN]{}, seen[KEY_COUNT]{}; s64 round = 0, side = 0; u64 wheel_since = 0; int wheel = 0; bool pad_low = false; u32 pad_crouch = 0; /* CUSTOM CONTROLS, CROUCH: TOGGLE */ PadShare share; u64 asked = 0; double mx = 0, my = 0, dx = 0, dy = 0, spin = 0; };
 static u32 wheel_seen[2]; static Joy joys[4]; static std::atomic<u64> last_tick;
 static Joy* joy(u32 at) { for (auto& j : joys) if (j.at == at) return &j; return nullptr; }
 static u32 step(u32 was, bool down) { // as in sub_80578
@@ -150,12 +151,16 @@ bool pad_game_layout(PadLayout& l) {
     l.swap = profile_swap(pr); l.invert_y = P(pr + 0x5A)[0] != 0; l.invert_x = P(pr + 0x5B)[0] != 0; l.aim_toggle = P(pr + 0x60)[0] == 0; l.sprint_toggle = true; l.crouch_toggle = false; // the engine's stick button starts and ends sprinting; crouching is held
     l.look = l.aim = per_cent(x); l.vertical = std::clamp((int)std::lround(100. * per_cent(y) / per_cent(x)), 25, 200); l.vehicle = 100; return true;
 }
-static u32 pad_state(u32 at, u32 f) { if (f == 10 || f == 11) if (pad_crouch_toggle()) if (Joy* j = joy(at)) return j->pad_crouch; const int b = pad_button((int)f); return b < 0 ? 0 : ld32(P(at + b * 4)); }
+static u64 foot_ms; // when the player was last on foot
+static u32 soldier; // the controller of the player on foot, if it was at work since the last tick: +628 what can be used now, +640 the weapon that can be picked up, both 16 behind the thing itself; +665 it was picked up while the button is held
+static u32 pad_state(u32 at, u32 f) { Joy* const j = joy(at); if ((f == 10 || f == 11) && j && (pad_crouch_toggle() || j->share.duck)) return j->pad_crouch; if (j && j->share.own[f]) return j->share.val[f]; const int b = pad_button((int)f); return b < 0 ? 0 : ld32(P(at + b * 4)); }
 static bool pad_pressed(u32 at, u32 f) { return pad_custom() && !kbm_active() && pad_state(at, f) == 3; }
 static void pad_tick(Joy* j, u32 at, bool listens) { // after the engine has read the controller
-    if (!pad_custom()) { j->pad_low = false; j->pad_crouch = 0; return; }
+    const u32 who = soldier; const u64 asked = j->asked; soldier = 0; j->asked = 0; if (!pad_custom()) { j->pad_low = false; j->pad_crouch = 0; j->share.clear(); return; }
+    if (!listens || kbm_active()) j->share.clear(); else { u32 raw[16]; signed char button[FN]; for (int b = 0; b < 16; b++) raw[b] = ld32(P(at + b * 4)); for (int f = 0; f < FN; f++) button[f] = (signed char)pad_button(f); const bool foot = mem_ok(who); if (foot) foot_ms = now_ms();
+        j->share.tick({ raw, button, asked, foot, foot && ld32(P(who + 628)), foot && ld32(P(who + 640)), foot && P(who + 665)[0], pad_crouch_toggle(), pad_sprint_toggle(), now_ms() }); }
     if (listens && pad_swap() != profile_swap(pad_profile())) for (u32 a : { at + 0x64, at + 0x68 }) { const u32 v = ld32(P(a)); st32(P(a), ld32(P(a + 8))); st32(P(a + 8), v); } // the engine's functions for walking and looking read them by the profile's axes
-    if (!pad_crouch_toggle() || kbm_active()) j->pad_low = false; else if (listens) { const int b = pad_button(10); if (b >= 0 && ld32(P(at + b * 4)) == 3) j->pad_low = !j->pad_low; if (pad_state(at, 4) == 3 || pad_state(at, 5) == 3) j->pad_low = false; } // sprinting or jumping stands up
+    if (!(pad_crouch_toggle() || j->share.duck) || kbm_active()) j->pad_low = false; else if (listens) { if (j->share.crouch_press) j->pad_low = !j->pad_low; if (j->share.stand) j->pad_low = false; if (pad_state(at, 4) == 3 || pad_state(at, 5) == 3) j->pad_low = false; } // sprinting or jumping stands up
     j->pad_crouch = step(j->pad_crouch & 3, j->pad_low && listens);
 }
 
@@ -197,12 +202,12 @@ static void ask_check(PPUContext& ctx, u8* base, u32 which, PPUFunc* engine, u32
 #else
 #define ask_check(...) (void)0
 #endif
-#define ASK(a, test, mine) HOOK(a) { const u32 at = (u32)ctx.r[3], f = (u32)ctx.r[4]; if (f == 12) skip_asked_ms = GetTickCount64(); else if (f == 0) fire_asked_ms = GetTickCount64(); if (f < FN && pad_custom()) { [[maybe_unused]] const u32 p = pad_state(at, f); mine; ask_check(ctx, base, 0x##a, orig_##a, f, at); } else orig_##a(ctx, base); if (Joy* j = f < FN ? joy(at) : nullptr) { const u32 s = j->fn[f]; test; } }
+#define ASK(a, test, mine) HOOK(a) { const u32 at = (u32)ctx.r[3], f = (u32)ctx.r[4]; if (f == 12) skip_asked_ms = GetTickCount64(); else if (f == 0) fire_asked_ms = GetTickCount64(); if (f < FN && pad_custom()) { if (Joy* j = joy(at)) j->asked |= 1ull << f; [[maybe_unused]] const u32 p = pad_state(at, f); mine; ask_check(ctx, base, 0x##a, orig_##a, f, at); } else orig_##a(ctx, base); if (Joy* j = f < FN ? joy(at) : nullptr) { const u32 s = j->fn[f]; test; } }
 ASK(00082248, if (s & 1) ctx.r[3] = 1, ctx.r[3] = p & 1)
 ASK(00082290, if (s == 3) ctx.r[3] = 1, ctx.r[3] = p == 3)
 ASK(000822F0, if (s == 2) ctx.r[3] = 1, ctx.r[3] = p == 2)
-ASK(00082350, if (s & 1) ctx.r[3] = 255, const int b = pad_button((int)f); ctx.r[3] = b < 0 ? 0 : P(at + 0x40 + b)[0])
-ASK(00082418, j->fn[f] = (s | 4) & ~3u, if (const int b = pad_button((int)f); b >= 0) st32(P(at + b * 4), (ld32(P(at + b * 4)) | 4) & ~3u))
+ASK(00082350, if (s & 1) ctx.r[3] = 255, const int b = pad_button((int)f); Joy* const k = joy(at); ctx.r[3] = b < 0 || (k && k->share.own[f] && !(k->share.val[f] & 1)) ? 0 : P(at + 0x40 + b)[0])
+ASK(00082418, j->fn[f] = (s | 4) & ~3u, if (const int b = pad_button((int)f); b >= 0) { st32(P(at + b * 4), (ld32(P(at + b * 4)) | 4) & ~3u); if (Joy* const k = joy(at)) for (int g = 0; g < FN; g++) if (pad_button(g) == b) k->share.val[g] = 0; })
 
 HOOK(00081D00) { // movement: (joystick, float* right, float* forward, curve). Keys give the full value at once.
     const u32 at = (u32)ctx.r[3], px = (u32)ctx.r[4], py = (u32)ctx.r[5]; orig_00081D00(ctx, base); Joy* j = joy(at); if (!j) return;
@@ -341,6 +346,7 @@ static void aim_steady(PPUContext& ctx, u8* base, u32 weapon, u32 self) { // cal
 }
 static void aim_steady_end() { for (auto& e : steadied) { if (e.at) for (int i = 0; i < 5; i++) st32(P(e.at + steady_at[i]), e.was[i]); e.at = 0; } }
 HOOK(00173E80) { // the soldier. +30C smooths the stick and bends it towards targets; a mouse needs neither.
+    soldier = (u32)ctx.r[3];
     const u32 self = (u32)ctx.r[3], who = ld32(P(self + 0x10)); const bool direct = port_settings().direct_input, mouse = kbm_active() || direct; /* the counts steer, without the stick's smoothing: always for the mouse, for the controller when direct (stick_main) */ const u32 help = ld32(P(self + 0x30C)); if (mouse) st32(P(self + 0x30C), 0);
     if (give_item.exchange(0)) { PPU_FUNC(sub_00143630); static const u32 at = svc_alloc(64, 16); snprintf((char*)P(at), 64, "%s", give_name.c_str()); kz_log("test: giving %s", give_name.c_str()); PPUContext c = ctx; c.r[1] -= 0x200; c.r[3] = who; c.r[4] = at; c.f[1].d = 200; sub_00143630(c, base); }
     if (who != player_body) { crouch_latched = false; for (auto& j : joys) j.pad_low = false; } // another life or level
@@ -447,6 +453,7 @@ HOOK(00101CC0) { // a mounted gun: the same help at +104
     const u32 self = (u32)ctx.r[3]; const bool mouse = kbm_active(); const u32 help = ld32(P(self + 0x104)); if (mouse) st32(P(self + 0x104), 0); { const NoRise rise(help); orig_00101CC0(ctx, base); } if (mouse && !ld32(P(self + 0x104))) st32(P(self + 0x104), help);
 }
 HOOK(00174DD8) {
+    soldier = (u32)ctx.r[3];
     const u32 self = (u32)ctx.r[3];
     if (Joy* j = player_joy()) {
         if (!toggle_sprint && j->st[A_SPRINT] == 2) P(self + 0x402)[0] = 0; // +402: sprinting, which the stick button toggles. A key is held.
@@ -467,6 +474,7 @@ static void wheel_zoom(PPUContext& ctx, u8* base, u32 self) {
     if (static const bool log = getenv("KZ_KBM_LOG") != nullptr; log && (way || want)) kz_log("zoom: %d of %d, wanted %d", now, count, want);
 }
 HOOK(00176040) { // profile +60: zoom while held, else the button toggles it
+    soldier = (u32)ctx.r[3];
     wheel_zoom(ctx, base, (u32)ctx.r[3]);
     const u32 pr = ld32(P(MODES + 0x240)); if (!mem_ok(pr) || (!kbm_active() && !pad_custom())) { orig_00176040(ctx, base); return; } u8 was = P(pr + 0x60)[0]; P(pr + 0x60)[0] = kbm_active() ? !toggle_aim : !pad_aim_toggle(); orig_00176040(ctx, base); P(pr + 0x60)[0] = was;
 }
@@ -770,9 +778,10 @@ PPU_FUNC(sub_00517D18); PPU_FUNC(sub_00517398); PPU_FUNC(sub_00064768);
 // The words of a hint with pictures in it, before they are laid out: (.., {+10 text}). Text: {-, references, -1, length, room, 16-bit characters}, kept by the game; ours is only looked at during the call
 HOOK(000C49B0) {
     const u32 at = (u32)ctx.r[4] + 0x10, old = mem_ok(at) ? ld32(P(at)) : 0; const int mode = prompt_mode();
-    if (mode && mem_ok(old)) if (const u32 n = ld32(P(old + 8)); n > 7 && n < 1000) {
+    const bool duck = pad_custom() && !kbm_active() && pad_button(10) >= 0 && pad_button(10) == pad_button(6) && now_ms() - foot_ms > 100; // at a mounted gun "Hold (button) to take cover" would get the player off it (pad_share.h)
+    if ((mode || duck) && mem_ok(old)) if (const u32 n = ld32(P(old + 8)); n > 7 && n < 1000) {
         std::wstring t; for (u32 i = 0; i < n; i++) { const u8* c = P(old + 0x10 + i * 2); t += (wchar_t)(c[0] << 8 | c[1]); }
-        const char* now = hint_for(t, mode == 1, zoom_wheel());
+        const char* now = mode ? hint_for(t, mode == 1, zoom_wheel()) : nullptr; if (duck && t.find(L"id=Cover]") != t.npos) now = "Press {C} to take cover, hold it to leave the gun";
         if (static const char* const test = getenv("KZ_HINT_TEST"); test && t.find(L"[ICON ") != t.npos) now = test;      // tests: every hint with a picture says this text of port_text.cpp
         if (static const bool log = getenv("KZ_HINT_LOG") != nullptr; log && (now || t.find(L"[ICON ") != t.npos)) if (static std::set<std::wstring> said; said.insert(t).second) kz_log("hint: %s%s%s", text_utf8(t).c_str(), now ? " -> " : "", now ? tr(now) : "");
         if (now) {

@@ -104,7 +104,7 @@ void input_soon() { // the main thread, before a camera reads the input: once pe
         if (period > 0 && works >= 10 && now - last_release < 4 * period) {
             double w[30]; const u32 m = std::min<u32>(works, 30); std::copy(work, work + m, w); std::sort(w, w + m); const double need = w[m * 95 / 100] + margin;
             double blank = last_release + period; while (blank < now) blank += period; // the next blank that lets a frame go
-            if (blank - need > now + .2 && blank - need - now < period * .8) until = blank - need;
+            if (blank - need > now + .2) until = blank - need; // however long: with a limit on the wait (it was .8 of a frame) single frames of a fast computer did not wait at all, and showed the view a frame too old (issue 123)
         } }
     if (until > 0) { const double d = until - qpc_ms(); timeline("input wait", (u32)(d * 1000)); thread_local const HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
         if (timer && d > .8) { LARGE_INTEGER due; due.QuadPart = -(LONGLONG)((d - .5) * 10000); if (SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(timer, 50); }

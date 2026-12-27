@@ -1,6 +1,55 @@
 # Status (2026-12-14)
 
-## Skirmish: weapons and badges of the match, 26 December 2026 (in the files of 1.1.1, installed on the user's PC, NOT released)
+## AppImage 1.1.2, 27 December 2026 (on the user's Deck, NOT released)
+
+- Everything of 26 December's night plus the airlock fix of issue 127; `runtime/res/k2xpc.rc` says 1.1.2 since this build. sha256 e7ac46ae, build/release/1.1.2. The one before: build/snapshots/K2XPC-deck-before-1.1.2.AppImage (83d8a809). Draft of the notes: build/release/notes-1.1.2.md.
+- **Tested on the Deck**, a home of its own: mission 1 section 3 and Tharsis Refinery: Central Observatory at the 30 fps limit, 30.0 fps, no error, clean end; packed in a hidden gamescope the same as the one before (30.0 fps once loaded). The airlock itself, the crash fix and the shared buttons were not played there.
+- **Windows zip and source zip** made the same day, build/release/1.1.2. The K2XPC.exe installed on the user's PC has the same fixes and still calls itself 1.1.1.
+
+## Issue 127, Tharsis Refinery, the lift button and the airlock, 26 December 2026 (fixed and installed on the PC and the Deck 27 December, NOT released)
+
+- The place is real: mission 6 section 6, S06_Interogation. The player presses E_BUT_S01_LIFTUP upstairs, Natko opens E_S07_Door02, and state 67350 goes on only when Rico, Natko and the player are in trigger T_Airlock at the same moment. No time limit and no rescue in the script.
+- Seen in hidden test games (fight steps moved on by script, god mode, button pressed by script): with Helghast left alive Rico stayed below for minutes; he left when they were killed. With all dead he needs 35 to 45 s to come up; 6 of 7 such games went on (60 and 120 fps).
+- **One of them got stuck** (120 fps, all enemies dead): Natko stood in area AirlockHold but just outside T_Airlock for about two minutes, until the test ended. There the player had been put into the airlock by script; the five times the player walked in, it went on. Whether a PS3 does this too is not known. Not reproduced: Rico himself stopping there with no enemies left.
+- **Fix** (`runtime/src/spawn_guard.cpp`): in states 67350 and 67359, with the player inside, whoever of the two stands in AirlockHold but outside T_Airlock for four seconds gets the script's own kind of order to walk to MM_AIRLOCK (again every six seconds). The game's check is untouched, nothing goes into a save. K2XPC.exe only, no rebuild of the game code. Log line: "script: Natko stands in the doorway of the airlock and is sent inside".
+- **Checked** in hidden games: Natko stopped in the doorway by script, without the fix (KZ_NO_AIRLOCK=1, test program only) stuck until the end, with it through after four seconds, and the level went on (outer door open, both moving). Rico's half with the two names swapped. Two runs in which nobody stopped: no order given. Mission 1 section 1 with the test program and the installed one. Suites pad, text, services, spurs, unpack 0 wrong; rsx, ppu not run (nothing of theirs changed).
+- It does not fetch a Rico who is still fighting below; that is the script's behaviour.
+- Before it: build/snapshots/before-airlock.
+- Tools: tools/bench/lift.py, liftwalk.py.
+
+## AppImage of 26 December 2026, night (on the user's Deck, NOT released)
+
+- Has the Tharsis Refinery crash fix, the shared buttons with the new MODERN, and the camera hitch fix. sha256 83d8a809, build/release/latest-unreleased; still calls itself 1.1.1. The one before: build/snapshots/K2XPC-deck-before-26dec-night.AppImage.
+- **Tested on the Deck** in a home of its own: first mission, section 3, 30 fps limit, steady turn: 30.0 fps, change from frame to frame 4.4 %, one frame missed at a fixed moment of the level, the same in the old one. The waits there are 19 ms (longest 24.7), under the old limit of 26.7, so the hitch of issue 123 did not show in either. Menu in a hidden gamescope. The crash fix and the shared buttons were not played there.
+
+## Camera hitches at 30 fps, issue 123, 26 December 2026 (installed on the PC and the Deck, NOT released)
+
+- **Cause, ours**: `input_soon` (gcm.cpp, INPUT DELAY REDUCED) waited only if the wait was under 80 % of a frame. At 30 fps on a fast computer the right wait is about 27 ms and the limit was 26.7, so single frames did not wait: they showed the view 27 ms too old, then the next made up for it (20 % of the turn, then 180 %). Frames themselves came evenly, so no frame counter shows it. Not tied to Linux.
+- **The reporter's video** (30 fps, measured frame by frame in the browser): 47 pixels a frame, single frames of 9 to 13, about a dozen in 6 s of turning. The same 20 %.
+- **Fix**: no limit on the wait. Steady turning, change from frame to frame, before -> after: 30 fps slow 6.1 -> 0.3 %, fast 15.5 -> 3.1 % (what is left is the stick's rise at the start), hitches 10 -> 0; 60 fps slow 1.5 -> 0.9 %; after it 45 fps 1.5 %, 120 fps 3.0 %, 30 fps at 2160p 0.3 %.
+- **Not covered**: 30 or 60 on a screen whose refresh they do not divide (160 Hz: 5, 5, 6 refreshes a frame) stays a little uneven unless the screen's refresh is variable; MONITOR or half of it is even. On Linux run on the Deck only (above), where the fault did not show; a real screen and controller not judged by a person.
+- Before it: build/snapshots/before-even-wait.
+
+## Buttons with several actions, 26 December 2026 (installed on the PC, NOT released, not on the Deck)
+
+- **Reported by the user**: with USE and CROUCH on one button a press did both; at a mounted gun taking cover got the player off it. Found on the way, also in 1.1.1: MODERN has USE on L1, so gripping a valve with L1 let go of it.
+- **Rules** (`runtime/src/pad_share.h`; INPUT.md, CUSTOM CONTROLS): a prompt on the screen makes the press USE and nothing else; at a mounted gun a press ducks or stands up at once, 0.45 s of holding gets off; on valves and charges circle lets go when USE is on a grip. K2XPC.exe only, no new setting. One new hint in 16 languages.
+- **Checked in play**, test controller: the valve of mission 1 with USE on L1 and with USE + CROUCH on circle; the machine gun of its overlook at 60 fps (CROUCH: TOGGLE) and 120 (HOLD); crouching with no prompt; the hint in English, German and Italian. The game's own layout with CUSTOM CONTROLS on: about 31000 answers each at the valve and at the gun, 0 different from the engine's.
+- Suites: pad (new: `test_share.cpp`, 1.29 million checks) and text, 0 failed. **Not played**: charges, tank, exoskeleton, the anti-air gun (rules tested outside the game only); a real controller.
+- Before it: build/snapshots/before-shared-buttons.
+- **MODERN, later that evening (user's wish)**: USE from L1 to square, and loading MODERN sets ACTIONS PER BUTTON to SEVERAL. Two faults of the rules came out and were fixed before it was installed: square had to be held to let go of a valve, and letting go after picking a weapon up used what was near as well. Checked in play: valve, machine gun, picking a rifle up beside the gun at 60 and 120 fps. A player who loaded MODERN before keeps the old buttons until LOAD PRESET is pressed again. Before it: build/snapshots/before-modern-square.
+
+## Crash in Tharsis Refinery after the cart ride, 26 December 2026 (installed on the PC, NOT released, not on the Deck)
+
+- **Seen**: "FATAL on thread .. (main): guest write of unmapped address 00000000" on the way from the cart ride to the track room, every time from the user's checkpoint. The line before it: engine assertion "Could not find marker or area named MS_HGH_Stairs_ReSpawn_02". The engine writes to address 0 on purpose there.
+- **Cause**: the level's own script. State 76036 (S04_Processing) makes two endless enemy spawners for the stairs; seen on the ride and back past the same place it is entered twice and makes them again. The script knows the newer pair only and switches only that off. The older pair stays on, is saved with the checkpoint, and wants to replace its enemies once the refinery with their markers is unloaded. Not LOD, shadows or frame rate: the same at 60 fps with default settings. Whether a PS3 does it too cannot be tested here; nor was it tested whether the port enters that state twice more often than a PS3.
+- **Fix**: `runtime/src/spawn_guard.cpp`. The timer of a spawner whose marker is not loaded says "not yet". No change to script or save, so checkpoints that already hold the older pair work again. K2XPC.exe only, no rebuild of the game code. Log line: "script: a spawner waits, its place .. is not loaded".
+- **Checked**: the walk that crashed, at 60 fps with default settings and at 120 fps with LOD 300, shadows 4096, MSAA 4, HDR: no crash; at 60 fps on to Cross-Facility Shipping, where it saves; that new checkpoint loads (it holds the older pair too). Ordinary spawners: five killed at the stairs, five came back. Missions 1 and 5 one section each without a message. Suites pad, text, services, spurs, unpack 0 failed. rsx, ppu not run (nothing of theirs changed).
+- Release programs on that new checkpoint: the one before ends with the very line of the report (k2xpc_game.dll+1169905) as it starts, the installed one plays on.
+- Not walked: the rest of the level after Cross-Facility Shipping.
+- Before it: build/snapshots/before-spawn-guard/K2XPC.exe.
+
+## Skirmish: weapons and badges of the match, 26 December 2026 (released in 1.1.1 the same day)
 
 - GitHub issue 114: turning weapons or badge combinations off did nothing, and badges could not be taken out. Cause and fix in PC_SETTINGS.md (SKIRMISH). K2XPC.exe only, no rebuild of the game code. New texts in 16 languages.
 - **Checked in play**, logs and pictures: all weapons off (16 bots and the player with the pistol only), only the shotgun, only the scout (16 of 16 bots), medic and scout, no badge at all, combinations off, a choice the match takes out (page and spawn), nothing changed (as before), bots coming back after dying, mission 1. The page in German, Polish, Russian and Japanese; text suite 230 cases.
