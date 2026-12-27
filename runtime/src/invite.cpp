@@ -56,6 +56,15 @@ std::string invite_text(const Invitation& i, std::string& text) {
 }
 std::string invite_read(const fs::path& file, Invitation& i) { i = {}; std::string s; if (slurp(file, s, 16384) != Got::yes) return "The invitation " + file_text(file) + " cannot be opened, or is not one."; return invite_parse(s, i); }
 std::string invite_write(const fs::path& file, const Invitation& i) { std::string s; if (std::string w = invite_text(i, s); !w.empty()) return w; return replace(file, s) ? "" : "The invitation " + file_text(file) + " cannot be saved there."; }
+static bool tunnel_word(const std::string& t) { // as in a server entry: 64 hex digits, and ":port" when it is not the usual one
+    if (t.size() < 64 || t.find_first_not_of("0123456789abcdef") < 64) return false; if (t.size() == 64) return true; const std::string p = t.substr(65); return t[64] == ':' && !p.empty() && p.size() <= 5 && p[0] != '0' && p.find_first_not_of("0123456789") == p.npos && std::stoi(p) <= 65535; }
+bool invite_link_find(std::string_view text, InviteLink& l) {
+    l = {}; constexpr std::string_view mark = "#join="; for (size_t at = 0; (at = text.find(mark, at)) != text.npos;) {
+        at += mark.size(); const size_t end = text.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-:/", at); std::string t(text.substr(at, end == text.npos ? end : end - at)); while (!t.empty() && (t.back() == '.' || t.back() == '/' || t.back() == ':')) t.pop_back(); // the end of a sentence
+        const size_t a = t.find('/'), b = a == t.npos ? a : t.find('/', a + 1); if (a == t.npos) continue; InviteLink r{ t.substr(0, a), t.substr(a + 1, b == t.npos ? b : b - a - 1), b == t.npos ? "" : t.substr(b + 1) };
+        if (r.address.size() <= 253 && net_server_problem(r.address).empty() && tunnel_word(r.tunnel) && (r.code.empty() ? b == t.npos : code_valid(r.code))) { l = r; return true; } } return false;
+}
+std::string invite_link(const ServerEntry& e, const std::string& code) { const InviteLink want{ e.address, e.tunnel, code }; InviteLink l; const std::string s = kJoinPage + e.address + "/" + e.tunnel + (code.empty() ? "" : "/" + code); return invite_link_find(s, l) && l == want ? s : std::string(); }
 std::string invite_accept(const Invitation& i, const fs::path& settings, NetSettings& s) {
     if (i.version != 1) return "This invitation is for a server's list of players, not for the settings."; std::string der; if (const std::string w = problem(i, der); !w.empty()) return "This invitation cannot be used: " + w + "."; if (s.unread) return "The online settings cannot be opened: another program uses them. Try again in a moment.";
     NetSettings n; n.log = s.log; n.region = s.region; n.name = i.player; n.server_name = i.server_name; n.player_key = i.key; n.ca_file = settings.parent_path() / "online_root.der"; n.ca = i.root; if (!net_ip(i.server, n.server)) n.host = i.server;

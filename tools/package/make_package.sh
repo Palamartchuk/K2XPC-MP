@@ -58,6 +58,7 @@ In the launcher: ONLINE, HOST ON THIS PC, WHO CAN JOIN. As long as it says "only
      "what is my IP" page shows, your provider shares one address among many customers, and nobody can reach you from outside.
      A rented server helps then.
    Providers change addresses. A name from a dynamic DNS service avoids new invitations.
+   Then INVITE, MAKE THE LINK: it is copied, paste it into a message to your friends.
 
 2. Windows
    Windows may ask whether SVO.exe may use the network. Nobody else gets in without a yes. Read the part about the firewall below first.
@@ -168,8 +169,8 @@ K2XPC Skip Launcher.exe starts the game straight away, without the launcher, onc
 missing it opens the launcher instead. Keep it in this folder; a shortcut to it can go anywhere.
 
 Online: this is K2XPC-MP, K2XPC with online play. When K2XPC.exe shows you a server, press PLAY, choose your name, and take WARZONE in the game
-(ZONA DE GUERRA in Portuguese). It does so when this package came with a server, or when a friend sent you an invitation (.k2invite) and you
-put it into the folder "invitations" beside K2XPC.exe before you joined any server. At any time you can also drop the file on K2XPC-MP's window.
+(ZONA DE GUERRA in Portuguese). It shows the public server, if there is one (it asks GitHub), or the one a friend sent you a link to: copy the link,
+then open K2XPC-MP or press Ctrl+V in its window. An invitation can also be a file (.k2invite): drop it on the window.
 Without a server only WARZONE is missing. ONLINE in the launcher has the rest: your servers, friends, and HOST ON THIS PC, which runs a server
 here if this package has it. To host for other people, read HOSTING.txt, which is there when the server is.
 ENTER or a click skips the opening film. JOIN FRIEND puts you in your friend's squad and team: to play against each other, leave the squad on

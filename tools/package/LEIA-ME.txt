@@ -20,8 +20,8 @@ As páginas ONLINE ficam em português se o seu Windows estiver em português. A
 JOGAR ONLINE
   1. Abra K2XPC.exe. Se ele mostrar um servidor, aperte JOGAR (PLAY) e escolha seu nome. O nome é pedido só uma vez.
   2. No jogo, escolha ZONA DE GUERRA (WARZONE).
-  Se não aparecer nenhum servidor, peça a um amigo o arquivo de convite dele (.k2invite) e arraste para a janela do K2XPC.
-  Se você ainda não entrou em nenhum servidor, também pode pôr o arquivo na pasta "invitations", ao lado do K2XPC.exe, antes de abrir.
+  Se não aparecer nenhum servidor, peça a um amigo o link do servidor dele. Copie o link e abra o K2XPC, ou aperte Ctrl+V na janela.
+  O convite também pode ser um arquivo (.k2invite): arraste para a janela.
   Sem servidor só falta a ZONA DE GUERRA: o resto do jogo funciona.
   Para pular o vídeo de abertura: ENTER ou um clique.
   Um jogador cria a partida (CREATE GAME) e os outros entram (JOIN GAME). Todos marcam que estão prontos.
@@ -29,7 +29,7 @@ JOGAR ONLINE
 HOSPEDAR
   1. Aperte ONLINE, HOSPEDAR NESTE PC (HOST ON THIS PC), HOSPEDAR AQUI (HOST HERE).
   2. Em QUEM PODE ENTRAR (WHO CAN JOIN), escolha QUEM EU CONVIDAR (PLAYERS I INVITE).
-  3. Aperte CONVIDAR (INVITE), CRIAR O ARQUIVO (MAKE THE FILE), COPIAR ARQUIVO (COPY FILE) e cole em uma mensagem particular.
+  3. Aperte CONVIDAR (INVITE), CRIAR O LINK (MAKE THE LINK). Ele já fica copiado: cole em uma mensagem particular.
   4. Aperte JOGAR (PLAY). O servidor liga com o jogo e desliga quando o último jogo fecha.
   Para os outros chegarem até você, leia HOSTING.txt antes: ele fala do firewall do Windows e do roteador. O K2XPC não mexe neles.
   Para tirar alguém: HOSPEDAR NESTE PC, JOGADORES (PLAYERS), REMOVER ou BANIR.

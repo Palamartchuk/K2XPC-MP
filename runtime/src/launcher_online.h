@@ -36,6 +36,8 @@ const wchar_t* back_word();                        // what they do
 bool steer(int dx, int dy);                        // arrows, first offered here: a list or the drawn keyboard; false: they are for the buttons
 bool click(float x, float y, bool down);           // the same for the mouse
 void drop(const std::filesystem::path& file);      // a file dropped on the window
+bool paste();                                      // Ctrl+V; false: what was copied is no link, and a text is being typed
+void focus();                                      // the window came to the front: a link may have been copied meanwhile
 void follow();                                     // every tick
 std::wstring key_of_page();                        // everything these pages show that can change
 void texts(const Row& row, const Say& say, const entry::Cell& cell, float& y);

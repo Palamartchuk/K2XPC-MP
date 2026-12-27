@@ -7,8 +7,9 @@ You need your own copy of Killzone 2 with updates 1.28 and 1.29, set up as in th
 Online play is off until you have a server. The first time K2XPC asks for your name, which the other players see.
 
 ## Joining a server
-If your K2XPC-MP came with a server, there is nothing to look for. Otherwise you need an invitation, a `.k2invite` file: a friend sends you one, or somebody with an open server posts it.
-Put it into the folder `invitations` beside K2XPC.exe before the first start, or drop it on the launcher at any time (ONLINE, OPEN INVITATION finds it too).
+Without a server on your list, K2XPC-MP asks GitHub at the start whether there is a public one ([online/server.txt](../online/server.txt); none yet) and shows it to you.
+Otherwise you need a link, which a friend sends you or somebody with an open server posts. Copy it and open K2XPC-MP, or press Ctrl+V in its window (ONLINE, OPEN INVITATION does the same).
+An invitation can also be a file (`.k2invite`): drop it on the window.
 
 1. The launcher shows whose server it is. Press PLAY.
 2. Take the name it suggests, or type your own.
@@ -26,13 +27,13 @@ Only in a K2XPC-MP that was packed with a server (see "Building it").
 
 1. Press ONLINE, HOST ON THIS PC, HOST HERE. Nothing runs before you choose this.
 2. WHO CAN JOIN: ONLY THIS PC (as it starts), PLAYERS I INVITE, or ANYBODY. For the last two it asks for the address the others use.
-3. INVITE: choose for how many players and days, MAKE THE FILE, then COPY FILE and paste it into a private message.
-   On a server open to everybody one file does for all.
+3. INVITE: choose for how many players and days, then MAKE THE LINK. It is copied: paste it into a private message. COPY FILE has the same as a file.
+   On a server open to everybody one link does for all.
 4. Press PLAY. K2XPC starts the server, then the game, and stops the server when the last game closes.
 
 PLAYERS removes or bans somebody, also while you play: open K2XPC again for it. A removed player can come back with a new invitation, a banned one cannot.
 
-For others to reach you, Windows and your router have to let port 10443 (TCP and UDP) through to this PC. See HOSTING.txt in the package. K2XPC changes neither.
+For others to reach you, Windows and your router have to let port 10443 (TCP and UDP) through to this PC. [HOSTING.md](HOSTING.md) says how, and has the server for Linux. K2XPC changes neither.
 The connection is encrypted. Whoever runs the server still sees everything: the players' internet addresses, their names, what they do, and the passwords of matches.
 
 **Second player on this PC:** press ONLINE, MORE, SECOND PLAYER, then BACK and PLAY. The second game opens in a window, with its own name, settings and saves.
@@ -86,7 +87,7 @@ To add the server for this PC, which is optional (it is a separate program under
    Give out both, side by side.
 3. Unpack the first one and give its folder to the package: `SERVER=folder tools/package/make_package.sh`.
 
-`INVITATION=file.k2invite tools/package/make_package.sh` gives the package an open server that every new player is offered at the first start. There is none by default.
+`INVITATION=file.k2invite tools/package/make_package.sh` gives the package an open server that every new player is offered at the first start, without asking GitHub for one. There is none by default.
 
 The scripts stop on private keys, logs, databases, addresses other than 127.0.0.1, libraries without a licence text, and names or folders of your PC.
 `tools/package/package_check.py FOLDER` runs the same check on any folder, `tests/package/test_release.py` tests the checks.

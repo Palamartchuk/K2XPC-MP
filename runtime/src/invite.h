@@ -28,6 +28,12 @@ std::string invite_parse(std::string_view text, Invitation& i);                 
 std::string invite_text(const Invitation& i, std::string& text);                          // the other way; checks the same
 std::string invite_read(const std::filesystem::path& file, Invitation& i);
 std::string invite_write(const std::filesystem::path& file, const Invitation& i);         // replaces the file
+// The same as one line for a chat: <page>#join=<address>/<tunnel key>[/<code>]. The page explains how to play; what stands behind # is not sent to it. The rest of the entry (name, certificate) the
+// server says itself, through the tunnel that opens only to the one with this key (server_look, tunnel_route). Without a code: a server open to everybody
+constexpr const char* kJoinPage = "https://github.com/Palamartchuk/K2XPC-MP#join=";
+struct InviteLink { std::string address, tunnel, code; bool operator==(const InviteLink&) const = default; };
+std::string invite_link(const ServerEntry& e, const std::string& code);                   // empty: a server without a tunnel has none
+bool invite_link_find(std::string_view text, InviteLink& l);                              // the first good one in a text, as it was copied
 // Version 1: puts it into the settings file and the certificate beside it (online_root.der), in place of the server, the name and the sign-in that were there. The key is
 // kept encrypted for this Windows user. Ask the player first when net_settings_read finds a server there. s: the settings as they are now. Version 2: server_join (join.h),
 // then the entry goes into the list of servers and the player's name and key into the settings

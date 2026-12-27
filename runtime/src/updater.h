@@ -18,4 +18,5 @@ struct Updater {
 private:
     std::mutex lock; std::string why, url, digest, notes; bool fail(const std::string& w);
 };
+bool https_text(const std::wstring& url, std::string& text, size_t most); // a small file from the web, https only; waits for it. False: no answer, or longer than that
 std::string updater_own_version();                                     // from the program's own version details

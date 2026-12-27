@@ -47,6 +47,9 @@ caught('no notices', 'NOTICES.txt is missing', lambda d: os.remove(d + '/NOTICES
 def package(f, b): d = '%s/p%d' % (tmp, len(os.listdir(tmp))); put(d, 'K2XPC.exe', 'MZ'); put(d, 'LICENSE.txt', open(ROOT + '/LICENSE', 'rb').read()); os.makedirs(d + '/game'); f and put(d, f, b); return {w for _, w, _ in pc.check(d)}
 result('a clean package goes through', not package('', ''))
 result('the name in the license only there', bool(package('README.txt', open(ROOT + '/LICENSE', 'rb').read())))
+OWNER = subprocess.run(['git', '-C', ROOT, 'config', 'user.name'], capture_output=True, text=True).stdout.strip()
+for t, ok in (('https://github.com/%s/K2XPC-MP#join=', True), ('https://raw.githubusercontent.com/%s/K2XPC-MP/main/online/server.txt', True), ('https://github.com/%s/other', False), ('https://github.com/%s/K2XPC-MP2', False), ('by %s', False), ('https://github.com/x/%s/K2XPC-MP', False)):
+    for enc in ('utf-8', 'utf-16-le'): result('the owner in "%s", %s' % (t, enc), (not package('x.dll', b'MZ\0' + (t % OWNER).encode(enc))) == ok)
 result('package with another license', bool(package('LICENSE.txt', 'x')))
 d = '%s/nolicense' % tmp; put(d, 'K2XPC.exe', 'MZ'); result('package without the license', any(f == 'LICENSE.txt' for f, _, _ in pc.check(d)))
 GIVEN = 'invitations/K2XPC-MP.k2invite'; inv = lambda **k: json.dumps({'k2invite': 2, 'server': {'name': 'S', 'address': 'a.example', 'entry': k.pop('entry', 'open')}, 'code': '', 'until': 0} | k)

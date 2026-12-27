@@ -1,0 +1,2 @@
+# The public server of K2XPC-MP: one link, on a line of its own. K2XPC-MP reads this file when it starts and the player has no server yet.
+# There is none at present.

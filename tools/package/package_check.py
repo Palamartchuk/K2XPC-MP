@@ -41,7 +41,9 @@ def pc_names():
         if what.startswith('folder'):
             d, rest = s.split('/', 1); rest = [re.escape(x.encode()) for x in rest.split('/')]; needle = s.split('/')[1]
             pat = rb'(?:' + d[0].encode() + rb':|/' + d[0].encode() + rb')' + b''.join(rb'[\\/]{1,2}' + x for x in rest) + rb'(?=[\\/"\s\x00]|$)'
-        else: needle = s; pat = rb'(?<![a-z0-9])' + re.escape(s.encode()) + rb'(?![a-z0-9])'
+        else:  # the owner's name may stand in the address of the fork itself, which links lead to: only there
+            needle = s; n = re.escape(s.encode()); home = b''.join(rb'(?!(?<=' + h + rb'/)' + n + rb'/K2XPC-MP(?![a-z0-9-]))' for h in (rb'github\.com', rb'githubusercontent\.com')) if what == 'git user.name' else b''
+            pat = rb'(?<![a-z0-9])' + home + n + rb'(?![a-z0-9])'
         out.append((what, needle, re.compile(pat, re.I)))
     return out
 

@@ -123,6 +123,7 @@ bool move_file(const fs::path& a, const fs::path& b) { for (int i = 0; i < 20; i
 }
 
 #ifdef _WIN32
+bool https_text(const std::wstring& url, std::string& text, size_t most) { text.clear(); std::string why; return fetch(url, [&](const u8* d, size_t n) { text.append((const char*)d, n); return text.size() <= most; }, why) || (text.clear(), false); }
 
 std::string updater_own_version() {
     if (const char* e = getenv("KZ_UPDATE_AS")) return e; // tests: as if this were that version

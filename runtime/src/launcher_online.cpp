@@ -12,6 +12,7 @@
 #include "runtime.h"
 #include "sysutil.h"
 #include "tunnel.h"
+#include "updater.h"
 #include <winsock2.h>
 #include <windows.h>
 #include <shellapi.h>
@@ -149,7 +150,7 @@ online::Host host; std::wstring message; bool message_good = false; // message: 
 struct Line { std::string id; std::wstring text; int kind = 0; }; std::vector<Line> lines; size_t line_at = 0, line_from = 0, line_shown = 0; float line_top = 0; int line_held = -1; // the list on a page; kind: what it is, for the buttons
 constexpr float LINE = 38, LINE_X0 = 544, LINE_X1 = 1194;
 struct Question { std::wstring text, yes; std::function<void()> act; Page from; } question;
-Invitation invitation; std::optional<Invitation> offer; /* waits until the game is ready (follow) */ bool at_start = false; /* it came by itself: BACK leads to the launcher's own page */ std::string checked_id; /* of a server found by its address, to compare with what its host sees */ std::vector<fs::path> files; fs::path made; int uses = 1, days = 7;
+Invitation invitation; std::optional<Invitation> offer; /* waits until the game is ready (follow) */ bool at_start = false; /* it came by itself: BACK leads to the launcher's own page */ std::string checked_id; /* of a server found by its address, to compare with what its host sees */ std::vector<fs::path> files; fs::path made; std::string made_link; int uses = 1, days = 7;
 bool starting = false, offline_now = false; std::string server_wrong; // PLAY waits for the server on this PC; PLAY OFFLINE; why the server did not start
 std::function<void()> when_made; bool made_on = false; // something waits for the server's first run, which makes its certificate and the key of the encrypted way in; it ran already
 bool runs_elsewhere = false, reach_late = false; // the server on this PC, for another K2XPC; WHO CAN JOIN was changed, but another K2XPC keeps the server running as it was
@@ -233,6 +234,38 @@ fs::path pick_file(const wchar_t* title, const wchar_t* what, const wchar_t* kin
     fs::path f; IShellItem* r = nullptr; wchar_t* p = nullptr; if (SUCCEEDED(d->Show((HWND)host.window)) && SUCCEEDED(d->GetResult(&r)) && SUCCEEDED(r->GetDisplayName(SIGDN_FILESYSPATH, &p))) f = p; if (p) CoTaskMemFree(p); if (r) r->Release(); d->Release(); return f;
 }
 void open_invite(const fs::path& f) { if (f.empty()) return; checked_id.clear(); if (const std::string w = invite_read(f, invitation); !w.empty()) { go(Page::home); tell(w); } else { go(Page::invitation); message.clear(); } }
+// ---- the same as a link (invite.h), copied from a chat
+std::string copied() { // KZ_LAUNCHER_CLIP=<file> stands for the clipboard in tests; a launcher that draws off screen leaves the real one alone
+    std::string s; if (const wchar_t* f = _wgetenv(L"KZ_LAUNCHER_CLIP")) { std::ifstream i(f, std::ios::binary); s.resize(16384); i.read(s.data(), (std::streamsize)s.size()); s.resize((size_t)i.gcount()); return s; } if (getenv("KZ_LAUNCHER_SHOTS") || !OpenClipboard((HWND)host.window)) return s;
+    if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) if (auto* t = (const wchar_t*)GlobalLock(h)) { const size_t most = std::min<size_t>(GlobalSize(h) / sizeof(wchar_t), 16384); for (size_t n = 0; n < most && t[n]; n++) s += t[n] < 128 ? (char)t[n] : '?'; GlobalUnlock(h); } CloseClipboard(); return s;
+}
+bool copy_text(const std::string& s) {
+    if (const wchar_t* f = _wgetenv(L"KZ_LAUNCHER_CLIP")) { std::ofstream o(f, std::ios::binary | std::ios::trunc); o << s; return (bool)o.flush(); } if (getenv("KZ_LAUNCHER_SHOTS")) return false; const std::wstring w = wide(s);
+    HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, (w.size() + 1) * sizeof(wchar_t)); if (!g) return false; memcpy(GlobalLock(g), w.c_str(), (w.size() + 1) * sizeof(wchar_t)); GlobalUnlock(g);
+    if (!OpenClipboard((HWND)host.window)) { GlobalFree(g); return false; } EmptyClipboard(); const bool ok = SetClipboardData(CF_UNICODETEXT, g); CloseClipboard(); if (!ok) GlobalFree(g); return ok;
+}
+struct Found { std::string wrong; Invitation i; };
+Found ask_link(const InviteLink& l) { // who is there? Only the one with the link's key gets an answer through
+    Found g; ServerInfo i; g.wrong = server_look(l.address, g.i.entry, i, tunnel_route(l.address, l.tunnel)); if (g.wrong.empty() && g.i.entry.tunnel != l.tunnel) g.wrong = "What answers at this address is not the server it says it is.";
+    if (g.wrong.empty() && l.code.empty() && !g.i.entry.open) g.wrong = "This server lets in only invited players. Ask its host for an invitation."; g.i.code = l.code; return g;
+}
+InviteLink link_seen; // the last one that was opened, offered or made here: it does not come up by itself again
+void open_link(const InviteLink& l) {
+    link_seen = l; go(Page::home); begin<Found>(L"Looking for the server\x2026", [l] { return ask_link(l); }, [](Found g) { if (told(g.wrong)) { host.refresh(L""); return; } checked_id.clear(); invitation = g.i; go(Page::invitation); }); host.refresh(L"");
+}
+// Who has no server yet need not look for one: a link that lies copied is offered, or else the server for everybody, if there is one now. Its link stands in this file; nobody's address is in the program
+constexpr const wchar_t* kPublic = L"https://raw.githubusercontent.com/Palamartchuk/K2XPC-MP/main/online/server.txt";
+struct Look { std::atomic<bool> over{ false }; Found f; }; std::shared_ptr<Look> look; // away from the window, and told in follow()
+bool newcomer() { return launcher_player == 1 && where == Where::none && !there(servers_file()); }
+bool public_link(InviteLink& l) { // KZ_ONLINE_PUBLIC: another place for it, a file or an https address; a launcher in a test asks nobody without it
+    const wchar_t* e = _wgetenv(L"KZ_ONLINE_PUBLIC"); if (!e && getenv("KZ_LAUNCHER_SHOTS")) return false; const std::wstring from = e ? e : kPublic; std::string t, s;
+    if (from.starts_with(L"https://")) { if (!https_text(from, t, 16384)) return false; } else { std::ifstream i(from, std::ios::binary); t.assign(std::istreambuf_iterator<char>(i), {}); }
+    for (size_t at = 0; at < t.size();) { const size_t end = std::min(t.find('\n', at), t.size()); if (t[at] != '#') s.append(t, at, end - at + 1); at = end + 1; } return invite_link_find(s, l);
+}
+void look_for_server() {
+    InviteLink l; const bool mine = invite_link_find(copied(), l) && !(l == link_seen); if (mine) link_seen = l; else if (look) return; look = std::make_shared<Look>();
+    std::thread([k = look, l, mine]() mutable { if (mine || public_link(l)) { k->f = ask_link(l); if (!mine && !k->f.wrong.empty()) k->f.wrong = "The public server does not answer now. Try again later, or ask a friend for a link."; } k->over = true; }).detach();
+}
 void joined(Where w) { // on to the game, when it is ready to start
     invitation = {}; online_load(); choose(w); go(Page::none, L"PLAY"); if (host.ready()) online::play(); else tell("You are in. When the game is ready, press PLAY and choose WARZONE in the game.", true);
 }
@@ -265,24 +298,25 @@ void restart_server() { if (server_up()) { local_server_stop(); local_server_sta
 void set_reach(int who, const std::string& address) { // 0: only this PC, 1: invited, 2: anybody
     HostSettings h; if (who) { h.tunnel = kTunnelPort; h.outside = address; } const bool other = h.tunnel != reach.tunnel; std::error_code ec; const auto was = fs::last_write_time(reach_file(), ec); std::string w = host_settings_write(reach_file(), h);
     if (!other && !ec) fs::last_write_time(reach_file(), was, ec); // the outside address is only for invitations: a running server has nothing to read again
-    if (w.empty()) w = save_access(who == 2); if (other && w.empty()) restart_server(); go(Page::here, who ? L"INVITE" : L"WHO CAN JOIN"); if (!told(w) && who) tell(who == 2 ? "Anybody can join now. INVITE makes a file that you can give to everybody." : "Players you invite can join now. Press INVITE.", true);
+    if (w.empty()) w = save_access(who == 2); if (other && w.empty()) restart_server(); go(Page::here, who ? L"INVITE" : L"WHO CAN JOIN"); if (!told(w) && who) tell(who == 2 ? "Anybody can join now. INVITE makes a link that you can give to everybody." : "Players you invite can join now. Press INVITE.", true);
 }
 void change_reach(int who) {
     if (!who) { set_reach(0, ""); return; } const std::string mine = reach.outside.empty() ? own_address() : reach.outside; const std::wstring here = wide(own_address());
     auto ask = [who, mine, here] { type({ .prompt = L"THE ADDRESS OTHERS USE TO REACH THIS PC", .hint = L"In your home: " + (here.empty() ? L"the address of this PC" : here) + L". Over the internet: the public address of your connection, or a name for it.", .value = wide(mine), .limit = 253, .problem = [](const std::string& s) { uint32_t ip; return net_ip(s, ip) && ip >> 24 == 127 && !getenv("KZ_TUNNEL_HERE") ? std::string("That address is only for this PC itself.") : net_server_problem(s); }, .done = [who](const std::string& s) { set_reach(who, s); } }); };
-    if (who == 2) ask_first(L"Anybody who gets the file can come in, also people you do not know. They learn the address of this PC. You can remove and ban players (PLAYERS), and nobody else does that for you. Let anybody in?", L"YES, ANYBODY", [ask] { page = Page::here; ask(); }); else ask();
+    if (who == 2) ask_first(L"Anybody who gets the link can come in, also people you do not know. They learn the address of this PC. You can remove and ban players (PLAYERS), and nobody else does that for you. Let anybody in?", L"YES, ANYBODY", [ask] { page = Page::here; ask(); }); else ask();
 }
 ULONGLONG made_late = 0; // the tunnel opens, and writes its key, a moment after the server answers
 bool server_made() { return there(local_server_certificate(root)) && (!reach.tunnel || !tunnel_own(root / "server").empty()); }
 void with_server_made(std::function<void()> then) { // the certificate and the tunnel's key exist from the server's first run on
     if (server_made()) { then(); return; } made_late = 0; made_on = server_up(); server_wrong.clear(); when_made = std::move(then); local_server_start(root); host.refresh(L"");
 }
+void copy_link() { invite_link_find(made_link, link_seen); if (copy_text(made_link)) tell(access.open ? "The link is copied. Paste it (Ctrl+V) where you like." : "The link is copied. Paste it (Ctrl+V) into a private message to your friend.", true); else tell("Windows did not take the copy. Use SHOW FILE."); }
 void make_invitation() {
     if (told(host_wrong)) return; with_server_made([] {
         Invitation i; ServerEntry& e = i.entry; if (told(net_root_read(local_server_certificate(root), e.root))) return; e.id = server_id(e.root); e.name = server_title(); e.address = reach.outside; e.open = access.open; e.who = me.name; e.rules = access.rules; e.tunnel = tunnel_own(root / "server"); if (told(server_entry_check(e))) return;
         const int64_t until = (int64_t)time(nullptr) + days * 86400ll; std::string id; const std::string note = uses == 1 ? "1 player" : std::to_string(uses) + " players"; if (!access.open) { if (told(host_code_make(access_file(), uses, until, note, i.code, &id))) return; i.until = until; }
         std::wstring t = wide(e.name); for (wchar_t& c : t) if (c < 32 || wcschr(L"<>:\"/\\|?*.", c)) c = L'-'; std::error_code ec; const fs::path to = root / "invitations"; fs::create_directories(to, ec); t += access.open ? L"" : L" - " + wide(note); fs::path f = to / (t + L".k2invite"); for (int n = 2; there(f); n++) f = to / (t + L" (" + std::to_wstring(n) + L").k2invite");
-        if (const std::string w = invite_write(f, i); !w.empty()) { if (!id.empty()) host_code_remove(access_file(), id); tell(w); return; } made = f; go(Page::made); });
+        if (const std::string w = invite_write(f, i); !w.empty()) { if (!id.empty()) host_code_remove(access_file(), id); tell(w); return; } made = f; made_link = invite_link(e, i.code); go(Page::made); copy_link(); });
 }
 bool copy_file(const fs::path& f) { // as Explorer does with Ctrl+C: it can be pasted into a chat or a mail
     const std::wstring s = f.wstring() + std::wstring(2, 0); HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(DROPFILES) + s.size() * sizeof(wchar_t)); if (!g) return false; auto* d = (DROPFILES*)GlobalLock(g); d->pFiles = sizeof(DROPFILES); d->fWide = TRUE; memcpy(d + 1, s.data(), s.size() * sizeof(wchar_t)); GlobalUnlock(g);
@@ -321,7 +355,7 @@ bool key(const std::string& k, const std::string& v) {
 void keys(std::ostream& f) { if (online_on) f << "online 1\n"; if (where != Where::none) f << "online_server " << (where == Where::here ? "host" : where == Where::list ? "list" : "address") << "\n"; for (auto& [id, n] : names) f << "online_name " << id << " " << n << "\n"; }
 void load() {
     root = game_install_root(); if (launcher_player == 2) second_player_setup(); else packaged_moved(); pad_two_copies(); online_load();
-    if (!invite_file.empty()) { if (const std::string w = invite_read(invite_file, invitation); w.empty()) page = Page::invitation; else { tell(w); page = Page::home; } } else offer_invite();
+    if (!invite_file.empty()) { if (const std::string w = invite_read(invite_file, invitation); w.empty()) page = Page::invitation; else { tell(w); page = Page::home; } } else { offer_invite(); if (!offer && newcomer()) look_for_server(); }
     at_start = page == Page::invitation; if (from_game && !offer && page == Page::none) page = Page::home;
 }
 bool direct() {
@@ -353,11 +387,11 @@ int buttons(const Add& add, const std::wstring& keep) {
     case Page::question: put(L"NO", [] { go(question.from); }); put(question.yes, [] { const auto f = question.act; page = question.from; f(); }); break;
     case Page::home:
         if (l) put(L"PLAY", [id, kind] { if (kind == 1) choose(Where::here); else if (kind == 3) choose(Where::address); else { added.use = kind == 4 ? "" : id; if (told(server_list_write(servers_file(), added))) return; choose(Where::list); } if (!host.ready()) { go(Page::none); return; } named([] { online::play(); }); });
-        put(L"OPEN INVITATION", [] { find_files(); go(Page::files); }); if (can_host) put(L"HOST ON THIS PC", [] { named([] { go(Page::here); }); }); put(L"FRIENDS", [] { go(Page::friends); });
-        if (kind == 2 || kind == 3) put(L"REMOVE", [id, kind] { ask_first(kind == 3 ? L"Forget the server entered by hand?" : L"Take this server off your list? To come back you need an invitation again, or its file if it is open to everybody.", L"REMOVE", [id, kind] {
+        put(L"OPEN INVITATION", [] { if (InviteLink c; invite_link_find(copied(), c) && !(c == link_seen)) { open_link(c); return; } find_files(); go(Page::files); }); if (can_host) put(L"HOST ON THIS PC", [] { named([] { go(Page::here); }); }); put(L"FRIENDS", [] { go(Page::friends); });
+        if (kind == 2 || kind == 3) put(L"REMOVE", [id, kind] { ask_first(kind == 3 ? L"Forget the server entered by hand?" : L"Take this server off your list? To come back you need an invitation again, or its link if it is open to everybody.", L"REMOVE", [id, kind] {
             std::string w; if (kind == 3) { std::error_code ec; fs::remove(by_hand_file(), ec); if (where == Where::address) choose(Where::none, false); } else { ServerList s; w = server_list_read(servers_file(), s); if (w.empty()) { server_list_remove(s, id); w = server_list_write(servers_file(), s); } if (where == Where::list && added.use == id) choose(Where::none, false); } names.erase(id); host.save(); go(Page::home); told(w); }); });
         put(L"MORE", [] { go(Page::more); }); leave(); break;
-    case Page::files: if (l) put(L"OPEN", [] { open_invite(files[line_at]); }); put(L"OTHER FILE\x2026", [] { open_invite(pick_file(L"Open an invitation", L"K2XPC invitations", L"*.k2invite")); }); leave(); break;
+    case Page::files: put(L"PASTE LINK", [] { online::paste(); }); if (l) put(L"OPEN FILE", [] { open_invite(files[line_at]); }); put(L"OTHER FILE\x2026", [] { open_invite(pick_file(L"Open an invitation", L"K2XPC invitations", L"*.k2invite")); }); leave(); break;
     case Page::invitation: { const bool ready = host.ready(); put(ready ? L"PLAY" : L"JOIN", [] { accept_invite(); }); if (ready && at_start) put(L"PLAY OFFLINE", [] { start_game(false); }); if (invitation.version != 1 && !me.name.empty()) put(L"CHANGE MY NAME", [] { ask_name(nullptr); }); put(L"NOT NOW", [] { back(); }); break; }
     case Page::here: {
         const bool up = server_up(); if (!hosted_before()) { put(L"HOST HERE", [] { if (!told(save_access(false))) choose(Where::here); go(Page::here); }); leave(); break; }
@@ -369,8 +403,8 @@ int buttons(const Add& add, const std::wstring& keep) {
     case Page::who: put(L"ONLY THIS PC", [] { change_reach(0); }); put(L"PLAYERS I INVITE", [] { change_reach(1); }); put(L"ANYBODY", [] { change_reach(2); }); leave(); break;
     case Page::invite: {
         if (!access.open) { put(uses == 1 ? L"FOR 1 PLAYER" : L"FOR " + std::to_wstring(uses) + L" PLAYERS", [] { static const int all[] = { 1, 4, 8, 16, 32, 100 }; for (int k = 0; k < 6; k++) if (all[k] == uses) { uses = all[(k + 1) % 6]; break; } go(page); }); put(days == 1 ? L"GOOD FOR 1 DAY" : L"GOOD FOR " + std::to_wstring(days) + L" DAYS", [] { days = days == 1 ? 7 : days == 7 ? 30 : 1; go(page); }); }
-        again(L"MAKE THE FILE", [] { make_invitation(); }); if (l) again(L"TAKE BACK", [id] { if (!told(host_code_remove(access_file(), id))) tell("That invitation no longer lets anybody in. Who joined with it stays.", true); }); leave(); break; }
-    case Page::made: put(L"COPY FILE", [] { if (copy_file(made)) tell("Copied. Paste it (Ctrl+V) into a private message to your friend.", true); else tell("Windows did not take the copy. Use SHOW FILE."); host.refresh(L"COPY FILE"); }); put(L"SHOW FILE", [] { ShellExecuteW(nullptr, L"open", L"explorer.exe", (L"/select,\"" + made.wstring() + L"\"").c_str(), nullptr, SW_SHOWNORMAL); }); leave(); break;
+        again(L"MAKE THE LINK", [] { make_invitation(); }); if (l) again(L"TAKE BACK", [id] { if (!told(host_code_remove(access_file(), id))) tell("That invitation no longer lets anybody in. Who joined with it stays.", true); }); leave(); break; }
+    case Page::made: put(L"COPY LINK", [] { copy_link(); host.refresh(L"COPY LINK"); }); put(L"COPY FILE", [] { if (copy_file(made)) tell("Copied. Paste it (Ctrl+V) into a private message to your friend.", true); else tell("Windows did not take the copy. Use SHOW FILE."); host.refresh(L"COPY FILE"); }); put(L"SHOW FILE", [] { ShellExecuteW(nullptr, L"open", L"explorer.exe", (L"/select,\"" + made.wstring() + L"\"").c_str(), nullptr, SW_SHOWNORMAL); }); leave(); break;
     case Page::players: if (l && kind != 1) {
             put(L"REMOVE", [id] { ask_first(L"Remove " + wide(id) + L"? The player is out at once, but can come in again with a new invitation.", L"REMOVE", [id] { const std::string w = host_player_remove(players_file(), id); go(Page::players); if (!told(w)) tell(id + " was removed.", true); }); });
             put(kind == 3 ? L"LIFT THE BAN" : L"BAN", [id, kind] { auto act = [id, kind] { const std::string w = host_player_ban(players_file(), id, kind != 3); go(Page::players); if (!told(w)) tell(id + (kind == 3 ? " can join again." : " is banned."), true); }; if (kind == 3) act(); else ask_first(L"Ban " + wide(id) + L"? The player is out at once, and neither this name nor this player's key gets in again until you lift the ban.", L"BAN", act); }); }
@@ -407,8 +441,14 @@ bool click(float x, float y, bool down) {
     const int k = (int)(line_from + (size_t)((y - line_top) / LINE)); if (down) line_held = k; else if (std::exchange(line_held, -1) == k && k < (int)lines.size()) { line_at = (size_t)k; host.refresh(L""); } return true;
 }
 void drop(const fs::path& f) { if (launcher_player == 1 && !starting && !when_made && !work) { if (entry::on()) entry::close(); if (is_invite(f)) open_invite(f); else { go(Page::home); tell("That is not an invitation (.k2invite)."); } } }
+bool paste() {
+    if (launcher_player != 1 || starting || when_made || work) return true; InviteLink l; if (invite_link_find(copied(), l)) { if (entry::on()) entry::close(); open_link(l); return true; } if (entry::on()) return false;
+    find_files(); go(Page::files); tell("What you copied is not an invitation link."); return true;
+}
+void focus() { if (newcomer() && !offer && !work && !starting && !when_made && !entry::on() && (page == Page::none || page == Page::home)) if (InviteLink l; invite_link_find(copied(), l) && !(l == link_seen)) look_for_server(); }
 void follow() {
-    if (offer && where != Where::none) offer.reset(); if (offer && page == Page::none && !entry::on() && !work && host.ready()) { invitation = *offer; offer.reset(); checked_id.clear(); at_start = true; go(Page::invitation, L"PLAY"); }
+    if (look && look->over) { const auto l = std::exchange(look, nullptr); if (newcomer()) { if (!l->f.wrong.empty()) { if (message.empty()) tell(l->f.wrong); } else if (!l->f.i.entry.id.empty()) offer = l->f.i; } if (!entry::on()) host.refresh(L""); }
+    if (offer && where != Where::none) offer.reset(); if (offer && (page == Page::none || (page == Page::home && lines.empty())) && !entry::on() && !work && host.ready()) { invitation = *offer; offer.reset(); checked_id.clear(); at_start = true; go(Page::invitation, L"PLAY"); }
     std::string why; const ServerState st = local_server_state(&why); static ServerState shown_as = ServerState::off; if (st != shown_as) { shown_as = st; if (open() && !entry::on()) { fill_lines(); host.refresh(L""); } } // START and STOP SERVER
     if (starting && st == ServerState::on) start_game(true);
     else if (starting && (st == ServerState::failed || st == ServerState::missing)) { starting = false; server_wrong = why.empty() ? "The server on this PC did not start." : why; kz_log("launcher: the server on this PC: %s", server_wrong.c_str()); host.refresh(L""); }
@@ -424,7 +464,7 @@ void follow() {
 }
 std::wstring key_of_page() {
     uint32_t c; std::wstring k = entry::state() + message + work_words + wide(me.name + '|' + server_wrong + '|' + reach.outside + '|' + access.name + '|' + access.rules + '|' + net_server_text(by_hand) + '|' + by_hand.rpcn.host + '|' + by_hand_wrong + '|' + added.use) + L'|';
-    for (int v : { (int)page, (int)where, (int)online_on, (int)starting, (int)!!when_made, (int)!!work, (int)reach_late, (int)second_coming(), (int)players.size(), (int)line_at, (int)by_hand.ca.size(), (int)access.open, reach.tunnel }) k += std::to_wstring(v) + L' ';
+    for (int v : { (int)page, (int)where, (int)online_on, (int)starting, (int)!!when_made, (int)!!work, (int)reach_late, (int)second_coming(), (int)!!look, (int)players.size(), (int)line_at, (int)by_hand.ca.size(), (int)access.open, reach.tunnel }) k += std::to_wstring(v) + L' ';
     for (auto& l : lines) k += l.text + L'|'; return can_host ? k + server_words(c) + L'|' : k;
 }
 static void draw_lines(const entry::Cell& cell, float& y, size_t most) {
@@ -436,12 +476,12 @@ void texts(const Row& row, const Say& say, const entry::Cell& cell, float& y) {
     switch (page) {
     case Page::question: say(question.text, WARN); break;
     case Page::home:
-        note(); if (!added_wrong.empty()) row(L"NOTE", wide(added_wrong), BAD); if (starting || !server_wrong.empty()) server(); if (lines.empty()) { say(L"You have no server yet.", WHITE); y += 4; say(L"OPEN INVITATION: a friend, or a server you found, gave you a file (.k2invite). You can also drop it on this window.", SOFT); if (can_host) say(L"HOST ON THIS PC: you run the server here, for yourself and for those you let in.", SOFT); break; }
+        note(); if (!added_wrong.empty()) row(L"NOTE", wide(added_wrong), BAD); if (starting || !server_wrong.empty()) server(); if (lines.empty()) { say(L"You have no server yet.", WHITE); y += 4; if (look) say(L"Looking for the public server\x2026", SOFT); say(L"OPEN INVITATION: copy the link that a friend sent you, then press this. A file (.k2invite) can also be dropped on this window.", SOFT); if (can_host) say(L"HOST ON THIS PC: you run the server here, for yourself and for those you let in.", SOFT); break; }
         draw_lines(cell, y, 7); if (const Line* l = line(); l && l->kind == 2) if (const ServerEntry* e = server_list_find(added, l->id)) { Known k; if (watch) { std::lock_guard g(watch->m); if (auto i = watch->known.find(e->id); i != watch->known.end()) k = i->second; }
             say((e->who.empty() ? L"" : L"Run by " + wide(e->who) + L". ") + std::wstring(L"You play there as ") + wide(name_at(e->id)) + L"." + (k.asked && k.wrong.empty() && k.info.matches >= 0 ? L" Matches now: " + std::to_wstring(k.info.matches) + L"." : L""), SOFT); if (k.asked && !k.wrong.empty()) say(wide(k.wrong), WARN);
             if (k.asked && k.wrong.empty() && k.info.version != kServerVersion) say(k.info.version > kServerVersion ? L"This server is newer than your K2XPC-MP: get the newer K2XPC-MP to play there." : L"This server is older than your K2XPC-MP: its host has to update.", WARN); }
         say(line()->kind == 4 ? L"PLAY starts the game. WARZONE shows your servers, and you choose one there." : L"PLAY starts the game with the chosen server. In the game, choose WARZONE.", SOFT); break;
-    case Page::files: note(); if (lines.empty()) say(L"No invitation was found in Downloads, on your desktop or in the folder \"invitations\" beside K2XPC.exe. Use OTHER FILE\x2026, or drop the file on this window.", WHITE); else { say(L"Invitations on this PC:", SOFT); draw_lines(cell, y, 8); } break;
+    case Page::files: note(); say(L"Copy the link in your friend's message, then press PASTE LINK or Ctrl+V.", WHITE); y += 4; if (lines.empty()) say(L"If you got a file instead (.k2invite): OTHER FILE\x2026, or drop it on this window.", SOFT); else { say(L"Invitation files on this PC:", SOFT); draw_lines(cell, y, 7); } break;
     case Page::invitation: { const bool old = invitation.version == 1; const ServerEntry& e = invitation.entry; const std::string& n = old ? invitation.server_name : e.name;
         note(); row(L"SERVER", n.empty() ? L"without a name" : wide(n), WHITE); row(L"ADDRESS", wide(old ? invitation.server : e.address), WHITE); if (!old && !e.who.empty()) row(L"RUN BY", wide(e.who), WHITE); if (!old) row(L"OPEN TO", e.open ? L"everybody" : L"those who have an invitation", WHITE); if (!old && !e.rules.empty()) row(L"RULES", wide(e.rules), WHITE); if (old || !me.name.empty()) row(L"YOUR NAME", wide(old ? invitation.player : me.name), WHITE);
         if (!checked_id.empty()) row(L"SERVER CODE", wide(checked_id), WHITE); if (invitation.until) row(L"GOOD UNTIL", when(invitation.until), WHITE); y += 4; if (!checked_id.empty()) say(L"You found this server by its address. Compare the server code with the one its host sees (HOST ON THIS PC): another code means that it is another server.", WARN); say(host.ready() ? at_start && !message.empty() && !message_good ? L"PLAY tries again. PLAY OFFLINE starts the game without WARZONE." : L"PLAY starts the game on this server. In the game, choose WARZONE." : L"JOIN puts this server on your list. Then comes the game: it is not ready to start yet.", WHITE); say(L"Whoever runs this server sees your internet address, your name and what you do in the game, passwords of matches too. Join only servers of people you trust.", WARN); break; }
@@ -450,9 +490,9 @@ void texts(const Row& row, const Say& say, const entry::Cell& cell, float& y) {
         row(L"SERVER NAME", wide(server_title()), WHITE); row(L"WHO CAN JOIN", !for_others() ? L"only this PC" : (access.open ? L"anybody, at " : L"players you invite, at ") + wide(reach.outside), WHITE); row(L"PLAYERS", players.empty() ? L"nobody yet; you are added when you play" : std::to_wstring(players.size()) + L" on the list", WHITE); if (std::string der; for_others() && net_root_read(local_server_certificate(root), der).empty()) row(L"SERVER CODE", wide(server_id(der)), WHITE); server(); y += 4; if (!host_wrong.empty()) say(wide(host_wrong), BAD);
         if (reach_late) say(L"The change applies when all K2XPC windows are closed: another one keeps the server running as it was.", WARN);
         if (for_others()) { say(L"For others to reach you, Windows has to let SVO use the network (it may ask), and for friends over the internet your router has to pass port " + std::to_wstring(kTunnelPort) + L" (TCP and UDP) on to this PC. K2XPC changes neither: HOSTING.txt, beside K2XPC.exe, says how.", WARN); say(L"If your address changes, the invitations have to be made again.", SOFT); } else say(L"To play with others, press WHO CAN JOIN.", SOFT); break;
-    case Page::who: row(L"NOW", !for_others() ? L"only this PC" : access.open ? L"anybody" : L"players you invite", WHITE); y += 4; say(L"ONLY THIS PC: you, and a second player on this PC. Nothing is open to the network.", SOFT); say(L"PLAYERS I INVITE: those who have an invitation file from you. One file can be for one friend or for a group.", SOFT); say(L"ANYBODY: everybody who gets your server's file, which you can post where you like. For one match among friends on such a server, give the match a password in the game (CREATE GAME, OPTIONS).", SOFT); break;
-    case Page::invite: note(); if (when_made) server(); if (access.open) say(L"Your server is open to everybody: one file does for all, as often as you like. Post it or send it.", SOFT); else say(L"The file lets as many players in as you choose, until its time is over. Each picks a name. Send it only to those you mean: whoever has it can use it.", SOFT); if (!lines.empty()) { y += 4; say(L"Invitations you have made:", SOFT); draw_lines(cell, y, 6); } break;
-    case Page::made: note(); row(L"FILE", made.filename().wstring(), WHITE); y += 4; say(L"COPY FILE, then paste it into a message (Ctrl+V). Your friend drops the file on K2XPC-MP's window and presses PLAY.", SOFT); say(L"It is also in the folder \"invitations\", beside K2XPC.exe.", SOFT); break;
+    case Page::who: row(L"NOW", !for_others() ? L"only this PC" : access.open ? L"anybody" : L"players you invite", WHITE); y += 4; say(L"ONLY THIS PC: you, and a second player on this PC. Nothing is open to the network.", SOFT); say(L"PLAYERS I INVITE: those who have a link from you. One link can be for one friend or for a group.", SOFT); say(L"ANYBODY: everybody who gets your server's link, which you can post where you like. For one match among friends on such a server, give the match a password in the game (CREATE GAME, OPTIONS).", SOFT); break;
+    case Page::invite: note(); if (when_made) server(); if (access.open) say(L"Your server is open to everybody: one link does for all, as often as you like. Post it or send it.", SOFT); else say(L"The link lets as many players in as you choose, until its time is over. Each picks a name. Send it only to those you mean: whoever has it can use it.", SOFT); if (!lines.empty()) { y += 4; say(L"Invitations you have made:", SOFT); draw_lines(cell, y, 6); } break;
+    case Page::made: note(); say(L"Your friend copies the link and opens K2XPC-MP. If the invitation does not come up by itself there: Ctrl+V.", WHITE); y += 4; say(L"The same as a file, to drop on K2XPC-MP's window:", SOFT); row(L"FILE", made.filename().wstring(), SOFT); break;
     case Page::players: note(); if (!host_wrong.empty()) row(L"NOTE", wide(host_wrong), BAD); if (lines.empty()) say(L"Nobody has joined yet.", WHITE); else draw_lines(cell, y, 7); say(L"The short code after a name is the player's own and stays the same. While you play you can open K2XPC again and come back to this page.", SOFT); break;
     case Page::friends: note(); if (lines.empty()) say(L"Nobody is here yet. Players you met in matches appear by themselves.", WHITE); else draw_lines(cell, y, 7); say(L"Both of you have to add each other. Then WARZONE, JOIN GAME, JOIN FRIEND in the game shows the matches they are in. A block hides you from each other in these lists; it does not keep anybody out of a match. The host of a server can do that.", SOFT); break;
     case Page::more: note(); row(L"YOUR NAME", me.name.empty() ? L"not chosen yet" : wide(me.name), WHITE); if (!me.mark.empty()) row(L"YOUR CODE", wide(me.mark), WHITE); if (!me_wrong.empty()) row(L"NOTE", wide(me_wrong), BAD); if (where != Where::none) row(L"ONLINE", online_on ? L"on" : L"off: the game plays offline, as always", WHITE); y += 4;
@@ -465,7 +505,7 @@ void texts(const Row& row, const Say& say, const entry::Cell& cell, float& y) {
 }
 void main_texts(const Row& english) {
     const Row row = [&](const wchar_t* l, const std::wstring& t, uint32_t c) { english(l, launcher_say(t), c); }; // these sentences are the ONLINE pages' own, so they speak their language
-    if (!message.empty()) row(L"NOTE", message, message_good ? GOOD : BAD); if (offer) { row(L"ONLINE", L"WARZONE will lead to " + wide(offer->version == 1 ? offer->server_name : offer->entry.name) + L". First the game has to be ready.", WHITE); return; } if (!online_on) { if (launcher_player == 1) row(L"ONLINE", L"off: WARZONE does not work without a server. Press ONLINE to choose one.", WARN); return; } if (const std::string w = problem(); !w.empty()) { row(L"ONLINE", wide(w), WARN); return; }
+    if (!message.empty()) row(L"NOTE", message, message_good ? GOOD : BAD); if (look && !offer) { row(L"ONLINE", L"looking for a server\x2026", WHITE); return; } if (offer) { row(L"ONLINE", L"WARZONE will lead to " + wide(offer->version == 1 ? offer->server_name : offer->entry.name) + L". First the game has to be ready.", WHITE); return; } if (!online_on) { if (launcher_player == 1 && (message.empty() || message_good)) row(L"ONLINE", L"off: WARZONE does not work without a server. Press ONLINE to choose one.", WARN); return; } if (const std::string w = problem(); !w.empty()) { row(L"ONLINE", wide(w), WARN); return; }
     const ServerEntry* e = chosen(); row(L"ONLINE", L"on: WARZONE leads to " + (where == Where::here ? L"this PC's server" : where == Where::list ? e ? wide(e->name) : L"the server you choose there" : wide(net_server_text(by_hand))) + L", as " + wide(launcher_player == 2 ? second_name() : where == Where::list && e ? name_at(e->id) : where == Where::address ? by_hand.name : me.name), WHITE); if (where == Where::here || !server_wrong.empty()) { uint32_t c; const std::wstring w = server_words(c); row(L"SERVER", w, c); }
 }
 }
