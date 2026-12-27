@@ -474,8 +474,10 @@ static void pals_callback(PPUContext& ctx) { // every two seconds; the handler o
 // open, so this makes the same list as the page does (0x4B2308), reads it when the answer is there and deletes it, never while the game has one (static 0xF20F84). Its owner, M,
 // is known from the object that sends the friends to the server (static 0xF21224, M at +12); static 0xF21220 is what M has at +252.
 static struct { u32 owner = 0, list = 0; ULONGLONG next = 0; std::set<std::pair<std::string, u32>> told; } watch;
-static bool in_match() { // there is a connection to the server's port for matches
-    std::lock_guard g(lock); for (auto& [id, k] : socks) { sockaddr_in h{}; int l = sizeof h; if (k.type == 1 && !k.connecting && !getpeername(k.s, (sockaddr*)&h, &l) && ntohs(h.sin_port) == 10073) return true; } return false; }
+// The game's own state (made once, at 0x11B0790): +20 is what is played: 0 the campaign, 1 to 4 a match with others, 5 SKIRMISH; the pages ask the same as IsOnlineGame and IsBotzone
+static bool with_others() { const u32 state = ld32(P(0x11B0790)), what = state ? ld32(P(state + 20)) : 0; return what >= 1 && what <= 4; }
+static bool in_match() { // that, or a connection to the server's port for matches (through a tunnel the port is another one)
+    if (with_others()) return true; std::lock_guard g(lock); for (auto& [id, k] : socks) { sockaddr_in h{}; int l = sizeof h; if (k.type == 1 && !k.connecting && !getpeername(k.s, (sockaddr*)&h, &l) && ntohs(h.sin_port) == 10073) return true; } return false; }
 static u32 method(u32 object, u32 at) { return ld32(P(ld32(P(object)) + at)); }
 // The list is M's: it stands in M's array (count at +236, address at +240) until M or the game deletes it. When the connection fails the game throws away the one that static 0xF20F84 names, which
 // is ours while it waits for its answer; asked for its state after that, it was an address in freed memory and the game stopped. And M does not finish its sign-out while the array has a list.
@@ -496,11 +498,10 @@ static void friends_playing(PPUContext& ctx) {
     guest_fn(ctx, method(m, 88), m, list); watch.list = 0; if (who.empty()) return;
     kz_log("net: %s is playing", who.c_str()); std::string say = tr("{NAME} IS PLAYING: JOIN GAME / JOIN FRIEND"); if (const size_t at = say.find("{NAME}"); at != say.npos) say.replace(at, 6, who); rsx::notice_online(say.c_str());
 }
-// Two signs, and either is enough: the game's own (its state is made once, at 0x11B0790; +20 is what is played: 0 the campaign, 1 to 4 a match with others, 5 SKIRMISH; the pages ask the same as IsOnlineGame and IsBotzone),
+// Two signs, and either is enough: the game's own state,
 // and a connection to the server: the game has one from the sign-in on and closes all of them on the way back to the main menu.
 bool net_online() {
-    if (const u32 state = ld32(P(0x11B0790))) if (const u32 what = ld32(P(state + 20)); what >= 1 && what <= 4) return true;
-    if (!on) return false; std::lock_guard g(lock); for (auto& [id, k] : socks) { sockaddr_in h{}; int l = sizeof h; if (k.type == 1 && !getpeername(k.s, (sockaddr*)&h, &l)) return true; } return false;
+    if (with_others()) return true; if (!on) return false; std::lock_guard g(lock); for (auto& [id, k] : socks) { sockaddr_in h{}; int l = sizeof h; if (k.type == 1 && !getpeername(k.s, (sockaddr*)&h, &l)) return true; } return false;
 }
 void net_callbacks(PPUContext& ctx) { // from cellSysutilCheckCallback, as on the console
     if (!on) return; if (net_online()) cheats_online(); ticket_callback(ctx); empty_lists_sent(); pals_callback(ctx); friends_playing(ctx);
