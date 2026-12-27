@@ -25,6 +25,8 @@ sudo bash K2XPC-MP-server-linux-x64-*/install.sh
 
 It asks for a name, the address and who may enter, and ends with the link. After that: `k2mp status`, `k2mp invite 4 30` (a link for 4 players, 30 days), `k2mp ban NAME`, `k2mp help`.
 
+**From your Windows PC:** the folder `panel` in that file has a window with buttons for the same: who plays, kick, ban, notices, backup, update, and a warning when something is wrong. Copy the folder to your PC and start `panel.cmd`. It uses SSH with your key and opens no port.
+
 ## So that others reach you
 - **Port 10443, TCP and UDP**, is all it needs. For players outside your home, pass it on to the server in your router ("port forwarding" or "virtual server"; [how, by router](https://portforward.com/router.htm)). At a hosting company, open it in the control panel.
 - **Windows** may ask whether SVO.exe may use the network. Without a yes nobody else gets in.
