@@ -41,5 +41,5 @@ void focus();                                      // the window came to the fro
 void follow();                                     // every tick
 std::wstring key_of_page();                        // everything these pages show that can change
 void texts(const Row& row, const Say& say, const entry::Cell& cell, float& y);
-void main_texts(const Row& row);                   // on the game's page
+void main_texts(const Row& row, int stage);        // on the game's page. 0: something of the game is missing, so only what needs an answer; 1: nearly ready; 2: the game can start
 }

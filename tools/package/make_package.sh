@@ -14,7 +14,7 @@ ninja -C "$B" kz2 k2xpc_skip | grep -E "error|FAILED" && exit 1
 TC=build/toolchain; [ -x "$TC/llvm/bin/clang-cl.exe" ] && [ -x "$TC/python/python.exe" ] || { echo "build/toolchain is missing: run tools/package/get_toolchain.sh"; exit 1; }
 rm -rf "$O"; mkdir -p "$O/sdk/include/kz" "$O/sdk/game" "$O/sdk/lib" "$O/sdk/shaders" "$O/tools/spurecomp" "$O/tools/shaders" "$O/tools/psarc" "$O/tools/versions" "$O/toolchain/llvm/bin" "$O/toolchain/llvm/lib/clang" "$O/game"
 cp "$B/K2XPC.exe" "$B/K2XPC Skip Launcher.exe" "$O/"
-D="$O/UPDATE AND GAME DATA HERE"; mkdir -p "$D"   # where the player puts the game; the launcher writes the same note when it is missing (kDataFolderNote in launcher.cpp)
+D="$O/UPDATE AND GAME DATA HERE"; mkdir -p "$D"   # where the player puts the game; the launcher writes the same note when it is missing (kDataFolderNote in launcher_data.inc)
 sed 's/$/\r/' > "$D/READ ME - WHAT GOES HERE.txt" <<'EOT'
 Put your own copy of Killzone 2 in this folder, in folders of any name:
 
@@ -22,8 +22,11 @@ Put your own copy of Killzone 2 in this folder, in folders of any name:
      A decrypted .iso of the disc works too. Leave it as it is, K2XPC reads the game from it.
   2. Update 1.29, extracted (a folder with PARAM.SFO and USRDIR), with its EBOOT decrypted and saved as USRDIR\EBOOT.elf.
      K2XPC does not decrypt anything.
-  3. Update 1.28's data, extracted (a folder with PARAM.SFO and USRDIR holding added_data_ps3.psarc and patch_data_ps3).
-     If 1.28 and 1.29 are already in one folder, as a PS3 leaves them, that one folder is enough.
+  3. Update 1.28, extracted (a folder with PARAM.SFO and USRDIR holding added_data_ps3.psarc and patch_data_ps3).
+     1.28 and 1.29 may be in one folder, as a PS3 or RPCS3 leaves them.
+
+If your updates are .pkg files, RPCS3 does both steps: File > Install Packages (1.28, then 1.29), then Utilities > Decrypt PS3 Binaries
+with USRDIR\EBOOT.BIN of its folder dev_hdd0\game\BCES00081. Copy that folder here.
 
 For example:
   UPDATE AND GAME DATA HERE\Killzone 2\PS3_GAME
@@ -44,10 +47,10 @@ cp runtime/game/shaders/pipelines.k2x "$O/sdk/shaders/"     # render states and 
 cp tools/shaders/prepare.py tools/shaders/extract.py tools/shaders/sho.py "$O/tools/shaders/"; cp tools/psarc/psarc.py "$O/tools/psarc/"; cp tools/versions/pspatch.py "$O/tools/versions/"
 if [ -n "$SERVER" ]; then "$TC/python/python" -B tools/package/server/server_release.py lay "$SERVER" "$O/server" || exit 1
   sed 's/$/\r/' > "$O/HOSTING.txt" <<'EOT'
-Hosting for other people with K2XPC-MP 0.1.2
+Hosting for other people with K2XPC-MP
 
-Read this first. It was tried with up to six copies of the game on one PC, never with players on two PCs or over the internet. You open a program on your PC to
-others: invite only people you trust, and close it again when you no longer need it.
+Read this first. It was tried with up to six copies of the game on one PC, over the internet with one player and bots, never
+with players in two homes. You open a program on your PC to others: invite only people you trust, and close it again when you no longer need it.
 
 In the launcher: ONLINE, HOST ON THIS PC, WHO CAN JOIN. As long as it says "only this PC", nothing is open to the network.
 
@@ -78,6 +81,8 @@ server\SVO\static\SSL (your server's identity: private, give it to nobody). With
 
 A newer version of K2XPC-MP: close K2XPC, copy its files over this folder. It has none of the four above, so they stay as they are.
 Players have to change to the newer version too.
+
+To play with a friend you need not host: the public server is there without any of this.
 
 
 WINDOWS ASKS ABOUT THE FIREWALL
@@ -132,64 +137,65 @@ K2XPC, by dodoflump, which K2XPC-MP is based on: https://github.com/dodoflump/K2
 K2XPC contains nothing of the game: no data, no code. You need your own copy.
 EOT
 cat > "$O/README.txt" <<'EOT'
-K2XPC-MP 0.1.2 - Killzone 2 on PC with online play, from your own copy
+K2XPC-MP - Killzone 2 on PC with online play, from your own copy
 Based on K2XPC 1.1.2 by dodoflump. Em portugues: LEIA-ME.txt
+With pictures: https://github.com/Palamartchuk/K2XPC-MP
 
-READ THIS FIRST
-  - Online play was tried with up to six copies of the game on one PC, never with players on two PCs or over the internet. Expect errors.
-  - Join only people you trust. Whoever runs a server sees your internet address, your name and what you do in the game.
-  - There is no voice, no clans, no messages and no text chat in a match. Points and ranks are kept by each server for itself.
-  - The logs and the folder userdata/bug_reports hold names and internet addresses. Look through them before you share them.
-  - The program is not signed, so Windows will warn you. Compare the SHA-256 of the file you downloaded with the one you got from
-    whoever gave it to you:   certutil -hashfile FILE.zip SHA256   If they differ, or if you do not trust it, do not run it.
+START
+1. Extract the whole .zip into a folder, for example C:\Games. Program Files does not work.
+2. Start K2XPC.exe. It shows what it needs of your game. Put that into the folder UPDATE AND GAME DATA HERE, or press CHOOSE FOLDER
+   and show where it is.
+3. Press BUILD GAME CODE. It takes one to five minutes, only once.
+4. Press PLAY and choose a name.
+5. In the game choose WARZONE, then ACCEPT. JOIN GAME shows who is playing, CREATE GAME starts a match.
+Next time it is only PLAY, then WARZONE. The campaign and Skirmish need no server.
 
+Nobody there? JOIN GAME then offers START WITH BOTS: you play at once, and others see your match in their list and can join.
+Or press WAIT FOR PLAYERS in the launcher: it calls you with a sound when somebody comes.
+With a friend: both choose WARZONE, one takes CREATE GAME, the other picks that match under JOIN GAME.
+INVITE A FRIEND in the launcher copies a message that says so.
 
-K2XPC contains nothing of the game. It needs your own Killzone 2, put in the folder UPDATE AND GAME DATA HERE (in folders of any name):
-  - the European disc, BCES00081, the USA disc, BCUS98116, or the Asian disc, BCAS20066, copied to your PC (the folder holding
-    PS3_GAME). The USA and Asian versions are the same game, but they have been tested less than the European one.
-    A decrypted .iso of the disc works too, just as it is.
-  - update 1.29 for it, extracted, with its EBOOT decrypted and saved as USRDIR/EBOOT.elf. K2XPC does not decrypt anything.
-  - update 1.28's data, extracted: USRDIR/added_data_ps3.psarc and USRDIR/patch_data_ps3. The 1.29 update holds only the new EBOOT.
-  - optional: the map packs (DLC), dlc_1_data_ps3.psarc to dlc_3_data_ps3.psarc, decrypted. Any region's. Their maps appear in Skirmish.
-    Both updates in one folder (as a PS3 leaves them) works, and so do the two in folders of their own: K2XPC puts them together in
-    its userdata folder without changing yours. READ ME - WHAT GOES HERE.txt in that folder shows an example.
+WHAT IT NEEDS OF YOUR GAME (folders of any name)
+  - The disc: Europe BCES00081, USA BCUS98116 or Asia BCAS20066, as a decrypted .iso or as the folder that holds PS3_GAME.
+    The USA and Asian versions have been tested less than the European one, and never online.
+  - Update 1.28, extracted: USRDIR\added_data_ps3.psarc and USRDIR\patch_data_ps3.
+  - Update 1.29, extracted, with its EBOOT decrypted: USRDIR\EBOOT.elf.
+    1.28 and 1.29 may be in one folder, as a PS3 or RPCS3 leaves them, or in two.
+  - Optional: the map packs, dlc_1_data_ps3.psarc to dlc_3_data_ps3.psarc, decrypted. Their maps appear in Skirmish.
+  K2XPC contains nothing of the game and decrypts nothing. If your updates are .pkg files, RPCS3 does both steps: File > Install
+  Packages (1.28, then 1.29), then Utilities > Decrypt PS3 Binaries with USRDIR\EBOOT.BIN of its folder dev_hdd0\game\BCES00081.
+  Copy that folder here.
 
-You need: Windows 10 or 11 (64-bit), a graphics card with Vulkan, a processor with AVX2 (2013 or newer), about 300 MB free.
-Put this folder somewhere you can write to (not Program Files).
+You need Windows 10 or 11 (64-bit), a graphics card with Vulkan, and a processor with AVX2 (2013 or newer).
 
-1. Put the game and both updates in UPDATE AND GAME DATA HERE, or keep them where they are and pick their folder with CHOOSE FOLDER.
-2. Start K2XPC.exe. It looks through that folder and shows what it found and what is missing (OPEN DATA FOLDER opens it,
-   CHOOSE FOLDER picks another one, SCAN AGAIN looks again).
-3. The first start builds the game code and prepares the shaders on your PC. THREADS sets how many of your processor's threads
-   it uses: AUTO suits most PCs, fewer leaves room for other programs. About a minute with 16 threads, two with 4; longer on
-   older processors. Each thread can need 1.5 GB of memory, so choose fewer if the PC runs short.
-4. PLAY.
+BEFORE YOU PLAY ONLINE
+  - It was tried with up to six copies of the game on one PC, and over the internet with one player and bots. Expect errors.
+  - Whoever runs a server sees your internet address, your name and what you do in the game, passwords of matches too. Use none that
+    you have elsewhere. On the public server you meet strangers.
+  - There is no voice, no messages, no clan matches and no text chat in a match. Points and ranks are kept by each server for itself.
+  - The program is not signed, so Windows warns you. The release page has the SHA-256 of each file; yours is shown by
+      certutil -hashfile FILE.zip SHA256
+    If they differ, do not run it.
 
-K2XPC Skip Launcher.exe starts the game straight away, without the launcher, once everything above is done. If something is
-missing it opens the launcher instead. Keep it in this folder; a shortcut to it can go anywhere.
-
-Online: this is K2XPC-MP, K2XPC with online play. When K2XPC.exe shows you a server, press PLAY, choose your name, and take WARZONE in the game
-(ZONA DE GUERRA in Portuguese). It shows the public server, if there is one (it asks GitHub), or the one a friend sent you a link to: copy the link,
-then open K2XPC-MP or press Ctrl+V in its window. An invitation can also be a file (.k2invite): drop it on the window.
-JOIN GAME there shows the matches of all servers, yours and the public ones: choose one, and the game goes to its server by itself.
-Without a server only WARZONE is missing. ONLINE in the launcher has the rest: your servers, friends, and HOST ON THIS PC, which runs a server
-here if this package has it. To host for other people, read HOSTING.txt, which is there when the server is.
-ENTER or a click skips the opening film. JOIN FRIEND puts you in your friend's squad and team: to play against each other, leave the squad on
-the SQUADS page (key Z), then change sides under FACTIONS.
-
-Updates: copy a newer K2XPC-MP over this folder, with K2XPC closed. K2XPC-MP does not update itself, and does not install the releases of the original K2XPC over itself.
-
-LANGUAGE is in the main menu under PC SETTINGS: 16 languages; French, Italian, German, Spanish, Polish and Russian also have voices.
-Settings are in the game: PC SETTINGS in the main menu, and PC DISPLAY, GRAPHICS, MOUSE AND KEYBOARD, CONTROLLER and CHEATS under
-OPTIONS in the pause menu. Saves and the logs are in the userdata folder (SAVES in the launcher opens it):
-k2xpc.log is the latest run, k2xpc.1.log to k2xpc.4.log the four before it.
-Something looks wrong (colours, flicker, missing things)? Press F9 while you see it. The game stands still for a few seconds and writes a
-picture and a recording to userdata/bug_reports. Look through that folder and the k2xpc logs in userdata: they hold names and addresses. Then send
-them to whoever gave you K2XPC-MP.
-In the game: keyboard and mouse, Xbox, DualShock 4, DualSense (PS5) and PS3 controllers. In the launcher: keyboard, mouse and Xbox controllers.
-PS3 controller: plug it in with its USB cable (no Bluetooth) and press SET UP PS3 CONTROLLER at the top of the launcher, once for each USB
-port. It then uses WinUSB, a driver that is part of Windows, and other programs cannot use it. To undo it: Device Manager, uninstall
-"PLAYSTATION(R)3 Controller", plug it in again.
+GOOD TO KNOW
+  - Everybody needs the same version. K2XPC-MP does not update itself: close it and copy the newer one over this folder.
+  - Your account has no password: it is a key on this PC, and gone with it. ONLINE, MORE, MY ACCOUNT, SAVE MY ACCOUNT writes it into a
+    file. On a new PC choose I HAVE AN ACCOUNT when K2XPC-MP asks for your name. Whoever has the file (.k2account) plays as you: send
+    it to nobody. DELETE MY ACCOUNT, on the same page, deletes your data at your servers.
+  - A friend's own server: copy the link they sent you, then open K2XPC-MP. An invitation file (.k2invite) can be dropped on its window.
+    To host yourself: ONLINE, HOST ON THIS PC, and read HOSTING.txt before others join.
+  - ENTER or a click skips the opening film. LANGUAGE is in the main menu under PC SETTINGS: 16 languages; French, Italian, German,
+    Spanish, Polish and Russian also have voices. PC SETTINGS and OPTIONS have display, graphics, mouse, keyboard and controller.
+  - JOIN FRIEND puts you in your friend's squad and team. To play against each other, leave the squad on the SQUADS page (key Z), then
+    change sides under FACTIONS.
+  - Keyboard and mouse, Xbox, DualShock 4, DualSense and PS3 controllers work. A PS3 controller needs its USB cable and SET UP PS3
+    CONTROLLER at the top of the launcher, once for each USB port. It then uses WinUSB, a driver that is part of Windows, and other
+    programs cannot use it. To undo it: Device Manager, uninstall "PLAYSTATION(R)3 Controller", plug it in again.
+  - TOOLS in the launcher: THREADS sets how much of the PC BUILD GAME CODE uses. Each thread can need 1.5 GB of memory.
+  - K2XPC Skip Launcher.exe starts the game without the launcher once everything is ready. Keep it here; a shortcut can go anywhere.
+  - Saves and logs are in the userdata folder (SAVES in the launcher). k2xpc.log is the latest run.
+  - Something looks wrong? Press F9 while you see it. The game stands still for a few seconds and writes a picture and a recording to
+    userdata\bug_reports. That folder and the logs hold names and internet addresses: look through them before you share them.
 
 CREDITS
 K2XPC-MP is a fork of K2XPC by dodoflump, who made the PC port. Its online play uses a changed MultiServer3, by GitHubProUser67 and others (GPLv3).

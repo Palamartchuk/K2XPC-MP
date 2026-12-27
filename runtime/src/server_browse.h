@@ -23,6 +23,10 @@ bool browse_waits(bool any = false);                   // an answer is on its wa
 int browse_news();                                     // another number whenever something changed
 void browse_hide(const ServerEntry& e, bool hide);     // leaves that server out, or takes it back, for good (servers_hidden.txt in the folder), after browse_start. The game reads it at its start
 bool browse_before(const ServerSeen& a, const ServerSeen& b); // the order in a list: those that answer, then where more people are, then the shorter delay; hidden ones last. For stable_sort: what is alike stays as the lists have it
+void browse_wait(bool on);                             // from now on each question also says that a player waits here for others (server_wait)
+// Who is there, on all of these servers together. waiting: launchers that wait, this one too if it does; from: the hour, UTC, at which the three hours begin that have most of the visits of the last week, -1: too few to say
+struct Company { int up = 0, people = 0, matches = 0, waiting = 0, from = -1; int64_t last = 0; };
+Company company(const std::vector<ServerSeen>& all);
 
 // The public servers: links in one file, the most important first, one in each line (online/server.txt). The word "main" after a link: the project's own server. K2XPC-MP before 0.1.2 takes the first link and passes over the rest
 constexpr size_t kPublicMax = 16;

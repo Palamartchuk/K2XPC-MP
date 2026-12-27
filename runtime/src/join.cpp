@@ -37,16 +37,20 @@ static bool info_of(const Json& j, ServerInfo& i) {
     int64_t n; const Json* v = j.at("server_version"), * e = j.at("entry"); if (!v || !json_whole(*v, n) || n < 1 || n > 1000000) return false; i.version = (int)n;
     if (!said(j, "name", i.name, 40) || !said(j, "operator", i.who, 40) || !said(j, "rules", i.rules, 300) || !e || e->kind != Json::text) return false; i.open = e->s == "open";
     if (const Json* t = j.at("tunnel")) { if (t->kind != Json::text || t->s.size() > 80) return false; i.tunnel = lower(t->s); }
-    for (auto [k, to] : { std::pair{ "players", &i.players }, std::pair{ "matches", &i.matches } }) if (const Json* x = j.at(k)) { if (!json_whole(*x, n) || n > 1000000) return false; *to = (int)n; } return true;
+    for (auto [k, to] : { std::pair{ "players", &i.players }, std::pair{ "matches", &i.matches } }) if (const Json* x = j.at(k)) { if (!json_whole(*x, n) || n > 1000000) return false; *to = (int)n; }
+    if (const Json* x = j.at("waiting"); x && json_whole(*x, n) && n >= 0) i.waiting = (int)std::min<int64_t>(n, 1000); if (const Json* x = j.at("last"); x && json_whole(*x, n) && n > 0) i.last = n; // only said to the player: a strange one is left out
+    if (const Json* x = j.at("hours"); x && x->kind == Json::list && x->l.size() == 24) for (int k = 0; k < 24; k++) i.hours[k] = json_whole(x->l[k], n) && n > 0 && n <= 7 ? (int)n : 0; return true;
 }
 static std::string version_problem(const std::string& who, int theirs) {
     return theirs == kServerVersion ? "" : theirs > kServerVersion ? who + "is newer than this K2XPC-MP. Get the new version of K2XPC-MP." : who + "is older than this K2XPC-MP. Its host has to get the new version."; }
 
-std::string server_info(const ServerEntry& e, ServerInfo& i, const ServerRoute& route) {
+static std::string info_from(const std::string& path, const ServerEntry& e, ServerInfo& i, const ServerRoute& route) {
     i = {}; if (std::string w = server_entry_check(e); !w.empty()) return w; const std::string who = called(e); std::string b;
-    if (std::string w = ask(who, e.address, route, get("/k2mp/info"), b, [&](PCCERT_CONTEXT c) { return signed_by(c, e.root) ? std::string() : who + "is not the one this entry is for: its certificate is another one. Ask the host for a new invitation."; }); !w.empty()) return w;
+    if (std::string w = ask(who, e.address, route, get(path), b, [&](PCCERT_CONTEXT c) { return signed_by(c, e.root) ? std::string() : who + "is not the one this entry is for: its certificate is another one. Ask the host for a new invitation."; }); !w.empty()) return w;
     Json j; ServerInfo r; if (!json_read(b, j) || !info_of(j, r)) return who + "gave an answer that cannot be read."; i = r; return version_problem(who, r.version);
 }
+std::string server_info(const ServerEntry& e, ServerInfo& i, const ServerRoute& route) { return info_from("/k2mp/info", e, i, route); }
+std::string server_wait(const ServerEntry& e, const std::string& id, ServerInfo& i, const ServerRoute& route) { return info_from("/k2mp/wait/" + id, e, i, route); }
 static bool match_of(const Json& j, OpenMatch& m) { // nothing of it is used unless all of it is as it should be
     auto num = [&](const char* k, uint32_t& to, int64_t most) { int64_t n; const Json* v = j.at(k); if (!v || !json_whole(*v, n) || n > most) return false; to = (uint32_t)n; return true; }; const Json* name = j.at("name"), * state = j.at("state"), * lock = j.at("lock"), * f = j.at("fields");
     if (j.kind != Json::object || !num("id", m.id, 0x7FFFFFFF) || !m.id || !num("on", m.players, 256) || !num("min", m.least, 256) || !num("max", m.most, 256) || !num("level", m.level, 0xFFFFFFFF) || !num("skill", m.skill, 0xFFFFFFFF) || !num("rules", m.rules, 0xFFFFFFFF)) return false;

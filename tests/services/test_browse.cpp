@@ -4,6 +4,7 @@
 #include "../../runtime/src/join.h"
 #include "../../runtime/src/net.h"
 #include "../../runtime/src/net_settings.h"
+#include "../../runtime/src/public_news.h"
 #include "../../runtime/src/server_browse.h"
 #include "../../runtime/src/tunnel.h"
 #include "../../runtime/src/warzone.h"
@@ -41,6 +42,12 @@ static void order() { // people first, then the shorter way
     auto one = [](const char* id, int people, int delay, bool up = true, bool hidden = false) { ServerSeen s; s.e.id = id; s.asked = true; s.info.players = people; s.delay = delay; s.hidden = hidden; if (!up) s.wrong = "off"; return s; }; ServerSeen fresh; fresh.e.id = "new";
     std::vector<ServerSeen> l{ one("hidden", 90, 1, true, true), one("off", 0, 5, false), fresh, one("far", 2, 180), one("silent", -1, 1), one("near", 2, 12), one("same", 2, 14), one("full", 7, 300), one("unknown", 2, -1) }; std::stable_sort(l.begin(), l.end(), browse_before); std::string o; for (auto& s : l) o += s.e.id + " ";
     CHECK(o == "full near same far unknown silent new off hidden ", "%s", o.c_str()); }
+static void news(const fs::path& folder) { // the same file: the newest version and the weekly meeting, in lines that older versions pass over
+    PublicNews n = public_news_in("# The servers\r\n# newest 0.1.10\r\n# meet Saturday 20:30\r\n" + link_of(1, 'a') + "\n" + link_of(2, 'b') + "/" + std::string(26, 'A') + "\n"); CHECK(n.newest == "0.1.10" && n.day == 6 && n.minute == 1230 && n.keys.size() == 1 && n.keys[0] == std::string(64, 'a'), "%s %d %d %zu", n.newest.c_str(), n.day, n.minute, n.keys.size());
+    _wputenv_s(L"KZ_ONLINE_PUBLIC", (folder / "public.txt").c_str()); put(folder / "public.txt", "# newest 0.1.10\n# meet Saturday 20:30\n" + link_of(1, 'a') + "\n"); CHECK(public_links(folder).size() == 1 && public_news(folder).newest == "0.1.10", "the kept copy has it"); fs::remove(folder / "servers_public.txt"); CHECK(public_news(folder).newest.empty() && public_news(folder).day == -1);
+    for (const char* bad : { "", "#newest 0.1.4", "# newest", "# newest soon", "# newest 0.1.", "# newest 1.2.3.4.5", "# newest 0.1.4 beta", "# meet", "# meet Caturday 20:00", "# meet Saturday 24:00", "# meet Saturday 20:60", "# meet Saturday 20", "# meet Saturday 20:00 or so", "# meet saturday 20:00" }) { n = public_news_in(bad); CHECK(n.newest.empty() && n.day == -1 && n.keys.empty(), "%s", bad); }
+    CHECK(version_newer("0.1.10", "0.1.9") && version_newer("0.2", "0.1.9") && version_newer("1.0", "0.9.9") && !version_newer("0.1.3", "0.1.3") && !version_newer("0.1.2", "0.1.3") && !version_newer("", "0.1.3") && !version_newer("0.1.4", ""));
+    n = public_news_in("# meet Saturday 20:00"); constexpr int64_t SAT = 1766779200, DAY = 86400; /* Friday 26 December 2025 20:00 UTC */ CHECK(next_meeting(n, SAT) == SAT + DAY, "%lld", (long long)next_meeting(n, SAT)); CHECK(next_meeting(n, SAT + DAY) == SAT + DAY && next_meeting(n, SAT + DAY + 7199) == SAT + DAY, "while it lasts"); CHECK(next_meeting(n, SAT + DAY + 7200) == SAT + 8 * DAY, "then the next"); CHECK(!next_meeting(PublicNews{}, SAT)); }
 static void filters() { // as the game asks when nothing was chosen in JOIN GAME, and with one thing chosen each
     OpenMatch m; m.id = 2; m.players = 1; m.least = 1; m.most = 40; m.level = 255; m.skill = 0; m.rules = 31; const uint32_t f[8] = { 0, 1, 0, 32, 31, 1, 0x3D49D10D, 13086 }; for (int i = 0; i < 8; i++) m.field[i] = f[i];
     const std::vector<MatchFilter> usual = { { 11, ~0u, 3, 0 }, { 9, ~0u, 5, 0 }, { 7, 2, 5, 0 }, { 5, ~0u, 5, 0 } }; CHECK(match_fits(m, usual)); CHECK(match_fits(m, {})); auto also = [&](MatchFilter x) { auto a = usual; a.push_back(x); return match_fits(m, a); };
@@ -50,7 +57,14 @@ static void filters() { // as the game asks when nothing was chosen in JOIN GAME
     const std::string s = "ANsAAAAAAAAAADMe//////////8AIV1dAgAAAAAAAAAhCg/A/////wD4ADIKBTIFHgAAPAEDBQMFBAYeBQAAAAAAAAAAAAAA//gCPDwCWh4EtDwAAcgZChQDHhR4BQAAAAEAAgADAAQABQAGAAf/////////////////////AAIAAAAAAgAPgQEAIAYCAAAB/////wAAAAA="; CHECK(match_state_ok(s));
     for (const std::string& b : { std::string(), s.substr(1), s + "=", s + s, std::string("AA=A"), std::string("A==="), std::string("AAA\""), std::string("AA A"), std::string(256, 'A') }) CHECK(!match_state_ok(b), "%s", b.c_str()); CHECK(match_state_ok("AAA=") && match_state_ok("AA==") && match_state_ok(std::string(252, 'A')));
 }
+static void who_is_there() { // on all servers together, for a player who finds nobody
+    std::vector<ServerSeen> v(3); for (auto& s : v) s.asked = true; auto c = company(v); CHECK(c.up == 3 && !c.people && !c.waiting && !c.last && c.from == -1);
+    v[0].info.players = 2; v[0].info.matches = 1; v[1].info.players = 1; v[2].info.players = 50; v[2].wrong = "off"; v[0].info.waiting = 2; v[1].info.waiting = 3; v[0].info.last = 1000; v[1].info.last = 2000; v[2].info.last = 3000; c = company(v);
+    CHECK(c.up == 2 && c.people == 3 && c.matches == 1 && c.waiting == 3 && c.last == 2000, "%d %d %d %d %lld", c.up, c.people, c.matches, c.waiting, (long long)c.last);
+    v[0].info.hours[23] = 2; v[1].info.hours[23] = 1; CHECK(company(v).from == -1, "two visits say nothing"); v[1].info.hours[0] = 2; v[0].info.hours[1] = 1; v[0].info.hours[12] = 1; CHECK(company(v).from == 23, "%d", company(v).from); for (int h = 2; h < 23; h++) v[0].info.hours[h] = 2; CHECK(company(v).from == -1, "at all hours alike");
+}
 static void against(const fs::path& server, const std::string& l1, const std::string& l2, const fs::path& folder) {
+    if (_wputenv_s(L"KZ_ONLINE_PUBLIC", (folder / "public.txt").c_str())) return;
     const fs::path file = folder / "public.txt", status = server / "status.json"; std::error_code ec; fs::remove(folder / "servers_public.txt", ec); std::string dead = l1; dead.replace(dead.find("join=") + 5, dead.find('/', dead.find("join=")) - dead.find("join=") - 5, "127.0.0.110"); dead[dead.size() - 1] = dead.back() == '0' ? '1' : '0';
     InviteLink a, b; CHECK(invite_link_find(l1, a) && invite_link_find(l2, b)); ServerEntry ea, eb; ServerInfo i; std::string w = server_look(a.address, ea, i, tunnel_route(a.address, a.tunnel)); CHECK(w.empty() && i.open, "%s", w.c_str()); w = server_look(b.address, eb, i, tunnel_route(b.address, b.tunnel)); CHECK(w.empty() && i.open, "%s", w.c_str()); if (!w.empty()) return;
     // what the server says of its matches; its file stands in for a match here. The lobby server writes it anew when something changed or after 30 s, so each question comes at once
@@ -79,6 +93,7 @@ static void against(const fs::path& server, const std::string& l1, const std::st
     CHECK(wait_for([] { return !browse_waits(); }, 15)); const int news = browse_news(); tell(good + "," + good); browse_ask(0); CHECK(wait_for([] { return browse_seen()[0].matches.size() == 2; }) && browse_news() != news, "asked anew");
     // it moved: the player has the old address, where nobody answers, and our list the new one, which answers long before that is known
     { ServerSeen old = own; old.e.address = "127.0.0.110"; tell(good); browse_start({}, "", folder, false); browse_start({ old }, player_key_make(), folder, true); CHECK(wait_for([&] { const auto s = browse_seen(); return !s.empty() && s[0].e.id == ea.id && s[0].up() && s[0].own && s[0].e.address == ea.address; }, 1.5), "found at its new address at once"); CHECK(wait_for([] { return !browse_waits(true); }, 15)); s = browse_seen(); CHECK(s.size() == 2 && s[0].up() && s[0].e.address == ea.address, "and stays there when the old one has failed"); CHECK(wait_for([&] { tell(""); return m.empty(); }, 6)); }
+    browse_wait(true); CHECK(wait_for([] { const auto s = browse_seen(); return s[0].info.waiting == 1 && s[0].up() && s[1].up(); }, 15), "a launcher that waits is counted, and a server that does not know this is still there"); browse_ask(0); CHECK(wait_for([] { return !browse_waits(); }, 15) && browse_seen()[0].info.waiting == 1, "once"); CHECK(server_info(ea, i, tunnel_route(ea.address, ea.tunnel)).empty() && i.waiting == 1); browse_wait(false);
     own.e.address = "127.0.0.110"; browse_start({ own }, player_key_make(), folder, true); CHECK(browse_seen().size() == 2 && browse_seen()[1].e.id == eb.id, "what is known of the others stays"); put(file, "# none\n"); browse_start({}, "", folder, false); CHECK(browse_seen().empty(), "%zu", browse_seen().size());
 }
 // WARZONE over both, as the pages of the game ask for it: where it begins, a match of the other server chosen, one that is over, one server closed to strangers. Each run is a new player there: "per_address" in its access.json has to allow that
@@ -111,6 +126,6 @@ static void warzone(const fs::path& server, const std::string& l1, const std::st
     _wputenv_s(L"KZ_NET_ALL", L""); fs::remove(status, ec); browse_start({}, "", folder, false);
 }
 void test_browse(std::atomic<int>& c, std::atomic<int>& f, const fs::path& folder) {
-    checks = &c; failures = &f; WSADATA wd; WSAStartup(MAKEWORD(2, 2), &wd); fs::create_directories(folder); links(folder); order(); filters();
-    if (const char* e = getenv("KZ_TEST_BROWSE")) { std::istringstream s(e); std::string server, a, b; s >> server >> a >> b; CHECK(!b.empty(), "KZ_TEST_BROWSE: a folder and two links"); if (!b.empty()) { against(fs::u8path(server), a, b, folder); warzone(fs::u8path(server), a, b, folder); } } else printf("browse: not against servers (KZ_TEST_BROWSE)\n"); _wputenv_s(L"KZ_ONLINE_PUBLIC", (folder / "no-public.txt").c_str());
+    checks = &c; failures = &f; WSADATA wd; WSAStartup(MAKEWORD(2, 2), &wd); fs::create_directories(folder); links(folder); order(); news(folder); filters(); who_is_there();
+    if (const char* e = getenv("KZ_TEST_BROWSE")) { std::istringstream s(e); std::string server, a, b; s >> server >> a >> b; CHECK(!b.empty(), "KZ_TEST_BROWSE: a folder and two links"); if (!b.empty()) { against(fs::u8path(server), a, b, folder); warzone(fs::u8path(server), a, b, folder); } } else printf("browse: not against servers (KZ_TEST_BROWSE)\n"); _wputenv_s(L"KZ_ONLINE_PUBLIC", (folder / "no-public.txt").c_str()); // never empty: without it the real list is read, and a test would enter the servers in it
 }

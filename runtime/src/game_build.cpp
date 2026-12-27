@@ -86,6 +86,7 @@ int run_counting(const std::wstring& cmd, const fs::path& log, GameBuild& b) {
     t.join(); return code;
 }
 std::wstring q(const fs::path& p) { return L"\"" + p.wstring() + L"\""; }
+std::string utf8(const fs::path& p) { const auto u = p.u8string(); return std::string(u.begin(), u.end()); } // what the launcher shows, and what the linker reads: string() has only this Windows' own letters, and throws for others
 std::string tail(const fs::path& log) { std::ifstream f(log); std::string s((std::istreambuf_iterator<char>(f)), {}); if (s.size() > 1500) s = "..." + s.substr(s.size() - 1500); return s; }
 
 unsigned jobs_for_this_pc() {
@@ -198,7 +199,7 @@ bool game_build_run(GameBuild& b) {
     b.stage = BuildStage::check; b.done = 0; b.total = 0;
     std::string seg;
     switch (eboot_check(b.eboot, &seg)) {
-    case EbootState::missing: return fail("EBOOT.elf cannot be read: " + b.eboot.string());
+    case EbootState::missing: return fail("EBOOT.elf cannot be read: " + utf8(b.eboot));
     case EbootState::encrypted: return fail("EBOOT is still encrypted (as on the disc). Decrypt it with your own tools to EBOOT.elf first.");
     case EbootState::not_elf: return fail("EBOOT.elf is not a PS3 executable");
     case EbootState::other_copy: return fail("this EBOOT is not the one K2XPC is made for (BCES00081, BCUS98116 or BCAS20066 with update " + std::string(kGameRequired.app_ver) + " installed)");
@@ -210,7 +211,7 @@ bool game_build_run(GameBuild& b) {
     const fs::path self = fs::read_symlink("/proc/self/exe"), implib = T / "sdk/game/exports.cpp";
 #endif
     for (const fs::path& p : { T / RECOMPILER, T / "tools/hooks.txt", T / "tools/spurecomp/spurecomp.py", T / CLANG, T / LINKER, implib, T / "sdk/game/k2xpc_game.def" })
-        if (!fs::exists(p)) return fail("this K2XPC is incomplete: " + p.string() + " is missing");
+        if (!fs::exists(p)) return fail("this K2XPC is incomplete: " + utf8(p) + " is missing");
     fs::path python = T / PYTHON; if (const wchar_t* e = _wgetenv(L"KZ_PYTHON")) python = e;
     std::error_code ec; fs::remove_all(work, ec); fs::create_directories(work / "ppu"); fs::create_directories(work / "spu"); fs::create_directories(work / "obj");
     const fs::path ppu = work / "ppu", spu = work / "spu", obj = work / "obj";
@@ -228,7 +229,7 @@ bool game_build_run(GameBuild& b) {
     if (int r = run(q(T / RECOMPILER) + L" " + q(b.eboot) + L" " + q(ppu) + L" " + q(T / "tools/hooks.txt") + L" --jobs " + std::to_wstring(workers), work / "ppurecomp.log"); r) return fail("the PPU recompiler failed (" + std::to_string(r) + "):\n" + tail(work / "ppurecomp.log"));
     if (b.cancel) return fail("cancelled");
     b.stage = BuildStage::spu;
-    if (int r = run(q(python) + L" -E -s " + q(T / "tools/spurecomp/spurecomp.py") + L" " + q(b.eboot) + L" " + q(spu) + L" --jobs " + std::to_wstring(workers), work / "spurecomp.log"); r) return fail(r < 0 ? "Python cannot be started: " + python.string() : "the SPU recompiler failed (" + std::to_string(r) + "):\n" + tail(work / "spurecomp.log"));
+    if (int r = run(q(python) + L" -E -s " + q(T / "tools/spurecomp/spurecomp.py") + L" " + q(b.eboot) + L" " + q(spu) + L" --jobs " + std::to_wstring(workers), work / "spurecomp.log"); r) return fail(r < 0 ? "Python cannot be started: " + utf8(python) : "the SPU recompiler failed (" + std::to_string(r) + "):\n" + tail(work / "spurecomp.log"));
     if (b.cancel) return fail("cancelled");
 
     // Compile: the flags of CMakeLists.txt (Release), PPU and SPU each with their own
@@ -287,7 +288,7 @@ bool game_build_run(GameBuild& b) {
     b.stage = BuildStage::link;
     const fs::path dll = work / MODULE;
 #ifdef _WIN32
-    { std::wofstream rsp(work / "link.rsp"); for (auto& u : units) rsp << q(u.o) << L"\n"; rsp << q(implib) << L"\n"; }
+    { std::ofstream rsp(work / "link.rsp"); for (auto& u : units) rsp << "\"" << utf8(u.o) << "\"\n"; rsp << "\"" << utf8(implib) << "\"\n"; } // in UTF-8, as lld reads it: a folder can have any letters
     if (int r = run(q(T / LINKER) + L" /nologo /dll /machine:x64 /INCREMENTAL:NO /NODEFAULTLIB /NOENTRY /OPT:REF /OPT:ICF /DEF:" + q(T / "sdk/game/k2xpc_game.def") +
                     L" /implib:" + q(work / "k2xpc_game.lib") + L" /out:" + q(dll) + L" @" + q(work / "link.rsp"), work / "link.log"); r)
         return fail("linking failed (" + std::to_string(r) + "):\n" + tail(work / "link.log"));
@@ -296,7 +297,7 @@ bool game_build_run(GameBuild& b) {
     if (int r = run(q(T / LINKER) + L" -shared -O1 --gc-sections --icf=safe -z now -z relro -z noexecstack --hash-style=gnu -soname k2xpc_game.so -o " + q(dll) + L" @" + q(work / "link.rsp"), work / "link.log"); r)
         return fail("linking failed (" + std::to_string(r) + "):\n" + tail(work / "link.log"));
 #endif
-    fs::rename(dll, b.out / MODULE, ec); if (ec) { fs::copy_file(dll, b.out / MODULE, fs::copy_options::overwrite_existing, ec); if (ec) return fail("cannot write " + (b.out / MODULE).string()); }
+    fs::rename(dll, b.out / MODULE, ec); if (ec) { fs::copy_file(dll, b.out / MODULE, fs::copy_options::overwrite_existing, ec); if (ec) return fail("cannot write " + utf8(b.out / MODULE)); }
     if (!_wgetenv(L"KZ_KEEP_BUILD")) fs::remove_all(work / "ppu", ec), fs::remove_all(work / "spu", ec), fs::remove_all(work / "obj", ec), fs::remove(pch, ec); // 300 MB of sources and objects
     }
 
@@ -306,7 +307,7 @@ bool game_build_run(GameBuild& b) {
     fs::create_directories(programs.parent_path(), ec); fs::create_directories(gpu, ec);
     std::wstring packs; for (int n = 1; n <= 9; n++) if (!b.dlc[n].empty()) packs += L" --pack " + std::to_wstring(n) + L" " + q(b.dlc[n]);
     if (int r = run(q(python) + L" -E -s " + q(T / "tools/shaders/prepare.py") + L" " + q(archive) + L" " + q(b.eboot) + L" " + q(T / "sdk/shaders/pipelines.k2x") + L" " + q(programs) + L" " + q(gpu) + L" --jobs " + std::to_wstring(b.jobs ? b.jobs : std::max(1u, game_build_threads() - 1)) + (fs::is_directory(patches) ? L" --patches " + q(patches) : L"") + packs, work / "shaders.log"); r)
-        return fail(r < 0 ? "Python cannot be started: " + python.string() : "collecting the shaders failed (" + std::to_string(r) + "):\n" + tail(work / "shaders.log"));
+        return fail(r < 0 ? "Python cannot be started: " + utf8(python) : "collecting the shaders failed (" + std::to_string(r) + "):\n" + tail(work / "shaders.log"));
     if (b.cancel) return fail("cancelled");
     b.stage = BuildStage::pipelines;
     if (!translator_current(gpu)) { fs::remove(gpu / "driver_cache.bin", ec); fs::remove(gpu / "translator.txt", ec); } // made with other shader code: nothing of it would be used again

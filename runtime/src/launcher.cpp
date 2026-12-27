@@ -43,18 +43,26 @@ template <class T> struct Com { T* p = nullptr; Com() = default; Com(const Com&)
     Com& operator=(Com&& o) noexcept { if (this != &o) { if (p) p->Release(); p = o.p; o.p = nullptr; } return *this; } ~Com() { if (p) p->Release(); } T* operator->() const { return p; } T** put() { if (p) { p->Release(); p = nullptr; } return &p; } operator T*() const { return p; } };
 
 constexpr char SYSTEM[] = "Windows"; // what opens the .iso
+constexpr wchar_t kHowTo[] = L"https://github.com/Palamartchuk/K2XPC-MP#game-files"; // SHOW ME HOW
 #include "launcher_data.inc"
 
 // CHOOSE FOLDER: another folder to look in for the game and the updates, kept in k2xpc.cfg. Choosing K2XPC's own folder goes back to it.
 bool pick_data_folder(HWND owner) {
     IFileOpenDialog* d = nullptr; if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) return false;
-    DWORD o = 0; d->GetOptions(&o); d->SetOptions(o | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST); d->SetTitle(L"Choose the folder with the game, update 1.29 and update 1.28's data");
+    DWORD o = 0; d->GetOptions(&o); d->SetOptions(o | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST); d->SetTitle(launcher_say(L"Choose the folder that has your game or its updates").c_str());
     IShellItem* start = nullptr; std::error_code ec; if (fs::is_directory(data_folder, ec) && SUCCEEDED(SHCreateItemFromParsingName(data_folder.c_str(), nullptr, IID_PPV_ARGS(&start)))) { d->SetFolder(start); start->Release(); }
     bool ok = false; IShellItem* r = nullptr; wchar_t* p = nullptr;
     if (SUCCEEDED(d->Show(owner)) && SUCCEEDED(d->GetResult(&r)) && SUCCEEDED(r->GetDisplayName(SIGDN_FILESYSPATH, &p))) {
-        const fs::path f = fs::path(p).lexically_normal(); chosen_scan = fs::equivalent(f, default_data_folder(), ec) ? fs::path() : f; data_folder = chosen_scan.empty() ? default_data_folder() : chosen_scan; save_folder(); ok = true; }
+        use_folder(p); save_folder(); ok = true; }
     if (p) CoTaskMemFree(p); if (r) r->Release(); d->Release(); return ok;
 }
+
+// The same by dropping it on the window: a folder, the .iso or a packed update in it
+bool drop_data(const fs::path& f) {
+    std::error_code ec; const std::wstring e = f.extension().wstring(); const bool dir = fs::is_directory(f, ec); bool one = dir; for (const wchar_t* k : { L".iso", L".pkg", L".rar", L".zip", L".7z" }) one |= !_wcsicmp(e.c_str(), k);
+    if (!one || !missing_something()) return false; /* once all is there, only CHOOSE FOLDER changes it */ use_folder(dir ? f : f.parent_path()); save_folder(); check(); return true;
+}
+void open_url(const wchar_t* u) { if (!getenv("KZ_LAUNCHER_SHOTS")) ShellExecuteW(nullptr, L"open", u, nullptr, nullptr, SW_SHOWNORMAL); }
 
 // ---- the page
 constexpr float W = 1280, H = 720;
@@ -88,7 +96,7 @@ struct Ui {
     HWND hwnd = nullptr; Com<ID2D1Factory> d2d; Com<ID2D1RenderTarget> rt; Com<ID2D1HwndRenderTarget> hrt; Com<IWICBitmap> offscreen; Com<IDWriteFactory> dw; Com<IWICImagingFactory> wic; // offscreen: KZ_LAUNCHER_SHOTS, for tests
     Com<IDWriteTextFormat> f_brand, f_sub, f_title, f_label, f_value, f_button, f_small, f_clock;
     Com<ID2D1Bitmap> icon, pic; fs::path art_from;
-    std::vector<Button> buttons; int focus = 0; float scale = 1, ox = 0, oy = 0; double t0 = 0; bool quit = false, updated = false, asked = false; LaunchChoice choice;
+    std::vector<Button> buttons; int focus = 0; float scale = 1, ox = 0, oy = 0; double t0 = 0; bool quit = false, updated = false, asked = false, tools = false; /* TOOLS is open: what is seldom needed */ LaunchChoice choice;
     // What costs is drawn once and kept: the field, and the page with its texts, on layers of the window's size. A frame is then the field, the ribbons (one small picture), the chosen button's light and
     // the page. The page is drawn again when what it says changes (page_key), and once a second. Before (1.0.4) everything was drawn at every refresh of the monitor: 24 shapes and each text four times (GitHub issues 51 and 53).
     Com<ID2D1BitmapRenderTarget> field, page_layer; Com<ID2D1Bitmap> ribbon_picture; bool by_pad = false; LPARAM mouse_last = -1; /* a controller was used last: its buttons are named */ std::wstring drawn_key; double drawn_at = -9, painted = -9; bool active = true, shown = true;
@@ -153,26 +161,33 @@ struct Ui {
         if (ribbon_picture) rt->DrawBitmap(ribbon_picture, { 0, TOP, W, TOP + PH * STEP }, 1, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
     }
 
+    static std::wstring packed_say(const Info& i) { // the update is there, but as it was downloaded
+        return i.hint.empty() ? L"" : i.hint_is == 2 ? wide("\"" + i.hint + "\" is still packed. Unpack it here.") : wide("\"" + shorter(i.hint) + "\" is an update that is still packed. In RPCS3 press File, Install Packages, then copy its folder dev_hdd0\\game\\" + i.sfo.title_id + " here."); }
+    static std::string shorter(const std::string& s) { return s.size() <= 34 ? s : s.substr(0, 22) + "\xE2\x80\xA6" + s.substr(s.size() - 11); }
     std::wstring status_line(const Info& i, uint32_t& color) {
-        color = 0xFFD56A;
+        constexpr uint32_t BAD = 0xFF9484; color = 0xFFD56A;
         switch (i.status) {
         case Status::checking: return L"Checking\x2026";
         case Status::combining: return L"Putting update 1.29 and 1.28's data together\x2026";
-        case Status::no_folder: case Status::no_game: return L"Put the game (a folder or a decrypted .iso), update 1.29 (with its decrypted EBOOT.elf) and update 1.28's data in the DATA FOLDER above, then SCAN AGAIN.";
-        case Status::iso_problem: case Status::bad_archive: color = 0xFF9484; return wide(i.detail);
+        case Status::no_place: color = BAD; return wide(i.detail);
+        case Status::no_folder: case Status::no_game: if (!i.hint.empty()) return i.hint_is == 3 ? wide("\"" + i.hint + "\" has what belongs in a folder PS3_GAME. Rename it to PS3_GAME.") : wide("\"" + i.hint + "\" is still packed. Unpack it here.");
+            return i.have_update ? L"The updates are there. The game is missing: put the disc, as a decrypted .iso or a folder, into the DATA FOLDER, or press CHOOSE FOLDER to show where it is." : L"Put your Killzone 2 into the DATA FOLDER: the disc, as a decrypted .iso or a folder, and updates 1.28 and 1.29. Or press CHOOSE FOLDER to show where they are.";
+        case Status::iso_problem: case Status::bad_archive: color = BAD; return wide(i.detail);
         case Status::other_disc: color = 0xFF9484; return L"This disc is " + wide(i.sfo.title_id) + (i.detail == "other" ? L", and its update holds other game code than K2XPC is made for. Use the European (BCES00081), USA (BCUS98116) or Asian disc (BCAS20066)."
             : L", which K2XPC does not know. It works if the disc's own update 1.29 is the same game code: put that update with its decrypted EBOOT.elf, and update 1.28's data, in the DATA FOLDER, then SCAN AGAIN.");
-        case Status::no_update: return !i.detail.empty() ? L"The game is there, but not update 1.29: " + wide(i.detail) + L". Extract update 1.29 again into an empty folder of its own, with its decrypted EBOOT.elf in USRDIR, then SCAN AGAIN." : L"The game is there. Update 1.29 is missing: put it (a folder with USRDIR and its decrypted EBOOT.elf) in the DATA FOLDER, then SCAN AGAIN.";
-        case Status::no_eboot: return L"Update 1.29 is there, but its USRDIR\\EBOOT.elf is missing: decrypt its EBOOT.BIN with your own tools and save it as USRDIR\\EBOOT.elf.";
-        case Status::no_update_data: color = 0xFF9484; return !i.detail.empty() ? L"Putting 1.29 and 1.28 together failed: " + wide(i.detail) : L"The game and update 1.29 are there. Update 1.28's data is missing: put the extracted 1.28 update" + ([&] { const GameVersion* v = game_version(i.sfo.title_id); return v && v->alike; }() ? L"" : L" of " + wide(i.sfo.title_id)) + L" in the DATA FOLDER, then SCAN AGAIN.";
-        case Status::encrypted: color = 0xFF9484; return L"The update's EBOOT is still encrypted. Decrypt it with your own tools and save it as USRDIR\\EBOOT.elf.";
+        case Status::no_update: if (const std::wstring h = packed_say(i); !h.empty()) return h;
+            return !i.detail.empty() ? L"The game is there, but not update 1.29: " + wide(i.detail) + L". Extract update 1.29 again into an empty folder of its own, with its decrypted EBOOT.elf in USRDIR." : L"The game is there. Now update 1.29, extracted and with its EBOOT decrypted. SHOW ME HOW has the steps.";
+        case Status::no_eboot: return L"Update 1.29 is there, but without a program: USRDIR has neither EBOOT.BIN nor EBOOT.elf. Extract the update again.";
+        case Status::no_update_data: if (const std::wstring h = packed_say(i); !h.empty()) return h; color = i.detail.empty() ? 0xFFD56A : BAD;
+            return !i.detail.empty() ? L"Putting 1.29 and 1.28 together failed: " + wide(i.detail) : L"Almost: update 1.28 is needed too, because 1.29 has only the program. Extract it into the DATA FOLDER.";
+        case Status::encrypted: return L"The update's EBOOT.BIN is still encrypted. In RPCS3 press Utilities, Decrypt PS3 Binaries and choose it: EBOOT.elf appears beside it.";
         case Status::not_elf: color = 0xFF9484; return L"EBOOT.elf is not a PS3 executable.";
-        case Status::other_copy: color = 0xFF9484; return L"This EBOOT is not the one K2XPC is made for: it needs the decrypted EBOOT of update 1.29 (Europe, USA or Asia).";
-        case Status::needs_build: return L"Decrypted and matching \x2713   The game code is built from it on this PC, once.";
-        case Status::building: return L"Decrypted and matching \x2713";
-        case Status::build_failed: color = 0xFF9484; return L"Decrypted and matching \x2713   Building the game code failed.";
-        case Status::needs_shaders: return L"Decrypted and matching \x2713   Game code built \x2713   The shaders are to be prepared again.";
-        case Status::ready: color = 0x8FE6A4; return L"Decrypted and matching \x2713   Game code built \x2713   Shaders ready \x2713";
+        case Status::other_copy: color = 0xFF9484; return L"This EBOOT is not that of update 1.29. K2XPC needs the decrypted EBOOT of update 1.29 (Europe, USA or Asia).";
+        case Status::needs_build: color = 0x8FE6A4; return L"Everything is there. Press BUILD GAME CODE.";
+        case Status::building: color = 0x8FE6A4; return L"Everything is there.";
+        case Status::build_failed: color = BAD; return L"Building the game code failed.";
+        case Status::needs_shaders: return L"Press PREPARE SHADERS, then you can play.";
+        case Status::ready: color = 0x8FE6A4; return L"Ready to play \x2713";
         }
         return {};
     }
@@ -184,13 +199,18 @@ struct Ui {
         if (const int at = online::buttons(add, keep); at != -1) { focus = at; return; } // -2: none of them, a key of the drawn keyboard is chosen
         auto threads = [&] { const size_t at = buttons.size(); add(threads_label(), [this, at] { next_threads(); save_folder(); if (at < buttons.size()) buttons[at].label = threads_label(); }); };
         auto bye = [this] { quit = true; }; auto open_data = [] { ensure_data_folder(); ShellExecuteW(nullptr, L"open", data_folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL); };
-        auto rescan = [] { check(); }; auto choose = [&] { add(L"CHOOSE FOLDER", [this] { if (pick_data_folder(hwnd)) check(); }); }; auto data_buttons = [&] { add(L"OPEN DATA FOLDER", open_data); choose(); add(L"SCAN AGAIN", rescan); };
+        auto rescan = [] { check(); }; auto choose = [&] { add(L"CHOOSE FOLDER", [this] { if (pick_data_folder(hwnd)) check(); }); }; auto data_buttons = [&] { add(L"OPEN DATA FOLDER", open_data); choose(); add(L"SHOW ME HOW", [] { open_url(kHowTo); }); add(L"SCAN AGAIN", rescan); };
+        auto more = [&] { add(L"TOOLS", [this, s] { tools = true; rebuild_buttons(s); }); }; auto close = [&] { add(L"BACK", [this] { back(); }); }; if (s != Status::ready && s != Status::needs_build && s != Status::needs_shaders) tools = false;
         switch (s) {
-        case Status::ready: add(L"PLAY", [this] { std::lock_guard g(info_lock); choice = ready_choice(); quit = true; }); add(L"OPEN DATA FOLDER", open_data); choose(); add(L"SAVES", [] { fs::create_directories(root / "userdata"); ShellExecuteW(nullptr, L"open", (root / "userdata").c_str(), nullptr, nullptr, SW_SHOWNORMAL); }); add(L"REBUILD", [this] { start_build(); }); add(L"CLEAR SHADER CACHE", [this] { game_shaders_clear(root / "game", root / "userdata/gpu"); std::lock_guard g(info_lock); info.status = Status::needs_shaders; }); add(L"QUIT", bye); break;
-        case Status::needs_build: add(L"BUILD GAME CODE", [this] { start_build(); }); threads(); add(L"OPEN DATA FOLDER", open_data); choose(); add(L"QUIT", bye); break;
-        case Status::needs_shaders: add(L"PREPARE SHADERS", [this] { start_build(true); }); threads(); add(L"OPEN DATA FOLDER", open_data); choose(); add(L"QUIT", bye); break;
+        case Status::ready:
+            if (tools) { add(L"OPEN DATA FOLDER", open_data); choose(); add(L"REBUILD", [this] { tools = false; start_build(); }); add(L"CLEAR SHADER CACHE", [this] { tools = false; game_shaders_clear(root / "game", root / "userdata/gpu"); std::lock_guard g(info_lock); info.status = Status::needs_shaders; }); close(); break; }
+            add(L"PLAY", [this] { std::lock_guard g(info_lock); choice = ready_choice(); quit = true; }); add(L"SAVES", [] { fs::create_directories(root / "userdata"); ShellExecuteW(nullptr, L"open", (root / "userdata").c_str(), nullptr, nullptr, SW_SHOWNORMAL); }); more(); add(L"QUIT", bye); break;
+        case Status::needs_build: case Status::needs_shaders:
+            if (tools) { threads(); add(L"OPEN DATA FOLDER", open_data); choose(); close(); break; }
+            if (s == Status::needs_build) add(L"BUILD GAME CODE", [this] { start_build(); }); else add(L"PREPARE SHADERS", [this] { start_build(true); }); more(); add(L"QUIT", bye); break;
         case Status::build_failed: add(L"TRY AGAIN", [this] { start_build(); }); threads(); add(L"OPEN DATA FOLDER", open_data); choose(); add(L"QUIT", bye); break;
         case Status::building: add(L"CANCEL", [] { if (build) build->cancel = true; }); break;
+        case Status::no_place: add(L"QUIT", bye); break;
         case Status::checking: case Status::combining: add(L"QUIT", bye); break;
         default: data_buttons(); add(L"QUIT", bye); break;
         }
@@ -200,21 +220,22 @@ struct Ui {
             buttons.back().top = true;
             if (ps3_left > 0) { buttons.push_back({ ps3_busy ? L"SETTING UP\x2026" : L"SET UP PS3 CONTROLLER", [this] { ps3_start_setup(hwnd); } }); buttons.back().top = buttons.back().ps3 = true; } }
         if (kFork) std::erase_if(buttons, [](const Button& b) { return b.top && !b.ps3; }); // no CHECK FOR UPDATES
-        if (s == Status::ready) { buttons[0].act = online::play; size_t at = 1; online::main_buttons([&](const std::wstring& l, std::function<void()> f) { buttons.insert(buttons.begin() + at++, { l, std::move(f) }); }); }
-        focus = 0; (void)keep;                                       // a new state: its main action first
+        if (s == Status::ready && !tools) { buttons[0].act = online::play; size_t at = 1; online::main_buttons([&](const std::wstring& l, std::function<void()> f) { buttons.insert(buttons.begin() + at++, { l, std::move(f) }); }); }
+        focus = s == Status::building || s == Status::combining || s == Status::checking ? -1 : 0; (void)keep; // a new state: its main action first. While it works none, so that ENTER or the space bar does not end it
     }
     void online_attach() {
         online::attach({ hwnd, [this](const wchar_t* choose) { Status s; { std::lock_guard g(info_lock); s = info.status; } rebuild_buttons(s); for (size_t k = 0; k < buttons.size(); k++) if (buttons[k].label == choose) focus = (int)k; },
             [this] { std::lock_guard g(info_lock); choice = ready_choice(); quit = true; }, [] { save_folder(); }, [] { std::lock_guard g(info_lock); return info.status == Status::ready; } });
     }
-    void back() { if (!online::back()) quit = true; }
+    void back() { // ESC: while it builds it only goes to CANCEL
+        Status s; { std::lock_guard g(info_lock); s = info.status; } if (online::back()) return; if (tools) { tools = false; rebuild_buttons(s); for (size_t k = 0; k < buttons.size(); k++) if (buttons[k].label == L"TOOLS") focus = (int)k; } else if (s == Status::building) focus = 0; else quit = true; }
     void start_build(bool shaders_only = false) {
         Info i; { std::lock_guard g(info_lock); i = info; } if (i.eboot.empty() || (build && build->stage != BuildStage::done && build->stage != BuildStage::failed && build->stage != BuildStage::cancelled && build->stage != BuildStage::idle)) return;
         if (build_thread.joinable()) build_thread.join();
         build = std::make_unique<GameBuild>(); build->root = root; build->eboot = i.eboot; build->disc = i.folder; build->out = root / "game"; build->gpu = root / "userdata/gpu"; build->shaders_only = shaders_only; build->jobs = build_threads; std::copy(std::begin(i.dlc.file), std::end(i.dlc.file), build->dlc); std::error_code ec; fs::create_directories(build->out, ec);
         build_started = GetTickCount64(); { std::lock_guard g(info_lock); info.status = Status::building; }
         build_thread = std::thread([b = build.get()] {
-            const bool ok = game_build_run(*b); std::lock_guard g(info_lock);
+            bool ok = false; try { ok = game_build_run(*b); } catch (const std::exception& e) { { std::lock_guard g(b->lock); b->error = std::string("a folder or file could not be made or read (") + e.what() + ")"; } if (b->stage != BuildStage::cancelled) b->stage = BuildStage::failed; kz_log("game build: %s", b->message().c_str()); } std::lock_guard g(info_lock);
             if (ok) info.status = Status::ready; else { info.status = b->stage == BuildStage::cancelled ? (b->shaders_only ? Status::needs_shaders : Status::needs_build) : Status::build_failed; info.detail = b->stage == BuildStage::cancelled ? "" : b->message(); }
         });
     }
@@ -229,8 +250,8 @@ struct Ui {
     // Everything the page shows that can change: another key, another page
     std::wstring page_key() {
         std::wstring k; auto add = [&](auto v) { k += std::to_wstring((long long)v); k += L' '; }; RECT cr; GetClientRect(hwnd, &cr); SYSTEMTIME st; GetLocalTime(&st);
-        add(cr.right); add(cr.bottom); add(st.wMinute); add(focus); add(by_pad); add((int)updater.state.load()); add(asked); if (updater.busy()) add((uint64_t)updater.got / 500000); if (build) { add((int)build->stage.load()); add(build->done.load()); add(build->total.load()); }
-        k += online::key_of_page(); for (auto& b : buttons) k += b.label + L'|'; std::lock_guard g(info_lock); add((int)info.status); if (info.status == Status::building) add((GetTickCount64() - build_started) / 1000); k += info.folder.wstring() + L'|' + info.iso.wstring() + L'|' + info.update.wstring() + L'|' + info.data.wstring() + L'|' + data_folder.wstring() + L'|' + wide(info.detail) + wide(info.note); return k;
+        add(cr.right); add(cr.bottom); add(st.wMinute); add(focus); add(by_pad); add(tools); add((int)updater.state.load()); add(asked); if (updater.busy()) add((uint64_t)updater.got / 500000); if (build) { add((int)build->stage.load()); add(build->done.load()); add(build->total.load()); }
+        k += online::key_of_page(); for (auto& b : buttons) k += b.label + L'|'; std::lock_guard g(info_lock); add((int)info.status); if (info.status == Status::building) add((GetTickCount64() - build_started) / 1000); k += info.folder.wstring() + L'|' + info.iso.wstring() + L'|' + info.update.wstring() + L'|' + info.data.wstring() + L'|' + data_folder.wstring() + L'|' + wide(info.detail) + wide(info.note) + wide(info.hint); return k;
     }
     bool changed() { return page_key() != drawn_key; }
     Com<ID2D1BitmapRenderTarget> layer() { Com<ID2D1BitmapRenderTarget> l; rt->CreateCompatibleRenderTarget(l.put()); if (l) l->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE); return l; }
@@ -258,15 +279,15 @@ struct Ui {
     void page_texts(const Info& i) {
         const UpdateState us = updater.state;
         // the brand and the clock
-        text(kFork ? L"K2XPC-MP" : L"K2XPC", f_brand, { 64, 28, 400, 76 }, 0xFFFFFF); text(L"RUNS YOUR OWN COPY ON THIS PC", f_sub, { 66, 76, 600, 98 }, 0xD9D0C7);
+        text(kFork ? L"K2XPC-MP" : L"K2XPC", f_brand, { 64, 28, 400, 76 }, 0xFFFFFF); text(launcher_say(L"RUNS YOUR OWN COPY ON THIS PC"), f_sub, { 66, 76, 600, 98 }, 0xD9D0C7);
         if (!own_version.empty()) { uint32_t vc = 0xD9D0C7; std::wstring v = L"version " + own_version; if (us == UpdateState::newest) { v += L"  \x2713 up to date"; vc = 0x8FE6A4; } else if (us == UpdateState::unknown && asked) { v += L"  \x00B7  GitHub could not be reached"; vc = 0xFFD56A; } text(v, f_sub, { kFork ? 252.f : 186.f, 45, 800, 68 }, vc); }
         SYSTEMTIME st; GetLocalTime(&st); wchar_t clk[16]; swprintf(clk, 16, L"%02d:%02d", st.wHour, st.wMinute); text(clk, f_clock, { W - 200, 44, W - 64, 84 }, 0xFFFFFF);
         line({ 64, 112 }, { W - 64, 112 }, 0xFFFFFF, 0.22f);
         // the game: art and name, from the player's files
         const D2D1_RECT_F art{ 64, 134, 64 + 432, 134 + 238 };
         panel({ art.left - 1, art.top - 1, art.right + 1, i.sfo.title_id.empty() ? 454.f : 482.f });
-        if (icon) rt->DrawBitmap(icon, art, 1, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR); else { fill(art, 0x000000, 0.35f, 6); text(L"Your game's art appears here", f_small, { art.left + 20, art.top + 106, art.right, art.bottom }, 0xD0C9C2); }
-        const std::wstring title = i.sfo.title.empty() ? L"No game found" : wide(i.sfo.title); text(title, f_title, { art.left + 20, 392, art.right - 10, 440 }, 0xFFFFFF);
+        if (icon) rt->DrawBitmap(icon, art, 1, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR); else { fill(art, 0x000000, 0.35f, 6); text(launcher_say(L"Your game's art appears here"), f_small, { art.left + 20, art.top + 106, art.right, art.bottom }, 0xD0C9C2); }
+        const std::wstring title = i.sfo.title.empty() ? launcher_say(L"No game found") : wide(i.sfo.title); text(title, f_title, { art.left + 20, 392, art.right - 10, 440 }, 0xFFFFFF);
         if (!i.sfo.title_id.empty()) text(wide(i.sfo.title_id) + L"   \x00B7   version " + wide(i.have_update ? std::string(kGameRequired.app_ver) : !i.update_sfo.app_ver.empty() ? i.update_sfo.app_ver : i.sfo.app_ver.empty() ? i.sfo.version : i.sfo.app_ver), f_sub, { art.left + 21, 442, art.right - 10, 466 }, 0xE3DAD1);
         // what was found and what is still required, on a panel of its own
         const D2D1_RECT_F box{ 520, 133, W - 64, 536 }; panel({ box.left, box.top, box.right, std::min(ends, box.bottom) }); // as high as its texts need (found by drawing them: when it was another height, draw() has the page drawn once more)
@@ -274,20 +295,22 @@ struct Ui {
         auto row = [&](const wchar_t* label, const std::wstring& v, uint32_t c = 0xF4F0EB, bool one_line = false) { const std::wstring t = one_line ? fit(v, f_value, rx - vx) : v; const float h = std::max(measure(t, f_value, rx - vx).height, 22.f); text(label, f_label, { lx, y + 3, vx - 8, y + 24 }, 0xFFB98A); text(t, f_value, { vx, y, rx, y + h + 2 }, c); y += h + 11; };
         if (online::open()) online::texts([&](const wchar_t* label, const std::wstring& v, uint32_t c) { const std::wstring l = label; row(launcher_say(L"@" + l).c_str(), l == L"RULES" || l == L"RUN BY" || l == L"SERVER NAME" ? v : launcher_say(v), c); } /* what others wrote stays as it is */, [&](const std::wstring& en, uint32_t c) { const std::wstring t = launcher_say(en); const float h = measure(t, f_small, rx - lx).height; text(t, f_small, { lx, y, rx, y + h + 2 }, c); y += h + 7; }, [&](const std::wstring& t, float x0, float y0, float x1, float y1, int look) { cell(look == 2 ? t : launcher_say(t), { x0, y0, x1, y1 }, look); }, y);
         else {
-        auto where = [&](const fs::path& p) { if (p.empty()) return std::wstring(L"\x2717  not found"); const fs::path r = p.lexically_relative(data_folder); fs::path s = !r.empty() && *r.begin() != L".." ? r : p; if (s == L".") return std::wstring(L"\x2713  right in the DATA FOLDER"); return L"\x2713  " + s.make_preferred().wstring(); };
+        const online::Row say_row = [&](const wchar_t* label, const std::wstring& v, uint32_t c) { row(launcher_say(std::wstring(L"@") + label).c_str(), launcher_say(v), c); };
+        auto path_row = [&](const wchar_t* label, const std::wstring& v, uint32_t c) { row(launcher_say(std::wstring(L"@") + label).c_str(), v, c, true); }; // a path is not looked up
+        auto where = [&](const fs::path& p) { if (p.empty()) return L"\x2717  " + launcher_say(L"not found"); std::error_code ec; for (const fs::path& d : { data_folder, default_data_folder() }) { fs::path r = p.lexically_relative(d); if (r.empty() || *r.begin() == L"..") continue; if (r == L".") return L"\x2713  " + launcher_say(L"right in the DATA FOLDER"); return L"\x2713  " + (d == data_folder ? r : fs::path(kDataFolderName) / r).make_preferred().wstring(); } return L"\x2713  " + fs::path(p).make_preferred().wstring(); };
         const bool have_data = !i.data.empty() || (!i.update.empty() && update_has_data(i.update)), have_update = i.have_update; constexpr uint32_t WHITE = 0xF4F0EB, WARN = 0xFFD56A;
-        row(L"DATA FOLDER", fs::path(data_folder).make_preferred().wstring() + (chosen_scan.empty() ? L"" : L"   (chosen)"), WHITE, true);
-        const GameVersion* gv = game_version(i.sfo.title_id);
-        if (i.status != Status::checking) { row(L"GAME", i.status == Status::iso_problem ? L"\x2717  " + i.iso.filename().wstring() : i.status == Status::bad_archive ? L"\x2717" + where(i.iso.empty() ? i.folder : i.iso).substr(1) : where(i.ps3_game.empty() ? fs::path() : i.iso.empty() ? i.folder : i.iso), i.ps3_game.empty() || i.status == Status::bad_archive ? WARN : WHITE, true); if (i.status != Status::other_disc) { row(L"UPDATE 1.29", where(have_update ? i.update : fs::path()), have_update ? WHITE : WARN, true); row(L"1.28 DATA", have_data ? where(!i.data.empty() ? i.data : i.update) : where({}), have_data ? WHITE : WARN, true); }
-            if (i.status != Status::other_disc && (!have_update || !have_data)) row(L"REQUIRED", L"BCES00081, BCUS98116 or BCAS20066 disc, update " + wide(kGameRequired.app_ver) + L" with a decrypted EBOOT, update 1.28's data", WARN); } // once all of it is there, STATUS says so
-        if (i.status != Status::checking) { const std::string have = dlc_list(i.dlc, 0), locked = dlc_list(i.dlc, 1), odd = dlc_list(i.dlc, 2); std::wstring t; auto add = [&](const std::string& l, const wchar_t* mark, const wchar_t* tail) { if (!l.empty()) t += (t.empty() ? L"" : L"\n") + std::wstring(mark) + (l.size() > 1 ? L"  map packs " : L"  map pack ") + wide(l) + tail; };
-            add(have, L"\x2713", L""); add(locked, L"\x2717", L" still encrypted, not used (K2XPC does not decrypt)"); add(odd, L"\x2717", L" damaged, not used"); row(L"DLC", t.empty() ? L"none (optional)" : t, locked.empty() && odd.empty() ? WHITE : WARN); }
+        const GameVersion* gv = game_version(i.sfo.title_id); const bool details = i.status != Status::no_place && (i.status != Status::ready || tools); // who only wants to play does not read where the files are
+        if (details) path_row(L"DATA FOLDER", fs::path(data_folder).make_preferred().wstring(), WHITE);
+        if (details && i.status != Status::checking) { path_row(L"GAME", i.status == Status::iso_problem ? L"\x2717  " + i.iso.filename().wstring() : i.status == Status::bad_archive ? L"\x2717" + where(i.iso.empty() ? i.folder : i.iso).substr(1) : where(i.ps3_game.empty() ? fs::path() : i.iso.empty() ? i.folder : i.iso), i.ps3_game.empty() || i.status == Status::bad_archive ? WARN : WHITE);
+            if (i.status != Status::other_disc) { path_row(L"UPDATE 1.29", where(have_update ? i.update : fs::path()), have_update ? WHITE : WARN); path_row(L"UPDATE 1.28", have_data ? where(!i.data.empty() ? i.data : i.update) : where({}), have_data ? WHITE : WARN); } }
+        if (details && i.status != Status::checking) { const std::string have = dlc_list(i.dlc, 0), locked = dlc_list(i.dlc, 1), odd = dlc_list(i.dlc, 2); std::wstring t; auto add = [&](const std::string& l, const wchar_t* mark, const wchar_t* tail) { if (!l.empty()) t += (t.empty() ? L"" : L"\n") + std::wstring(mark) + (l.size() > 1 ? L"  map packs " : L"  map pack ") + wide(l) + tail; };
+            add(have, L"\x2713", L""); add(locked, L"\x2717", L" still encrypted, not used (K2XPC does not decrypt)"); add(odd, L"\x2717", L" damaged, not used"); if (!t.empty()) row(L"DLC", t, locked.empty() && odd.empty() ? WHITE : WARN); }
         if (!i.note.empty()) row(L"NOTE", wide(i.note), WHITE);
         if (!gv && !i.eboot.empty()) row(L"NOTE", L"K2XPC was not tested with " + wide(i.sfo.title_id) + L", but its update 1.29 is the same game code. Please report anything that looks wrong.", WARN);
         if (gv && !gv->tested) row(L"NOTE", std::wstring(L"The ") + gv->region + L" version is the same game, but less tested than the European one. Please report anything that looks wrong.", WARN); // the European copy is what K2XPC was played through on
-        uint32_t sc; const std::wstring sl = status_line(i, sc); row(L"STATUS", sl, sc);
-        online::main_texts(row);
-        auto say = [&](const std::wstring& t, uint32_t c = 0xDDD5CD) { const float h = measure(t, f_small, rx - lx).height; text(t, f_small, { lx, y, rx, y + h + 2 }, c); y += h + 7; };
+        uint32_t sc; const std::wstring sl = status_line(i, sc); say_row(sc == 0xFFD56A && i.status > Status::combining ? L"NEXT" : L"STATUS", sl, sc);
+        if (i.status != Status::no_place && !tools) online::main_texts(say_row, i.status == Status::ready ? 2 : i.status >= Status::needs_build ? 1 : 0);
+        auto said = [&](const std::wstring& t, uint32_t c) { const float h = measure(t, f_small, rx - lx).height; text(t, f_small, { lx, y, rx, y + h + 2 }, c); y += h + 7; }; auto say = [&](const std::wstring& en, uint32_t c = 0xDDD5CD) { said(launcher_say(en), c); };
         auto bar = [&](float part) { const D2D1_RECT_F b{ lx, y + 3, rx, y + 15 }; fill(b, 0xFFFFFF, 0.16f, 6); if (part > .01f) fill({ b.left, b.top, b.left + (b.right - b.left) * std::min(part, 1.f), b.bottom }, 0xFF7A35, 1, 6); y += 24; };
         // an update, the build while it runs, or its error when it failed
         if (updater.busy() || (us == UpdateState::failed && i.status != Status::building)) {
@@ -300,20 +323,20 @@ struct Ui {
             static const wchar_t* names[] = { L"", L"Checking the EBOOT", L"Translating the PPU code", L"Translating the SPU programs", L"Compiling", L"Linking", L"Collecting the shaders from your copy", L"Preparing the shaders", L"Done", L"Failed", L"Cancelled" };
             const BuildStage s = build->stage; const uint32_t d = build->done, n = build->total; const double el = (GetTickCount64() - build_started) / 1000.0;
             bar(s == BuildStage::compile && n ? 0.10f + 0.70f * d / n : s == BuildStage::link ? 0.81f : s == BuildStage::shaders ? 0.84f : s == BuildStage::pipelines ? 0.90f + (n ? 0.10f * d / n : 0) : s == BuildStage::spu ? 0.06f : s == BuildStage::ppu ? 0.03f : 0.01f);
-            wchar_t b[160]; swprintf(b, 160, L"%ls%ls   %.0f s", names[(int)s], s == BuildStage::compile ? (L"  " + std::to_wstring(d) + L" of " + std::to_wstring(n) + L" files").c_str() : s == BuildStage::pipelines && n ? (L"  " + std::to_wstring(d) + L" of " + std::to_wstring(n)).c_str() : L"", el);
-            say(b, 0xFFFFFF); say(L"This happens once: the game's code and shaders are made from your copy and compiled on this PC.");
+            const bool counts = n && (s == BuildStage::compile || s == BuildStage::pipelines); wchar_t b[60]; swprintf(b, 60, L"   \x00B7   %d:%02d", (int)el / 60, (int)el % 60);
+            said(launcher_say(names[(int)s]) + (counts ? L"   \x00B7   " + std::to_wstring(d) + L" / " + std::to_wstring(n) : L"") + b, 0xFFFFFF); say(L"This happens once. Leave this window open; you can use the PC meanwhile.");
+            say(L"Then, in the game, WARZONE is the online mode: JOIN GAME shows who is playing, CREATE GAME starts a match, with bots if you like. The campaign and Skirmish need no server.");
         } else if (i.status == Status::build_failed) {
             text(wide(i.detail), f_small, { lx, y, rx, box.bottom - 12 }, 0xFFB3A6); y = box.bottom;
         } else if (i.status == Status::needs_shaders) {
-            say(L"The shader cache was cleared, a map pack was added or K2XPC was updated. PREPARE SHADERS makes the shaders from your copy: about ten seconds, then nothing waits for them while you play.");
+            say(L"The shaders are made from your copy once more, because K2XPC is new, a map pack was added or their cache was cleared. It takes about ten seconds.");
         } else if (i.status == Status::needs_build) {
-            say(L"First launch: about a minute on a fast PC, a few on a slower one. The build downloads nothing, and nothing of the game leaves this PC.");
-            if (y < box.bottom - 54) say(L"THREADS: more is faster. Each compiler can use up to 1.5 GB of memory; AUTO uses as many as the free memory allows.");
+            say(tools ? L"THREADS: more is faster. Each compiler can use up to 1.5 GB of memory; AUTO uses as many as the free memory allows." : L"It takes one to five minutes, only once. Nothing is downloaded, and nothing of the game leaves this PC.");
         }
         }
         ends = y + 8;
         // the actions
-        auto label = [&](const Button& b) { return online::open() && !b.top ? launcher_say(b.label) : b.label; }; // the ONLINE pages speak Portuguese too
+        auto label = [&](const Button& b) { return b.top ? b.label : launcher_say(b.label); };
         float bx = 64; const float by = 560, bh = 56; float pad = 26, gap = 14, least = 120; // narrower buttons when there are many
         auto wide_as = [&](const Button& b) { return std::max(least, measure(label(b), f_button, 2000).width + 2 * pad); };
         for (int pass = 0; pass < 3; pass++) { float sum = 0; for (auto& b : buttons) if (!b.top) sum += wide_as(b) + gap; if (64 + sum - gap <= W - 64) break; least = pass ? 0 : 90; pad = pass ? 12.f : 18.f; gap = 10; }
@@ -324,8 +347,8 @@ struct Ui {
             { Com<ID2D1SolidColorBrush> e; rt->CreateSolidColorBrush(on ? rgb(0xFFA36B, 0.95f) : news ? rgb(0xFF8A45, 0.8f) : rgb(0xFFFFFF, 0.26f), e.put()); rt->DrawRoundedRectangle(D2D1::RoundedRect(b.r, 7, 7), e, on ? 2.f : 1.f); }
             text(label(b), f_button, { b.r.left, (b.r.top + b.r.bottom) / 2 - 12, b.r.right, b.r.bottom }, 0xFFFFFF);
         }
-        const std::wstring keys = entry::on() ? std::wstring(by_pad ? L"\x24B6  letter     \x24CD  delete     START  done     \x24B7  cancel" : L"type it     ENTER  done     ESC  cancel") : (by_pad ? L"\x2190 \x2192  choose     \x24B6  select     \x24B7  " : L"\x2190 \x2192  choose     ENTER  select     ESC  ") + std::wstring(online::back_word()); text(online::open() ? launcher_say(keys) : keys, f_small, { 64, H - 58, 640, H - 34 }, 0xD9D0C7);
-        { const std::wstring need = L"K2XPC needs your own copy of the game. It ships nothing of it.", own = online::open() ? launcher_say(need) : need; text(own, f_small, { W - 64 - measure(own, f_small, 2000).width - 2, H - 58, W - 60, H - 34 }, 0xC4BBB2); }
+        const std::wstring keys = entry::on() ? std::wstring(by_pad ? L"\x24B6  letter     \x24CD  delete     START  done     \x24B7  cancel" : L"type it     ENTER  done     ESC  cancel") : (by_pad ? L"\x2190 \x2192  choose     \x24B6  select     \x24B7  " : L"\x2190 \x2192  choose     ENTER  select     ESC  ") + std::wstring(tools && !online::open() ? L"back" : online::back_word()); if (i.status != Status::building || online::open()) text(launcher_say(keys), f_small, { 64, H - 58, 640, H - 34 }, 0xD9D0C7);
+        { const std::wstring need = L"K2XPC needs your own copy of the game. It ships nothing of it.", own = launcher_say(need); text(own, f_small, { W - 64 - measure(own, f_small, 2000).width - 2, H - 58, W - 60, H - 34 }, 0xC4BBB2); }
     }
     bool make_target() {
         drop_layers(); rt = {}; hrt = {};
@@ -371,7 +394,7 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_DPICHANGED: { const RECT* r = (const RECT*)l; SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE); if (ui && ui->hrt) { ui->hrt->SetDpi((float)HIWORD(w), (float)HIWORD(w)); ui->drop_layers(); } return 0; }
     case WM_MOUSEMOVE: if (ui) { if (l != ui->mouse_last) { if (ui->mouse_last != -1) ui->by_pad = false; ui->mouse_last = l; } // Windows also sends it when nothing moved
         const int k = ui->hit(ui->page(l)); if (k >= 0) ui->focus = k; } return 0;
-    case WM_DROPFILES: { wchar_t f[1024] = L""; if (DragQueryFileW((HDROP)w, 0, f, 1024)) online::drop(f); DragFinish((HDROP)w); return 0; }
+    case WM_DROPFILES: { wchar_t f[1024] = L""; if (DragQueryFileW((HDROP)w, 0, f, 1024) && !drop_data(f)) online::drop(f); DragFinish((HDROP)w); return 0; }
     case WM_CHAR: if (w == 0x16 && online::paste()) return 0; if (entry::on()) entry::letter((wchar_t)w); return 0;
     case WM_LBUTTONDOWN: if (ui) { const D2D1_POINT_2F p = ui->page(l); if (online::click(p.x, p.y, true) && entry::on()) ui->focus = -1; const int k = ui->hit(ui->page(l)); ui->pressed = k >= 0 ? ui->buttons[k].label : L""; } return 0;
     case WM_LBUTTONUP: if (ui) { const D2D1_POINT_2F p = ui->page(l); online::click(p.x, p.y, false); const int k = ui->hit(ui->page(l)); if (std::exchange(ui->pressed, L"") == (k >= 0 ? ui->buttons[k].label : L"") && k >= 0) { /* only a click that began on it, not the end of one that closed a dialog */ ui->focus = k; ui->activate(); } } return 0;
