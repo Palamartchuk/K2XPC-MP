@@ -35,5 +35,5 @@ Tunnel* tunnel_from(uint16_t local, uint16_t& port);                            
 // The sealed datagram, for the tests: keys of 32 bytes; number starts at 1
 std::string tunnel_seal(const std::string& key, const std::string& session, uint64_t number, const std::string& plain);
 bool tunnel_unseal(const std::string& key, const std::string& packet, uint64_t& number, std::string& plain);
-struct TunnelEar { std::atomic<uint64_t> last{ 0 }, gap{ 0 }; void heard(uint64_t now); bool interrupted(uint64_t now) const; }; // milliseconds. The server sends something every 10 s (its beats), so 13 s without anything is a line that was cut
+struct TunnelEar { std::atomic<uint64_t> last{ 0 }, gap{ 0 }; void began(uint64_t now), heard(uint64_t now); bool interrupted(uint64_t now) const; }; // milliseconds. The server sends something every 10 s (its beats), so 13 s without anything is a line that was cut
 struct TunnelWindow { uint64_t top = 0; uint64_t seen[16]{}; bool take(uint64_t number); };           // false: had it already, or too old to tell

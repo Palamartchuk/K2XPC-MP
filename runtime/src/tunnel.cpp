@@ -70,6 +70,7 @@ bool unseal(const Key& k, const char* p, size_t size, u64& number, std::string& 
 std::string tunnel_seal(const std::string& key, const std::string& session, u64 number, const std::string& plain) { return seal(Key(key), session, number, plain); }
 bool tunnel_unseal(const std::string& key, const std::string& packet, u64& number, std::string& plain) { return unseal(Key(key), packet.data(), packet.size(), number, plain); }
 constexpr u64 QUIET = 13000, RECENT = 60000;
+void TunnelEar::began(u64 now) { last = now; gap = 0; } // the first line: before it nobody sends beats, so a silence was none
 void TunnelEar::heard(u64 now) { const u64 was = last.exchange(now); if (was && now > was + QUIET) gap = now; }
 bool TunnelEar::interrupted(u64 now) const { const u64 g = gap, l = last; return g && now < g + RECENT && now <= l + QUIET; }
 bool TunnelWindow::take(u64 n) { // the last 1024 numbers
@@ -210,9 +211,9 @@ void Tunnel::send_out(const std::string& plain) {
     std::shared_ptr<Session> k; SOCKET s; { std::lock_guard g(lock); k = session; s = net; if (!k) { if (waiting.size() < 64) waiting.push_back(plain); return; } }
     const std::string p = seal(k->out, k->id, k->number++, plain); if (!p.empty()) ::send(s, p.data(), (int)p.size(), 0); }
 void Tunnel::control() {
-    std::string resume(24, '\0'); int pause = 1;
+    std::string resume(24, '\0'); int pause = 1; bool first = true;
     for (;; Sleep((DWORD)pause * 1000), pause = std::min(pause * 2, 15)) {
-        Tls t; std::string r; if (!enter(t, DATAGRAMS, 0, resume) || !t.read(88, r)) { SecureZeroMemory(resume.data(), 24); continue; } pause = 1; ear.heard(GetTickCount64()); resume = r.substr(0, 24);
+        Tls t; std::string r; if (!enter(t, DATAGRAMS, 0, resume) || !t.read(88, r)) { SecureZeroMemory(resume.data(), 24); continue; } pause = 1; if (std::exchange(first, false)) ear.began(GetTickCount64()); else ear.heard(GetTickCount64()); resume = r.substr(0, 24);
         sockaddr_storage to{}; int n = sizeof to; ::getpeername(t.s, (sockaddr*)&to, &n); SOCKET s = ::socket(to.ss_family, SOCK_DGRAM, 0); DWORD off = 0, got; WSAIoctl(s, SIO_UDP_CONNRESET, &off, sizeof off, nullptr, 0, &got, nullptr, nullptr); int room = 1 << 20; setsockopt(s, SOL_SOCKET, SO_RCVBUF, (char*)&room, sizeof room);
         if (s == INVALID_SOCKET || ::connect(s, (sockaddr*)&to, n)) { if (s != INVALID_SOCKET) closesocket(s); continue; }
         auto k = std::make_shared<Session>(r.substr(0, 8), r.substr(24, 32), r.substr(56, 32)); SecureZeroMemory(r.data(), r.size()); std::vector<std::string> first; { std::lock_guard g(lock); session = k; net = s; first.swap(waiting); } std::thread([this, s] { incoming(s); }).detach();

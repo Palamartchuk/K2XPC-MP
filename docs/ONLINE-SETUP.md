@@ -34,7 +34,7 @@ The launcher is in Portuguese on a Windows that is, and in English on any other.
 The server stays on your list (at most ten), with the number of players online. An invitation can end: its maker sets for how many players and how many days it is good.
 
 You need not choose a server to find a match. In the game, WARZONE, **JOIN GAME shows the matches of all servers**, yours and the public ones, those with more people first, and says beside the list on which server each is and how long the way there is (in milliseconds, there and back). The list renews itself every 15 seconds; one step back are the search settings. Choose one, and the game goes to that server and into the match; it takes about 15 seconds.
-WARZONE begins at the server you joined last or chose in the launcher. If that one is off, it begins where people are playing. The top of the WARZONE menu says where you are, and a match you make with CREATE GAME is there. OPTIONS, CHANGE SERVER takes you to another one.
+WARZONE begins at the server you joined last or chose in the launcher. If there is none, or it is off, it begins at the main server. The top of the WARZONE menu says where you are, and a match you make with CREATE GAME is there. OPTIONS, CHANGE SERVER takes you to another one.
 Each of these servers sees your internet address when K2XPC-MP asks it for its matches, even if you never play there. It learns nothing about your other servers.
 
 **Nobody is playing?** JOIN GAME then shows START WITH BOTS and START A MATCH. The first takes you straight into a match against bots. It has your name, so friends find it. A match you start is in everybody's list at once, and others can come in while you play against the bots.

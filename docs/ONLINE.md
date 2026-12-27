@@ -178,7 +178,7 @@ the player's file (`sub_004B1EC8` in `net.cpp`), so no server is asked and none 
 
 - The address in the list is `s<id>.k2xpc.scee.com`. When the game goes there (`sub_004B1FA0`), K2XPC takes that server's address and root certificate. The game's
   sockets reach only the server chosen, until another is chosen.
-- `use` in the file names the server to begin at. When it is empty, or that server is off or does not let the player in, it is where people are playing (see "All servers at once").
+- `use` in the file names the server to begin at. When it is empty, or that server is off or does not let the player in, it is the main server, and if that is off too, where most people are (see "All servers at once").
 - `id` is the start of the SHA-256 of the root certificate, so a server that changes its certificate is another server.
 - Names and rules are text of other people: length, control characters and letters that turn the line around are checked, and `<` and `>` do not reach the page.
 - A server outside the local network is used only with an encrypted connection (`tunnel`).
