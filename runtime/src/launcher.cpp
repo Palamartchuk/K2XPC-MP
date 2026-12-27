@@ -95,7 +95,7 @@ struct Ui {
     float ends = 536; double cost = 0, cost_ribbons = 0, cost_wait = 0; int cost_n = 0, page_n = 0; // KZ_LAUNCHER_COST
     static double now() { static const double f = [] { LARGE_INTEGER q; QueryPerformanceFrequency(&q); return (double)q.QuadPart; }(); LARGE_INTEGER c; QueryPerformanceCounter(&c); return c.QuadPart / f; }
     void drop_layers() { field = {}; page_layer = {}; ribbon_picture = {}; drawn_key.clear(); }
-    WORD pad_last = 0; float stick_last = 0; double pad_look[4]{}; std::wstring own_version = wide(updater_own_version()) + (kFork ? L"  \x00B7  based on K2XPC 1.1.0 by dodoflump" : L"");
+    WORD pad_last = 0; float stick_last = 0; double pad_look[4]{}; std::wstring own_version = wide(updater_own_version()) + (kFork ? L"  \x00B7  based on K2XPC 1.1.1 by dodoflump" : L"");
 
     void font(Com<IDWriteTextFormat>& f, const wchar_t* family, float size, DWRITE_FONT_WEIGHT w, DWRITE_TEXT_ALIGNMENT a = DWRITE_TEXT_ALIGNMENT_LEADING) {
         dw->CreateTextFormat(family, nullptr, w, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"en-us", f.put()); f->SetTextAlignment(a); f->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
