@@ -60,7 +60,7 @@ Either way you get a link to send to your friends. Players outside your home nee
 - **Works:** creating, finding and finishing matches, passwords, friends, bots, points and ranks (kept by each server), removing and banning players. The campaign and Skirmish work as in K2XPC 1.1.0.
 - **Missing:** voice, clans, messages, text chat in a match.
 - **Everybody needs the same version** of K2XPC-MP. Online play was tried with the European game only.
-- **Not tested on Linux:** K2XPC-MP is a Windows program, and nobody has tried it with Wine or Proton yet. Only the [server](docs/HOSTING.md#on-linux) has a Linux version, tried on Ubuntu 22.04 and Fedora 45.
+- **Not tested on Linux:** the download is for Windows, and nobody has tried it with Wine or Proton yet. The source has K2XPC's Linux and Steam Deck version too, but without online play. Only the [server](docs/HOSTING.md#on-linux) was tried on Linux, on Ubuntu 22.04 and Fedora 45.
 - **Play only with people you trust.** Nobody outside the project has tested its security. Whoever hosts sees the players' internet addresses, names and match passwords; the players learn the host's address.
 - Logs and `userdata\bug_reports` hold names and addresses. Look through them before you share them.
 
