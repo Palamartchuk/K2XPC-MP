@@ -104,6 +104,7 @@ std::string warzone_call(const char* t) {
     case 'i': { if (!there) return ""; const Goal a = *std::exchange(there, std::nullopt); return a.match ? (a.watch ? "s" : "p") + std::to_string(a.match) : a.list ? "l" : ""; }
     case 'k': return accepted(t + 1) ? "1" : ""; case 'K': accepted(t + 1, true); return "";                            // the licence page with this text was accepted before; now
     case 'm': g.unlock(); return browse_seen().size() > 1 ? "1" : "";                                                   // more than one server
+    case 'b': case 'y': { const std::string id = r ? r->id : net_at(); for (const ServerSeen& s : browse_seen()) if (s.e.id == id) return *t == 'b' ? name_of(s) : tr(ranks_word(ranks_at(fs_user_root(), s.e.tunnel))); return ""; } // a row's server, or else the one the game is at, where name and ranks have a line each
     case 's': { g.unlock(); const auto all = browse_seen(); const ServerSeen* s = at_now(all); if (!s) return ""; static std::string told; if (std::exchange(told, s->e.id) != s->e.id) if (const char* say = ranks_arrived(fs_user_root(), s->e.id, s->e.tunnel); *say) rsx::notice_online(say); return ranked(name_of(*s), s->e.id); } // where the game is
     case 'e': { g.unlock(); std::string o; for (auto& s : browse_seen()) o += "<br>" + name_of(s) + ": " + state_of(s); return o.empty() ? "" : "<br>" + o; } // nothing was found: what there is
     default: return ""; }
