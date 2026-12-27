@@ -115,7 +115,7 @@ is fine, what you earned counts. RANKED MATCH in the options of CREATE GAME is o
 | "Your name on this server is ..." | The same, on a server the game went to by itself: there your name got an end |
 | "Your account is playing already" | The game is open with your account on another PC, or a copy of it still runs here. Close it, or wait a minute |
 | "The account in this folder cannot be opened" | The folder is from another PC, or Windows was installed again. Take your saved account, or start as a new player |
-| "Connection lost: the host has left, the server is off, or your internet connection failed" (-10, 4002, 5021, 3505, 4512, 20011) | One of the three; the game cannot tell which. Choose WARZONE again when the server or your connection is back |
+| "Connection lost: the host has left or removed you, the server is off, or your internet connection failed" (-10, 4002, 5021, 3505, 4512, 20011) | One of these; the game cannot tell which. If the host removed you, WARZONE says so at the next try. Choose WARZONE again when the server or your connection is back |
 | "The connection between you and the server was interrupted. The server answers again" | The line was cut for more than ten seconds and is back. Choose WARZONE again |
 
 Logs and `userdata/bug_reports` hold names and internet addresses: look through them before you share them. For a report, attach `userdata/k2xpc.log`, of the second player `userdata/player2/k2xpc.log`. Never attach a `.k2account` file, `player.cfg` or `online.cfg`: they hold your key and your account.

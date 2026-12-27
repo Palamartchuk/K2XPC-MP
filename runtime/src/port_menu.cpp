@@ -319,7 +319,7 @@ static std::string error_says(const std::string& code) { // empty: the game's ow
     const unsigned long long at = port_menu_refused.exchange(0); if (at && GetTickCount64() - at < 30000) return std::string(tr(port_menu_refusal)) + "<br>(" + code + ")";
     static const std::set<std::string> gone = { "-10", "4002", "5021", "3505", "4512", "20011" }; kz_log("the game's error page: %s", code.c_str());
     // A server drops a player whose line was cut and says so when the line is back: then it is not the host who left
-    const char* why = (code == "-16" || gone.count(code)) && net_interrupted() ? "The connection between you and the server was interrupted. The server answers again" : code == "-16" ? "The server ended the connection: it was switched off, or the host removed you" : gone.count(code) ? "Connection lost: the host has left, the server is off, or your internet connection failed" : nullptr;
+    const char* why = (code == "-16" || gone.count(code)) && net_interrupted() ? "The connection between you and the server was interrupted. The server answers again" : code == "-16" ? "The server ended the connection: it was switched off, or the host removed you" : gone.count(code) ? "Connection lost: the host has left or removed you, the server is off, or your internet connection failed" : nullptr;
     return why ? std::string(tr(why)) + "<br>" + tr("You can go back to WARZONE and try again") + "<br>(" + code + ")" : "";
 }
 static bool edit_inside(std::vector<u8>& d, const char* id, bool (*edit)(std::string&)) { // in a package, at the same length
