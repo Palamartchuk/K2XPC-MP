@@ -25,7 +25,7 @@ You need not choose a server to find a match. In the game, WARZONE, **JOIN GAME 
 WARZONE begins at the server you joined last or chose in the launcher. If that one is off, it begins where people are playing. The top of the WARZONE menu says where you are, and a match you make with CREATE GAME is there. OPTIONS, CHANGE SERVER takes you to another one.
 Each of these servers sees your internet address when K2XPC-MP asks it for its matches, even if you never play there. It learns nothing about your other servers.
 
-**Nobody is playing?** JOIN GAME then shows START A MATCH and START WITH BOTS. A match you start is in everybody's list at once, and others can come in while you play against the bots.
+**Nobody is playing?** JOIN GAME then shows START WITH BOTS and START A MATCH. The first takes you straight into a match against bots. It has your name, so friends find it. A match you start is in everybody's list at once, and others can come in while you play against the bots.
 
 **ONLINE** in the launcher shows each server with its players, matches and delay. Choose a public one and press HIDE to leave it out of the game; SHOW takes it back. Nobody needs this to play.
 

@@ -92,7 +92,7 @@ static bool accepted(const std::string& text, bool now = false) { // the licence
     const bool had = t.starts_with(line) || t.find("\n" + line) != t.npos; if (now && !had) files_json::replace(file, line + t.substr(0, 17 * 200)); return had; } // the last 200
 static const ServerSeen* at_now(const std::vector<ServerSeen>& all) { const std::string id = net_at(); for (auto& s : all) if (s.e.id == id) return &s; return nullptr; }
 std::string warzone_call(const char* t) {
-    if (*t == 'r') return ready(); if (!on) return ""; const int i = atoi(t + 1); std::unique_lock g(lock); const Row* r = i >= 0 && i < (int)rows.size() ? &rows[(size_t)i] : nullptr;
+    if (*t == 'r') return ready(); if (*t == 'B') { static std::atomic<bool> bots{ false }; if (t[1]) bots = t[1] == '1'; return bots ? "1" : ""; } /* START WITH BOTS was pressed */ if (!on) return ""; const int i = atoi(t + 1); std::unique_lock g(lock); const Row* r = i >= 0 && i < (int)rows.size() ? &rows[(size_t)i] : nullptr;
     switch (*t) {
     case 'a': searched = GetTickCount64(); g.unlock(); browse_ask(); return "";                                        // JOIN GAME looks for matches
     case 'w': g.unlock(); return browse_waits() && GetTickCount64() - searched < 2500 ? "1" : "0";                      // are answers still to come
@@ -101,10 +101,10 @@ std::string warzone_call(const char* t) {
     case 'o': return !r ? "" : r->m.id ? std::to_string(r->m.players) + "/" + std::to_string(room_of(r->m)) : std::to_string(r->m.players);
     case 'u': return r ? r->id + ":" + std::to_string(r->m.id) : "";                                                 // which match a row is, also after the list was made anew
     case 'V': return !r ? "" : r->delay < 0 ? r->server : r->server + "  -  " + with(tr("{N} MS"), "{N}", std::to_string(r->delay)); // where it is, and how far that is
-    case 'b': { if (r) return std::to_string(rank_of(r->m.players, r->m.id ? room_of(r->m) : 0, r->delay, r->here)); unsigned n = 0, room = 0; if (sscanf_s(t + 1, "-1,%u,%u", &n, &room) != 2) return ""; g.unlock(); const auto all = browse_seen(); const ServerSeen* s = at_now(all); return std::to_string(rank_of(n, room, s ? s->delay : -1, !s || s->here)); } // its place in the order; b-1,<players>,<room>: that of a match on the server the game is at
-    case 'y': return left_out ? std::to_string(left_out) : "";                                                         // how many matches only the search leaves out
-    case 'z': { g.unlock(); browse_ask(15000); int n = 0, people = 0; for (auto& s : browse_seen()) if (!s.hidden && online(s)) { n += std::max<int>(s.info.matches, 0); people += std::max<int>(s.info.players, 0); } // for WARZONE's menu: what is going on everywhere. One online is the player
-        std::string o = n ? with(tr("MATCHES: {N}"), "{N}", std::to_string(n)) : ""; if (people > 1) o += (o.empty() ? "" : "  -  ") + with(tr("{N} ONLINE"), "{N}", std::to_string(people)); return o; }
+    case 'R': { if (r) return std::to_string(rank_of(r->m.players, r->m.id ? room_of(r->m) : 0, r->delay, r->here)); unsigned n = 0, room = 0; if (sscanf_s(t + 1, "-1,%u,%u", &n, &room) != 2) return ""; g.unlock(); const auto all = browse_seen(); const ServerSeen* s = at_now(all); return std::to_string(rank_of(n, room, s ? s->delay : -1, !s || s->here)); } // its place in the order; R-1,<players>,<room>: that of a match on the server the game is at
+    case 'L': return left_out ? std::to_string(left_out) : "";                                                         // how many matches only the search leaves out
+    case 'z': { g.unlock(); browse_ask(15000); int n = 0, people = 0; bool some = false; for (auto& s : browse_seen()) if (!s.hidden && online(s)) { some = true; n += std::max<int>(s.info.matches, 0); people += std::max<int>(s.info.players, 0); } // for WARZONE's menu: what is going on everywhere. One online is the player
+        std::string o = n ? with(tr("MATCHES: {N}"), "{N}", std::to_string(n)) : ""; if (people > 1) o += (o.empty() ? "" : "  -  ") + with(tr("{N} ONLINE"), "{N}", std::to_string(people)); if (some && !n) return "!" + (o.empty() ? "" : o + "  -  ") + tr("Nobody plays now: start with bots, others can join you"); return o; } // !: in the place of what stands there, there is no room for both
     case 'g': case 'h': if (!r) return ""; due = Goal{ r->id, r->m.id, *t == 'h', !r->m.id }; return "1";                // go to that match, to play or to watch
     case 'q': std::erase_if(asked, [](auto& f) { return f.field == 12; }); look(); /* ranked or not */ for (size_t k = 0; k < rows.size(); k++) if (const OpenMatch& m = rows[k].m; m.id && !m.locked && m.players < m.most) return std::to_string(k); return ""; // for QUICK JOIN
     case 'c': choosing = true; due.reset(); return "1";                                                                 // CHANGE SERVER
@@ -116,6 +116,6 @@ std::string warzone_call(const char* t) {
     case 'm': g.unlock(); { const auto all = browse_seen(); return std::count_if(all.begin(), all.end(), [](auto& s) { return !s.hidden; }) > 1 ? "1" : ""; } // more than one server
     case 's': { g.unlock(); const auto all = browse_seen(); const ServerSeen* s = at_now(all); return s ? name_of(*s) : ""; } // where the game is
     case 'S': { g.unlock(); const auto all = browse_seen(); const ServerSeen* s = at_now(all); if (!s) return ""; const std::string f = far_of(*s); return f.empty() ? name_of(*s) : name_of(*s) + "  -  " + f; }
-    case 'e': { g.unlock(); std::string o; int n = 0; auto all = browse_seen(); std::stable_sort(all.begin(), all.end(), browse_before); for (auto& s : all) if (!s.hidden && n++ < 6) o += "<br>" + name_of(s) + ":  " + state_of(s) + (far_of(s).empty() ? "" : "  -  " + far_of(s)); return o.empty() ? "" : "<br>" + o; } // nothing was found: what there is
+    case 'e': { g.unlock(); std::string o; int n = 0; auto all = browse_seen(); std::stable_sort(all.begin(), all.end(), browse_before); for (auto& s : all) if (!s.hidden && n++ < 5) /* and room for a line of something else: ten in all */ o += "<br>" + name_of(s) + ":  " + state_of(s) + (far_of(s).empty() ? "" : "  -  " + far_of(s)); return o.empty() ? "" : "<br>" + o; } // nothing was found: what there is
     default: return ""; }
 }
