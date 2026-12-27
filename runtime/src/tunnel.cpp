@@ -184,20 +184,22 @@ static void carry(Tls& t, SOCKET game, TunnelEar& ear) {
     }
     if (broken) { linger l{ 1, 0 }; setsockopt(game, SOL_SOCKET, SO_LINGER, (char*)&l, sizeof l); } closesocket(game);
 }
-static bool stream(Tunnel* t, uintptr_t game, u8 kind, u16 port, void* to) {
+static bool stream(Tunnel* t, uintptr_t game, u8 kind, u16 port, void* to, bool play = true) { // play: this player is at the server now, so its datagrams get a way as well
     const u16 from = own_port((SOCKET)game); SOCKET s = ::socket(AF_INET, SOCK_STREAM, 0); int on = 1; const sockaddr_in a = here(0); if (!from || s == INVALID_SOCKET) { if (s != INVALID_SOCKET) closesocket(s); return false; }
     setsockopt(s, SOL_SOCKET, SO_CONDITIONAL_ACCEPT, (char*)&on, sizeof on); if (::bind(s, (const sockaddr*)&a, sizeof a) || ::listen(s, 4)) { closesocket(s); return false; } const u16 local = port_of(s); { std::lock_guard g(all_lock); locals[local] = { t, port }; } *(sockaddr_in*)to = here(local);
-    if (kind == STREAM) t->begin(); std::thread([=] { SOCKET s2 = s; { Tls tls; SOCKET g = INVALID_SOCKET;
+    if (kind == STREAM && play) t->begin(); std::thread([=] { SOCKET s2 = s; { Tls tls; SOCKET g = INVALID_SOCKET;
         if (t->enter(tls, kind, port, "")) for (int i = 0; i < 100 && g == INVALID_SOCKET; i++) { fd_set f; FD_ZERO(&f); FD_SET(s2, &f); const timeval wait{ 0, 200000 }; if (select(0, &f, nullptr, nullptr, &wait) > 0) g = WSAAccept(s2, nullptr, nullptr, only, from); } // the game connects right after this, or never
         closesocket(s2); if (g != INVALID_SOCKET) { nodelay(g); carry(tls, g, t->ear); } }
         std::lock_guard g(all_lock); locals.erase(local); }).detach();
     return true; }
 bool tunnel_tcp(Tunnel* t, uintptr_t game, u16 port, void* to) { return stream(t, game, STREAM, port, to); }
-static uintptr_t connected(Tunnel* t, u8 kind, u16 port, std::string& wrong) {
-    SOCKET s = ::socket(AF_INET, SOCK_STREAM, 0); sockaddr_in to{}; if (s == INVALID_SOCKET || !stream(t, s, kind, port, &to)) { if (s != INVALID_SOCKET) closesocket(s); wrong = "Windows gives no socket."; return ~(uintptr_t)0; }
+static uintptr_t connected(Tunnel* t, u8 kind, u16 port, std::string& wrong, bool play = true) {
+    SOCKET s = ::socket(AF_INET, SOCK_STREAM, 0); sockaddr_in to{}; if (s == INVALID_SOCKET || !stream(t, s, kind, port, &to, play)) { if (s != INVALID_SOCKET) closesocket(s); wrong = "Windows gives no socket."; return ~(uintptr_t)0; }
     if (!::connect(s, (sockaddr*)&to, sizeof to)) { nodelay(s); wrong.clear(); return s; } closesocket(s); wrong = tunnel_error(t); if (wrong.empty()) wrong = "The server cannot be reached."; return ~(uintptr_t)0; }
 uintptr_t tunnel_socket(Tunnel* t, u16 port, std::string& wrong) { return connected(t, STREAM, port, wrong); }
 std::function<uintptr_t(u16, std::string&)> tunnel_route(const std::string& address, const std::string& text) { return [=](u16 port, std::string& wrong) { Tunnel* t = tunnel_to(address, text, wrong); return t ? connected(t, ENTRANCE, port, wrong) : ~(uintptr_t)0; }; }
+std::function<uintptr_t(u16, std::string&)> tunnel_player_route(const std::string& address, const std::string& text, const std::string& key, const std::string& server) {
+    return [=](u16 port, std::string& wrong) { Tunnel* t = tunnel_to(address, text, wrong); if (!t) return ~(uintptr_t)0; tunnel_as(t, key, server); return connected(t, STREAM, port, wrong, false); }; }
 
 // ---- datagrams. One thread keeps the session, one reads the net, one each socket the game sends to. Sockets and threads last as long as the program
 void Tunnel::begin() { std::lock_guard g(lock); if (started) return; started = true; std::thread([this] { control(); }).detach(); }

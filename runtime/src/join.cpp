@@ -3,6 +3,7 @@
 #include "tls_link.h"
 #include "join.h"
 #include "files.h"
+#include "server_browse.h"
 #include <chrono>
 
 using namespace files_json;
@@ -16,7 +17,7 @@ static bool signed_by(PCCERT_CONTEXT c, const std::string& root) {
         && CryptVerifyCertificateSignatureEx(0, X509_ASN_ENCODING, CRYPT_VERIFY_CERT_SIGN_SUBJECT_CERT, (void*)c, CRYPT_VERIFY_CERT_SIGN_ISSUER_CERT, (void*)r, 0, nullptr); CertFreeCertificateContext(r); return ok;
 }
 // One request, one answer. check: is it the right server? Before that nothing is sent
-template<class F> static std::string ask(const std::string& who, const std::string& address, const ServerRoute& route, const std::string& request, std::string& body, F&& check) {
+template<class F> static std::string ask(const std::string& who, const std::string& address, const ServerRoute& route, const std::string& request, std::string& body, F&& check, bool* unknown = nullptr) {
     Sockets w; if (!w.ok) return "Windows sockets do not start."; Link l;
     if (route) { std::string wrong; l.s = (SOCKET)route(kPort, wrong); if (l.s == INVALID_SOCKET) return wrong.empty() ? who + "cannot be reached." : wrong; u_long nb = 1; ioctlsocket(l.s, FIONBIO, &nb); }
     else if (!l.open(address, std::to_string(kPort))) return who + "cannot be reached. Is it running, and is its address right?";
@@ -24,7 +25,7 @@ template<class F> static std::string ask(const std::string& who, const std::stri
     PCCERT_CONTEXT c = nullptr; if (QueryContextAttributes(&l.ctx, SECPKG_ATTR_REMOTE_CERT_CONTEXT, &c) || !c) return who + "has no certificate.";
     const std::string wrong = check(c); CertFreeCertificateContext(c); if (!wrong.empty()) return wrong;
     if (!l.write(request)) return who + "ended the connection."; std::string h; while (h.size() < 8192 && !h.ends_with("\r\n\r\n")) { std::string b; if (!l.read(1, b)) return who + "ended the connection."; h += b; }
-    if (!h.starts_with("HTTP/1.1 200 ")) return who + (h.starts_with("HTTP/1.1 503") ? "is busy. Try again in a moment." : "does not know this request. It may be an older one.");
+    if (unknown) *unknown = h.starts_with("HTTP/1.1 404 "); if (!h.starts_with("HTTP/1.1 200 ")) return who + (h.starts_with("HTTP/1.1 503") ? "is busy. Try again in a moment." : "does not know this request. It may be an older one.");
     const size_t at = h.find("\r\nContent-Length: "); size_t n = 0; if (at == h.npos) return who + "gave an answer that cannot be read."; for (size_t i = at + 18; h[i] >= '0' && h[i] <= '9' && n <= 65536; i++) n = n * 10 + (size_t)(h[i] - '0');
     if (n > 65536 || !l.read(n, body)) return who + "gave an answer that cannot be read."; return {};
 }
@@ -44,6 +45,20 @@ std::string server_info(const ServerEntry& e, ServerInfo& i, const ServerRoute& 
     i = {}; if (std::string w = server_entry_check(e); !w.empty()) return w; const std::string who = called(e); std::string b;
     if (std::string w = ask(who, e.address, route, get("/k2mp/info"), b, [&](PCCERT_CONTEXT c) { return signed_by(c, e.root) ? std::string() : who + "is not the one this entry is for: its certificate is another one. Ask the host for a new invitation."; }); !w.empty()) return w;
     Json j; ServerInfo r; if (!json_read(b, j) || !info_of(j, r)) return who + "gave an answer that cannot be read."; i = r; return version_problem(who, r.version);
+}
+static bool match_of(const Json& j, OpenMatch& m) { // nothing of it is used unless all of it is as it should be
+    auto num = [&](const char* k, uint32_t& to, int64_t most) { int64_t n; const Json* v = j.at(k); if (!v || !json_whole(*v, n) || n > most) return false; to = (uint32_t)n; return true; }; const Json* name = j.at("name"), * state = j.at("state"), * lock = j.at("lock"), * f = j.at("fields");
+    if (j.kind != Json::object || !num("id", m.id, 0x7FFFFFFF) || !m.id || !num("on", m.players, 256) || !num("min", m.least, 256) || !num("max", m.most, 256) || !num("level", m.level, 0xFFFFFFFF) || !num("skill", m.skill, 0xFFFFFFFF) || !num("rules", m.rules, 0xFFFFFFFF)) return false;
+    if (!name || name->kind != Json::text || !state || state->kind != Json::text || !lock || (lock->kind != Json::yes && lock->kind != Json::no) || !f || f->kind != Json::list || f->l.size() != 8) return false;
+    for (int k = 0; k < 8; k++) { int64_t n; if (!json_whole(f->l[k], n) || n > 0xFFFFFFFF) return false; m.field[k] = (uint32_t)n; } m.locked = lock->kind == Json::yes; m.name = name->s; if (!shown_name(m.name, 64)) return false;
+    DWORD n = 0; if (state->s.size() > 400 || !CryptStringToBinaryA(state->s.data(), (DWORD)state->s.size(), CRYPT_STRING_BASE64, nullptr, &n, nullptr, nullptr) || n > 256) return false; m.state.resize(n); if (!CryptStringToBinaryA(state->s.data(), (DWORD)state->s.size(), CRYPT_STRING_BASE64, (BYTE*)m.state.data(), &n, nullptr, nullptr)) return false;
+    m.state.resize(std::min(m.state.find('\0'), m.state.size())); if (!match_state_ok(m.state)) m.state.clear(); return true; // its host has not said the settings yet, or what is there is none
+}
+std::string server_matches(const ServerEntry& e, ServerInfo& i, std::vector<OpenMatch>& m, bool& listed, const ServerRoute& route) {
+    i = {}; m.clear(); listed = false; if (std::string w = server_entry_check(e); !w.empty()) return w; const std::string who = called(e); std::string b; bool old = false;
+    if (std::string w = ask(who, e.address, route, get("/k2mp/matches"), b, [&](PCCERT_CONTEXT c) { return signed_by(c, e.root) ? std::string() : who + "is not the one this entry is for: its certificate is another one. Ask the host for a new invitation."; }, &old); !w.empty()) return old ? server_info(e, i, route) : w;
+    Json j; ServerInfo r; if (!json_read(b, j) || !info_of(j, r)) return who + "gave an answer that cannot be read."; i = r;
+    if (const Json* l = j.at("list"); l && l->kind == Json::list) { listed = true; for (const Json& x : l->l) if (OpenMatch one; m.size() < 64 && match_of(x, one)) m.push_back(one); } return version_problem(who, r.version);
 }
 std::string server_look(const std::string& address, ServerEntry& e, ServerInfo& i, const ServerRoute& route) {
     e = {}; i = {}; if (std::string w = net_server_problem(address); !w.empty()) return w; const std::string who = "The server " + address + " "; std::string b, der;
