@@ -52,7 +52,9 @@ If your updates are .pkg files, [RPCS3](https://rpcs3.net) can do both steps:
 
 It is in Miami, USA, and open to everybody. K2XPC-MP finds it in [this file](online/server.txt), which it reads from GitHub at every start. It is a test: it can be down, and points can be reset. JOIN GAME shows its matches together with those of your own servers, so there is nothing to choose.
 
-**What it keeps:** your player name, a key made by K2XPC-MP (no e-mail, no real name), your points, clan and matches with their times. Other players see your name, points and clan. Its log has your internet address, to find faults and stop abuse, and goes after 14 days. Whoever runs the server can see all of this, and match passwords: use none that you have elsewhere. To have your data deleted, [open an issue](https://github.com/Palamartchuk/K2XPC-MP/issues) with your player name. Issues are public, so write nothing private there.
+**What it keeps:** your player name, a key made by K2XPC-MP (no e-mail, no real name), your points, clan and matches with their times. Other players see your name, points and clan. Its log has your internet address, to find faults and stop abuse, and goes after 14 days. Whoever runs the server can see all of this, and match passwords: use none that you have elsewhere. To have your data deleted: ONLINE, MORE, MY ACCOUNT, DELETE MY ACCOUNT in the launcher.
+
+**Your account has no password.** It is a key on your PC, and gone with it. Save it once: ONLINE, MORE, MY ACCOUNT, SAVE MY ACCOUNT. On a new PC choose I HAVE AN ACCOUNT when K2XPC-MP asks for your name. Whoever has that file (`.k2account`) plays as you, so send it to nobody.
 
 ### Your own server
 

@@ -178,6 +178,9 @@ BEFORE YOU PLAY ONLINE
 
 GOOD TO KNOW
   - Everybody needs the same version. K2XPC-MP does not update itself: close it and copy the newer one over this folder.
+  - Your account has no password: it is a key on this PC, and gone with it. ONLINE, MORE, MY ACCOUNT, SAVE MY ACCOUNT writes it into a
+    file. On a new PC choose I HAVE AN ACCOUNT when K2XPC-MP asks for your name. Whoever has the file (.k2account) plays as you: send
+    it to nobody. DELETE MY ACCOUNT, on the same page, deletes your data at your servers.
   - A friend's own server: copy the link they sent you, then open K2XPC-MP. An invitation file (.k2invite) can be dropped on its window.
     To host yourself: ONLINE, HOST ON THIS PC, and read HOSTING.txt before others join.
   - ENTER or a click skips the opening film. LANGUAGE is in the main menu under PC SETTINGS: 16 languages; French, Italian, German,

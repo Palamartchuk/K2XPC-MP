@@ -38,6 +38,9 @@ ANTES DE JOGAR ONLINE
 
 BOM SABER
   - Todos precisam da mesma versão. O K2XPC-MP não se atualiza sozinho: feche e copie a versão nova por cima desta pasta.
+  - Sua conta não tem senha: é uma chave neste PC, e some junto com ele. ONLINE, MAIS, MINHA CONTA, SALVAR MINHA CONTA grava a chave em um
+    arquivo. Em um PC novo, escolha JÁ TENHO UMA CONTA quando o K2XPC-MP pedir o nome. Quem tem o arquivo (.k2account) joga como você: não mande
+    para ninguém. APAGAR MINHA CONTA, na mesma página, apaga seus dados nos seus servidores.
   - Servidor de um amigo: copie o link que ele mandou e abra o K2XPC-MP. Um arquivo de convite (.k2invite) pode ser arrastado para a janela.
   - ENTER ou um clique pula o vídeo de abertura.
   - Partida privada: em CREATE GAME, OPTIONS, ponha uma senha em Password.
