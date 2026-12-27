@@ -53,7 +53,7 @@ One player chooses CREATE GAME, the other JOIN GAME. Both set their status to re
 
 **Bots:** CREATE GAME, OPTIONS, ADD AI BOTS. The game then makes the match unranked. JOIN GAME finds it with RANKED MATCH on ALL, as it is at first, or NO. QUICK JOIN takes a ranked match first, then an unranked one.
 
-**Statistics:** points, rank, ribbons and the rankings are kept on each server, in its folder `server/data`. Another server starts you from zero, and has its own friends in matches and its own clans.
+**Statistics:** points, rank, ribbons and the rankings are kept on each server, in its folder `server/data`. Another server starts you from zero, and has its own friends in matches and its own clans. Nothing is lost by a visit: back on the first server you have your points again. The game says which points count where: OFFICIAL RANKS are those of the public server of this project, OWN RANKS those of any other. Classes and weapons once opened stay open; the medals shown are those of the server you are at.
 
 ## If it does not work
 
@@ -65,6 +65,7 @@ One player chooses CREATE GAME, the other JOIN GAME. Both set their status to re
 | "Not let in" in the game | The host removed or banned you, or your invitation has ended. Ask the host |
 | "The server ended the connection" (-16) | It was switched off, or the host removed you. Choose WARZONE again: it tells which |
 | The server does not answer when you press PLAY | It is off, or your internet connection failed. PLAY tries again, PLAY OFFLINE starts the game without WARZONE |
+| Your rank is lower than before | You are on another server; the WARZONE menu names it. Your points are on the one you had them on: WARZONE, OPTIONS, CHANGE SERVER |
 | "Name taken" when you join | Somebody on that server has the name, or one that looks like it. Choose another |
 | "Your name on this server is ..." | The same, on a server the game went to by itself: there your name got an end |
 | "Connection lost: the host has left, the server is off, or your internet connection failed" (-10, 4002, 5021, 3505, 4512, 20011) | One of the three; the game cannot tell which. Choose WARZONE again when the server or your connection is back |

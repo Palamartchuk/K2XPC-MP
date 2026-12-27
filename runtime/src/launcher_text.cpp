@@ -333,6 +333,8 @@ static const struct { const char* en, * pt; } table[] = {
     { "Windows could not sign for this player.", "O Windows não conseguiu assinar por este jogador." },
     { "Windows gives no socket.", "O Windows não abriu a conexão." },
     { "You are not on this server's list of players. Its host has to invite you, or has taken you out.", "Você não está na lista de jogadores deste servidor. Quem hospeda precisa convidar você, ou tirou você da lista." },
+    { "official ranks", "patentes oficiais" },
+    { "own ranks", "patentes próprias" },
 };
 static std::wstring wide(const char* s) { std::wstring w((size_t)MultiByteToWideChar(CP_UTF8, 0, s, -1, nullptr, 0), 0); MultiByteToWideChar(CP_UTF8, 0, s, -1, w.data(), (int)w.size()); w.pop_back(); return w; }
 struct Part { std::wstring text; int hole = 0; bool number = false; }; // hole: which one follows the text; 0: none

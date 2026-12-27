@@ -9,6 +9,7 @@
 #include "join.h"
 #include "local_server.h"
 #include "net_settings.h"
+#include "ranks.h"
 #include "runtime.h"
 #include "server_browse.h"
 #include "sysutil.h"
@@ -167,7 +168,7 @@ void fill_lines() {
         if (hosted_before() && launcher_player == 1) { const ServerState s = local_server_state(); lines.push_back({ "here", L"This PC   \x00B7   " + std::wstring(s == ServerState::on || runs_elsewhere ? L"running" : s == ServerState::starting ? L"starting\x2026" : L"starts when you play"), 1 }); }
         if (launcher_player == 1 && !(added.servers.empty() && seen.empty())) lines.insert(lines.begin(), { "all", L"Automatic: where people are playing", 4 });
         auto put = [&](const ServerEntry& e, bool own) { std::wstring t = wide(e.name) + (!own ? L"   \x00B7   public" : e.open ? L"   \x00B7   open to everybody" : L"   \x00B7   by invitation"); const ServerSeen none, * s = seen_at(e.id); const ServerSeen& k = s ? *s : none;
-            if (!k.asked) t += L"   \x00B7   looking\x2026"; else if (!k.wrong.empty()) t += L"   \x00B7   no answer"; else if (k.info.version != kServerVersion) t += k.info.version > kServerVersion ? L"   \x00B7   newer than this K2XPC" : L"   \x00B7   older than this K2XPC"; else if (k.info.players >= 0) t += L"   \x00B7   " + std::to_wstring(k.info.players) + L" online"; lines.push_back({ e.id, t, own ? 2 : 5 }); };
+            if (!k.asked) t += L"   \x00B7   looking\x2026"; else if (!k.wrong.empty()) t += L"   \x00B7   no answer"; else if (k.info.version != kServerVersion) t += k.info.version > kServerVersion ? L"   \x00B7   newer than this K2XPC" : L"   \x00B7   older than this K2XPC"; else if (k.info.players >= 0) t += L"   \x00B7   " + std::to_wstring(k.info.players) + L" online"; if (const Ranks r = ranks_at(root / "userdata", e.tunnel); r != Ranks::unknown) t += r == Ranks::official ? L"   \x00B7   official ranks" : L"   \x00B7   own ranks"; lines.push_back({ e.id, t, own ? 2 : 5 }); };
         for (auto& e : added.servers) put(e, true); for (auto& s : seen) if (!s.own && !server_list_find(added, s.e.id)) put(s.e, false);
         if (has_by_hand) lines.push_back({ "address", wide(net_server_text(by_hand)) + L"   \x00B7   entered by hand", 3 }); break; }
     case Page::files: for (auto& f : files) lines.push_back({ std::to_string(lines.size()), f.filename().wstring() + L"   \x00B7   " + f.parent_path().filename().wstring() }); break;

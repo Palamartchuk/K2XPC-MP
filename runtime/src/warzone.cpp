@@ -4,6 +4,7 @@
 #include "net.h"
 #include "net_settings.h"
 #include "port_text.h"
+#include "ranks.h"
 #include "runtime.h"
 #include "server_browse.h"
 #include "services.h"
@@ -29,6 +30,8 @@ constexpr const char* kPlain = "ANsAAAAAAAAAADMe//////////8AAAAAAAAAAAAAAAAhCg/A
 static std::string plain(std::string s) { for (char& c : s) if (c == '<' || c == '>') c = ' '; else if (c == '&') c = '+'; return s; } // the pages would read them as their own signs
 static std::string with(std::string s, const char* what, const std::string& to) { if (const size_t i = s.find(what); i != s.npos) s.replace(i, strlen(what), to); return s; }
 static std::string name_of(const ServerSeen& s) { return s.here ? tr("THIS PC") : plain(s.e.name); }
+static std::string ranked(const std::string& name, const std::string& id) { // and which points count there
+    for (const ServerSeen& s : browse_seen()) if (s.e.id == id) if (const char* w = ranks_word(ranks_at(fs_user_root(), s.e.tunnel)); *w) return name + "  -  " + tr(w); return name; }
 static std::string state_of(const ServerSeen& s) { return !s.asked ? "..." : !s.wrong.empty() ? tr("NO ANSWER") : s.info.players < 0 ? "OK" : with(tr("{N} ONLINE"), "{N}", std::to_string(s.info.players)); }
 static bool online(const ServerSeen& s) { return s.up() && s.info.version == kServerVersion; }
 
@@ -41,7 +44,7 @@ bool warzone_start(const NetSettings& s) {
     on = true; browse_start(known, rest.player_key, fs_user_root(), true); kz_log("warzone: all servers, %zu known", known.size()); return true; }
 std::vector<std::pair<std::string, std::string>> warzone_list() {
     std::lock_guard g(lock); std::vector<std::pair<std::string, std::string>> r; const bool pick = std::exchange(choosing, false); shown.clear();
-    if (pick) { shown = browse_seen(); std::stable_partition(shown.begin(), shown.end(), online); if (shown.size() > 10) shown.resize(10); for (auto& s : shown) r.push_back({ s.e.id, name_of(s) + "  -  " + state_of(s) }); if (r.size() > 1) return r; r.clear(); shown.clear(); }
+    if (pick) { shown = browse_seen(); std::stable_partition(shown.begin(), shown.end(), online); if (shown.size() > 10) shown.resize(10); for (auto& s : shown) r.push_back({ s.e.id, ranked(name_of(s), s.e.id) + "  -  " + state_of(s) }); if (r.size() > 1) return r; r.clear(); shown.clear(); }
     if (const std::string id = net_at(); !own_first || id != first_id) for (const ServerSeen& s : browse_seen()) if (s.e.id == id) r.push_back({ id, name_of(s) }); return r; }
 
 // ---- which server
@@ -90,7 +93,7 @@ std::string warzone_call(const char* t) {
     case 'a': searched = GetTickCount64(); g.unlock(); browse_ask(); return "";                                        // JOIN GAME looks for matches
     case 'w': g.unlock(); return browse_waits() && GetTickCount64() - searched < 2500 ? "1" : "0";                      // are answers still to come
     case 'n': look(); return std::to_string(rows.size());                                                               // rows of other servers, and what is in them
-    case 't': return r ? r->m.name.substr(0, std::max<size_t>(r->m.name.rfind('~'), 1)) : ""; /* the rest is a number that makes it unlike all others, which the game does not show either */ case 'v': return r ? r->server : ""; case 'l': return r && r->m.locked ? "1" : "0"; case 'f': return !r ? "" : r->m.state.empty() ? kPlain : r->m.state; case 'd': return r && !r->m.state.empty() ? "1" : "";
+    case 't': return r ? r->m.name.substr(0, std::max<size_t>(r->m.name.rfind('~'), 1)) : ""; /* the rest is a number that makes it unlike all others, which the game does not show either */ case 'v': return r ? ranked(r->server, r->id) : ""; case 'l': return r && r->m.locked ? "1" : "0"; case 'f': return !r ? "" : r->m.state.empty() ? kPlain : r->m.state; case 'd': return r && !r->m.state.empty() ? "1" : "";
     case 'o': return !r ? "" : r->m.id ? std::to_string(r->m.players) + "/" + std::to_string(r->m.field[3] ? r->m.field[3] : r->m.most) /* the size its host chose */ : std::to_string(r->m.players);
     case 'g': case 'h': if (!r) return ""; due = Goal{ r->id, r->m.id, *t == 'h', !r->m.id }; return "1";                // go to that match, to play or to watch
     case 'q': std::erase_if(asked, [](auto& f) { return f.field == 12; }); look(); /* ranked or not */ for (size_t k = 0; k < rows.size(); k++) if (const OpenMatch& m = rows[k].m; m.id && !m.locked && m.players < m.most) return std::to_string(k); return ""; // for QUICK JOIN
@@ -101,7 +104,7 @@ std::string warzone_call(const char* t) {
     case 'i': { if (!there) return ""; const Goal a = *std::exchange(there, std::nullopt); return a.match ? (a.watch ? "s" : "p") + std::to_string(a.match) : a.list ? "l" : ""; }
     case 'k': return accepted(t + 1) ? "1" : ""; case 'K': accepted(t + 1, true); return "";                            // the licence page with this text was accepted before; now
     case 'm': g.unlock(); return browse_seen().size() > 1 ? "1" : "";                                                   // more than one server
-    case 's': { g.unlock(); const auto all = browse_seen(); const ServerSeen* s = at_now(all); return s ? name_of(*s) : ""; } // where the game is
+    case 's': { g.unlock(); const auto all = browse_seen(); const ServerSeen* s = at_now(all); if (!s) return ""; static std::string told; if (std::exchange(told, s->e.id) != s->e.id) if (const char* say = ranks_arrived(fs_user_root(), s->e.id, s->e.tunnel); *say) rsx::notice_online(say); return ranked(name_of(*s), s->e.id); } // where the game is
     case 'e': { g.unlock(); std::string o; for (auto& s : browse_seen()) o += "<br>" + name_of(s) + ": " + state_of(s); return o.empty() ? "" : "<br>" + o; } // nothing was found: what there is
     default: return ""; }
 }
