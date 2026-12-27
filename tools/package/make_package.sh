@@ -171,6 +171,7 @@ missing it opens the launcher instead. Keep it in this folder; a shortcut to it 
 Online: this is K2XPC-MP, K2XPC with online play. When K2XPC.exe shows you a server, press PLAY, choose your name, and take WARZONE in the game
 (ZONA DE GUERRA in Portuguese). It shows the public server, if there is one (it asks GitHub), or the one a friend sent you a link to: copy the link,
 then open K2XPC-MP or press Ctrl+V in its window. An invitation can also be a file (.k2invite): drop it on the window.
+JOIN GAME there shows the matches of all servers, yours and the public ones: choose one, and the game goes to its server by itself.
 Without a server only WARZONE is missing. ONLINE in the launcher has the rest: your servers, friends, and HOST ON THIS PC, which runs a server
 here if this package has it. To host for other people, read HOSTING.txt, which is there when the server is.
 ENTER or a click skips the opening film. JOIN FRIEND puts you in your friend's squad and team: to play against each other, leave the squad on

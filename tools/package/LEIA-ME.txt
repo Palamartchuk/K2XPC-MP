@@ -25,6 +25,7 @@ JOGAR ONLINE
   Sem servidor só falta a ZONA DE GUERRA: o resto do jogo funciona.
   Para pular o vídeo de abertura: ENTER ou um clique.
   Um jogador cria a partida (CREATE GAME) e os outros entram (JOIN GAME). Todos marcam que estão prontos.
+  JOIN GAME mostra as partidas de todos os servidores, os seus e os públicos. Escolha uma: o jogo vai sozinho para o servidor dela.
 
 HOSPEDAR
   1. Aperte ONLINE, HOSPEDAR NESTE PC (HOST ON THIS PC), HOSPEDAR AQUI (HOST HERE).

@@ -25,7 +25,7 @@ The launcher's ONLINE page (`launcher_online.cpp`) lists the servers the player 
 pages are OPEN INVITATION, HOST ON THIS PC, FRIENDS and MORE (name, ONLINE PLAY on or off, a K2XPC-MP server by its address, other servers with address,
 certificate and RPCN sign-in, under ADVANCED). The pages are in English, and in Portuguese on a Windows that is (`launcher_text.cpp`; `KZ_LAUNCHER_LANG=en` or `pt` for tests). All text is typed in the launcher (`launcher_entry.cpp`), with a drawn keyboard for the controller and the mouse.
 
-What the launcher writes, in `userdata`: `servers.json` and `online_list.cfg` for the added servers, `online_here.cfg` for the server on this PC,
+What the launcher writes, in `userdata`: `servers.json` and `online_list.cfg` for the added servers and who the player is, `online_here.cfg` for the server on this PC,
 `online.cfg` for a server given by hand, or by an invitation of version 1. k2xpc.cfg has `online` (0 or 1), `online_server` (`list`, `host` or
 `address`) and one `online_name <id> <name>` for each server the player has entered. While ONLINE PLAY is on and something is missing, PLAY leads to the page.
 A made invitation is put into the folder `invitations` beside K2XPC.exe.
@@ -33,7 +33,7 @@ A made invitation is put into the folder `invitations` beside K2XPC.exe.
 ### The first start
 Who never had a server (no `servers.json`) and does not host is offered the newest good invitation in `invitations` as soon as the game is ready: PLAY asks for a name, joins and starts the game.
 Without one there, the launcher looks for a link: first among what is copied, then in `online/server.txt` of this repository, from raw.githubusercontent.com (so GitHub sees the player's address, and the server there does too).
-It asks only as long as the player has no server, says nothing when the file has no link, and nobody's address is in the program.
+It says nothing when the file has no link, and nobody's address is in the program. Of several public servers it offers the first that answers; all are asked at once.
 K2XPC Skip Launcher stops at that page too. When none in the folder is good any more, the launcher's first page says why. Without any, that page says that WARZONE needs a server.
 In the game WARZONE then says the same; chosen again within half a minute it ends the game, and `K2XPC.exe --online <process>` opens the launcher on its ONLINE page (`offline.cpp`, `kz_online_page`).
 
@@ -41,7 +41,7 @@ In the game WARZONE then says the same; chosen again within half a minute it end
 `INVITATION=file` in `make_package.sh` puts an invitation of an open server into the package as `invitations/K2XPC-MP.k2invite`, without a code or a last day (`invitation.py`; anything else is refused).
 It is offered like any other, after a friend's. No K2XPC-MP server for everybody exists, so there is none by default. The link in `online/server.txt` does the same without a new package.
 A newer package that is copied over the old one can bring a new address: when a player's list has the same server (the same certificate) it takes over what the file says. Other servers are not touched.
-A server with another certificate is another server: players who have a list already get it only through ONLINE, OPEN INVITATION, where the file is listed.
+A server with another certificate is another server: players who have a list already get it only through ONLINE, OPEN INVITATION, where the file is listed. One in `online/server.txt` is there for them too (see "All servers at once").
 
 For tests, `KZ_LAUNCHER_KEYS=2.0:right,2.1:enter,4.0:=text,5.0:pad-a,6.0:click=x/y` steers the launcher by itself, a key at each second. `KZ_LAUNCHER_CLIP=file` stands for the clipboard, `KZ_ONLINE_PUBLIC=file or address` for `online/server.txt`.
 
@@ -61,6 +61,8 @@ For tests, `KZ_NET=C:\test\net.cfg` names another file, whatever the launcher sa
 | `rpcn_cert` | SHA-256 of the RPCN server's certificate; needed for a sign-in |
 | `servers` | file with the servers the player has added (see "Several servers"). With any in it they take the place of `server`, `ca` and `server_name` |
 | `log` | 1: most network calls in the log, one line each |
+
+`KZ_NET_ALL=file` is a second file of the same kind, which the launcher hands over as well (`online_list.cfg`): with it WARZONE is over all servers (next but one section). With `KZ_NET` alone there is only what that file says.
 
 ### The certificate
 The game checks the menus' server against one root certificate, of the closed servers. The one of the settings takes its place, the check stays. With
@@ -103,6 +105,32 @@ keeps only the code's SHA-256, in `server/access.json`, with the uses left.
 
 `KZ_TEST_VECTORS=<folder>` with the test `invite` writes tickets, good and bad, to try a server's check with.
 
+### All servers at once
+Nobody has to point their copy at a server. WARZONE is over the player's own servers and the public ones together: JOIN GAME has the matches of all of them in one list, and choosing one goes there, whatever server it is on.
+
+- **Which servers** (`server_browse.h`). The player's own, and those in `online/server.txt`: links of open servers, one in each line, the most important first, at most 16. The launcher and the game read the file at
+  each start, every ten minutes while they run, and keep it as `userdata/servers_public.txt` for when it cannot be reached. K2XPC-MP before 0.1.2 takes the first link and passes over the others.
+- **What they are asked.** `GET /k2mp/matches` at the entrance, before any sign-in: what `/k2mp/info` says, and with it `list`, the open matches, each with the fields that the game's own list has of one. A server for
+  invited players gives the list only to those: the client then comes to port 10061 as a player, with the proof of the tunnel. Everybody else sees the numbers alone. The others are asked without the player's key or
+  name; an open server gets them only when the player goes there. No server is told of other servers. A server from before answers 404; then `/k2mp/info` says how many matches there are, and the list has one row for that server.
+- Each server is asked on a thread of its own when the launcher opens, when WARZONE is chosen and when JOIN GAME searches. The search waits up to 2.5 seconds for answers that are still to come. One that is off holds up nothing.
+- **Where WARZONE begins** (`choose` in `warzone.cpp`): at the server on this PC or one entered by hand, if that is what the launcher started with; else at the one chosen in the launcher or joined last (`use`), if it answers;
+  else where the most people are; else at any that answers. One that turns out to be gone, or does not let the player in, is passed over for the next. Only when none is left a message says so: the game waits up to 9 seconds for that,
+  as a server that was off may be back. The game is told the server before it signs in, so its own page with the servers does not open.
+- **JOIN GAME** (`edit_others` in `port_menu.cpp`) puts the rows of the others below those of the server the player is at. `search_filters` gives the filters of the page to `match_fits`, so they count for all. Beside the list,
+  the place where the closed servers had their region says on which server the chosen match is (in Japanese, Korean and Chinese it is a column). Behind the size stands how many bots the match has, `1/32  BOTS: 6`: the server counts only
+  players, and the match's own settings have the bots. QUICK JOIN takes a match here first, then one of another server that is open, without a password and not full.
+- **The change.** The page goes back to the main menu, which signs out as always, and then signs in again by itself (`edit_network`): `enter` in `warzone.cpp` joins the server (it says at once when it knows the key),
+  `net_go` in `net.cpp` makes it the one the game's sockets reach, the ticket is made for it, and `online/menu.jsp` and `joinsearch.jsp` go on into the match. It took 10 to 17 seconds in the tries. If the match ended
+  meanwhile, the list opens instead. The game ends a sign-in that begins while the last one is still being taken down; the page then tries again, up to five times.
+- An open server takes a new player at the first visit. When somebody else has the player's name there, it gets an end, `-` and four digits of the key, and a notice says so. A server takes 30 tries in ten minutes from one address, which many players may share; where it was let in once since the start, the game goes on without another.
+- Each server has a licence page with its rules. The game remembers one; the port remembers all that were accepted (`userdata/servers_accepted.txt`), so each is shown once.
+- **CREATE GAME** makes the match on the server the player is at. The WARZONE menu names it, and CREATE GAME says it again. OPTIONS, CHANGE SERVER opens the game's page with the servers (`universeselect.jsp`), each with its players or NO ANSWER.
+- Friends, clans and statistics are the server's: they are those of the one the player is at.
+- Text from servers is checked before it is used, all of a match or nothing of it (`match_of` in `join.cpp`), and `<`, `>` and `&` of a server's name do not reach the page.
+
+`KZ_TEST_BROWSE="<server folder> <link> <link>"` lets the test `browse` ask two running servers that are open to everybody.
+
 ### Several servers
 A player can add up to ten servers (`userdata/servers.json`, `server_list.h`). K2XPC has none built in. The game has a page for the choice,
 `universeselect.jsp`, which shows up to ten names and skips itself when there is one. The closed servers sent that list. Now the game makes it from
@@ -110,7 +138,7 @@ the player's file (`sub_004B1EC8` in `net.cpp`), so no server is asked and none 
 
 - The address in the list is `s<id>.k2xpc.scee.com`. When the game goes there (`sub_004B1FA0`), K2XPC takes that server's address and root certificate. The game's
   sockets reach only the server chosen, until another is chosen.
-- `use` in the file names the server to go to without asking. When it is empty and there are several, the page asks.
+- `use` in the file names the server to begin at. When it is empty, or that server is off or does not let the player in, it is where people are playing (see "All servers at once").
 - `id` is the start of the SHA-256 of the root certificate, so a server that changes its certificate is another server.
 - Names and rules are text of other people: length, control characters and letters that turn the line around are checked, and `<` and `>` do not reach the page.
 - A server outside the local network is used only with an encrypted connection (`tunnel`).
@@ -221,7 +249,7 @@ Ports are the server's: universe 10071, sign-in 10075, lobby 10078, matches 1007
   0x21 in its connect message, without the 8 that servers know.
 - `Sync_Profiles.jsp` is opened as a popup on entering a match, which goes on when the page closes itself.
 - The match browser filters with "field 5 greater than 0", the field on the left.
-- What JOIN GAME asks is a list of comparisons that 0x269C58 makes: 5 the player's group of ranks (MY RANK ONLY), 7 password, 9 region, 12 ranked or not. The
+- What JOIN GAME asks is a list of comparisons that 0x269C58 makes: 4 maps, 5 the player's group of ranks (MY RANK ONLY), 6 missions, 7 password, 9 region, 10 size, 11 has missions, 12 ranked or not; compared with 1 <, 2 <=, 3 >, 4 >=, 5 ==, 6 !=. The
   port changes two (port_menu.cpp, `search_filters`). With RANKED MATCH on ALL, a value the port adds, 12 is left out: a match with bots is unranked and was found only by who set
   NO. And 5 is always 0, as every match has it here (net.cpp, one group for all): the game asked for the group of the player's points, so that from 200 points on nobody found a match.
 - Japanese, Korean and Chinese have the disc's page for JOIN GAME, which calls `InitFilteredGameList` with nine values where 1.29 takes eleven: in Japanese it did not find a match that was there. The port adds the two.
