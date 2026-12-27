@@ -44,7 +44,7 @@ cp runtime/game/shaders/pipelines.k2x "$O/sdk/shaders/"     # render states and 
 cp tools/shaders/prepare.py tools/shaders/extract.py tools/shaders/sho.py "$O/tools/shaders/"; cp tools/psarc/psarc.py "$O/tools/psarc/"; cp tools/versions/pspatch.py "$O/tools/versions/"
 if [ -n "$SERVER" ]; then "$TC/python/python" -B tools/package/server/server_release.py lay "$SERVER" "$O/server" || exit 1
   sed 's/$/\r/' > "$O/HOSTING.txt" <<'EOT'
-Hosting for other people with K2XPC-MP 0.1.1
+Hosting for other people with K2XPC-MP 0.1.2
 
 Read this first. It was tried with up to six copies of the game on one PC, never with players on two PCs or over the internet. You open a program on your PC to
 others: invite only people you trust, and close it again when you no longer need it.
@@ -132,8 +132,8 @@ K2XPC, by dodoflump, which K2XPC-MP is based on: https://github.com/dodoflump/K2
 K2XPC contains nothing of the game: no data, no code. You need your own copy.
 EOT
 cat > "$O/README.txt" <<'EOT'
-K2XPC-MP 0.1.1 - Killzone 2 on PC with online play, from your own copy
-Based on K2XPC 1.1.1 by dodoflump. Em portugues: LEIA-ME.txt
+K2XPC-MP 0.1.2 - Killzone 2 on PC with online play, from your own copy
+Based on K2XPC 1.1.2 by dodoflump. Em portugues: LEIA-ME.txt
 
 READ THIS FIRST
   - Online play was tried with up to six copies of the game on one PC, never with players on two PCs or over the internet. Expect errors.
