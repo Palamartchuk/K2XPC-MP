@@ -5,10 +5,12 @@
 //  - GOD MODE: the profile's +54 is 1, "cannot die", also in a vehicle, and what a hit takes is given back in the same tick (cheats_heal), so hits are still seen and felt. (2 is "hits do nothing".) That field is part of what the game saves, so it is taken out of the save again (cheats_clean).
 //  - CROSSHAIR ON ELITE: the crosshair of a weapon says itself that it hides on the highest difficulty (HideOnHighDifficulty, +25 of its resource); 29A768 draws it, and meanwhile the resource says no.
 //    The game's own DISPLAY CROSSHAIR still turns it off.
+//  - None of these does anything online (net_online), whatever the settings say. The settings stay as they are, for the campaign and SKIRMISH.
 //  - UNLOCK ALL LEVELS: the menus ask the profile "is everything unlocked" (84040). UNLOCK ELITE DIFFICULTY is the same question asked by the page of the difficulties, which asks us instead (port_menu.cpp).
 //    What is played with either of them on is a campaign of its own: its saves go to <name>-CHEATS, which begins as a copy of the player's. When both are off again the player's own campaign is back exactly
 //    as it was, with CONTINUE, statistics and completed missions; the other one is kept for the next time. Settings are not part of it: they stay as they are now.
 #include "cheats.h"
+#include "net.h"
 #include "port_settings.h"
 #include "runtime.h"
 #include "save_store.h"
@@ -31,6 +33,8 @@ static PPUFunc*& code(u32 f) { return kz_func_table[(f - kz_text_begin) / 4]; }
 u32 cheats_body;                                                       // tests: the player's soldier (kbm.cpp)
 static PPUFunc *guns_orig, *thrown_orig, *crosshair_orig, *unlocked_orig;
 
+static int play(int row) { return net_online() ? 0 : gfx_now(row); }      // a cheat's switch, as it counts in what is played now
+
 static void full(u32 a) { // a gun's ammunition: +118 {.. +C in reserve, +10 in the gun}; its resource +C4: +170 has the larger magazine, +68 {+10 how many fit, +14 with the larger one}
     if (!ok(a)) return; const u32 n = ld32(P(a + 0x118)), r = ld32(P(a + 0xC4)); if (!ok(n) || !ok(r)) return; const u32 m = ld32(P(r + 0x68)); if (!ok(m)) return;
     s32 fit = (s32)ld32(P(m + 0x10)); if (P(r + 0x170)[0] && (s32)ld32(P(m + 0x14)) > 0) fit = (s32)ld32(P(m + 0x14)); if ((s32)ld32(P(n + 0x10)) < fit) st32(P(n + 0x10), (u32)fit);
@@ -42,14 +46,14 @@ static void keep(u32 a) { // on reloading the engine makes the reserve two magaz
     kept[next++ & 15] = { n, gun, now, in };
 }
 static void guns(PPUContext& ctx, u8* base) {
-    const u32 self = (u32)ctx.r[3]; const int how = gfx_now(GFX_AMMO); static bool was; if (how) ctx.r[4] = 1; guns_orig(ctx, base); if (!how) { if (was) memset(kept, 0, sizeof kept); was = false; return; } was = true;
+    const u32 self = (u32)ctx.r[3]; const int how = play(GFX_AMMO); static bool was; if (how) ctx.r[4] = 1; guns_orig(ctx, base); if (!how) { if (was) memset(kept, 0, sizeof kept); was = false; return; } was = true;
     if (how == 2) { full(ld32(P(self + 0x1A4))); full(ld32(P(self + 0x1A8))); }
     keep(ld32(P(self + 0x1A4))); keep(ld32(P(self + 0x1A8)));
 }
-static void thrown(PPUContext& ctx, u8* base) { if (gfx_now(GFX_GRENADES)) ctx.r[4] = 1; thrown_orig(ctx, base); }
+static void thrown(PPUContext& ctx, u8* base) { if (play(GFX_GRENADES)) ctx.r[4] = 1; thrown_orig(ctx, base); }
 static void crosshair(PPUContext& ctx, u8* base) { // (the HUD's crosshair {+8, +C, +10: what it belongs to}, ..)
     u32 hides = 0; const u32 self = (u32)ctx.r[3];
-    if (gfx_now(GFX_CROSSHAIR) && ld32(P(self + 8)) && ld32(P(self + 12)) && ld32(P(self + 16))) { // the weapon's settings, found as the function itself does
+    if (play(GFX_CROSSHAIR) && ld32(P(self + 8)) && ld32(P(self + 12)) && ld32(P(self + 16))) { // the weapon's settings, found as the function itself does
         const u64 r3 = ctx.r[3], r4 = ctx.r[4]; const auto f1 = ctx.f[1], f2 = ctx.f[2]; ctx.r[3] = ld32(P(self + 12)); code(0x6AF698)(ctx, base);
         if (const u32 w = (u32)ctx.r[3]; ok(w)) { const u32 f = ld32(P(ld32(P(ld32(P(w)) + 128)))); code(f)(ctx, base); if (const u32 s = (u32)ctx.r[3]; ok(s) && P(s + 37)[0]) { hides = s; P(s + 37)[0] = 0; } }
         ctx.r[3] = r3; ctx.r[4] = r4; ctx.f[1] = f1; ctx.f[2] = f2;
@@ -84,15 +88,18 @@ static void tell() {
 static void tell() {}
 #endif
 static bool lost;                                                      // GOD MODE: falling and falling: who has left the level has to die to get back to the checkpoint
-void cheats_play() {
-    tell();
-    static bool ours; const bool god = gfx_now(GFX_GOD) && !lost; if (!god && !ours) return; const u32 p = profile(); if (!p) return;
-    st32(P(p + 0x54), god); ours = god;
+static void god(bool on) {
+    static bool ours; if (!on && !ours) return; const u32 p = profile(); if (!p) return;
+    st32(P(p + 0x54), on); ours = on;
 }
+void cheats_play() {
+    tell(); god(play(GFX_GOD) && !lost);
+}
+void cheats_online() { god(false); }
 void cheats_heal(u32 body) {
     static u32 whose; static float z0, z; static u64 since; const u64 t = GetTickCount64(); const float h0 = std::bit_cast<float>(ld32(P(body + 0xB8))); // the height, metres
     if (body != whose || !(h0 < z)) { whose = body; z0 = h0; since = t; if (lost) kz_log("cheats: no longer falling"); lost = false; } else if (!lost && t - since > 3000 && z0 - h0 > 40) { lost = true; kz_log("cheats: %.0f m down, god mode is off until the next life", z0 - h0); }
-    z = h0; if (lost || !gfx_now(GFX_GOD)) return; const u32 h = ok(body) ? ld32(P(body + 0xE0)) : 0, r = ok(h) ? ld32(P(h + 0xC)) : 0; if (!ok(r)) return; // what is left of it: +18 now; resource +10 at most
+    z = h0; if (lost || !play(GFX_GOD)) return; const u32 h = ok(body) ? ld32(P(body + 0xE0)) : 0, r = ok(h) ? ld32(P(h + 0xC)) : 0; if (!ok(r)) return; // what is left of it: +18 now; resource +10 at most
     const u32 most = ld32(P(r + 0x10)); if (ld32(P(h + 0x18)) == most) return; if (static const bool log = getenv("KZ_CHEAT_LOG") != nullptr; log) kz_log("cheats: hit, %.1f left of %.1f", std::bit_cast<float>(ld32(P(h + 0x18))), std::bit_cast<float>(most)); st32(P(h + 0x18), most);
 }
 bool cheats_clean(const std::string& file, unsigned at, const unsigned char* d, unsigned size, std::vector<unsigned char>& out) {

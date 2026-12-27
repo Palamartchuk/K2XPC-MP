@@ -107,10 +107,11 @@ static std::string gfx_functions(bool trophies) {
 static const std::string gfx_poll = "if ceTrace(\"PORTD\") then" + nl + "GD()" + nl + "end" + nl;
 // The entries of PC SETTINGS, and of OPTIONS in the pause menu from `first` on; the language only in the main menu, as a mission loads its texts and voices when it starts
 // (there the game has an entry DISPLAY of its own, its brightness, so ours is called PC DISPLAY)
+static const char* const grey_online = "disabled = ceTrace(\"PORTg\"), "; // CHEATS in the pause menu, which a mission, SKIRMISH and an online match share
 static std::string port_entries(const std::string& script, int first, bool language) {
-    auto entry = [&](int k, const char* list, const char* title, const char* about) { return "{ " + entry_text(title, about) + ", link = \"static://script." + script + ".ShowOptionsSubMenu(" + std::to_string(first + k) + ")\", sub_menu_list=\"" + list + "\", links = {}}," + nl; };
+    auto entry = [&](int k, const char* list, const char* title, const char* about, const char* more = "") { return "{ " + entry_text(title, about) + ", " + more + "link = \"static://script." + script + ".ShowOptionsSubMenu(" + std::to_string(first + k) + ")\", sub_menu_list=\"" + list + "\", links = {}}," + nl; };
     return entry(0, "listPortDisplay", language ? "DISPLAY" : "PC DISPLAY", "Display mode, resolution, frame rate and field of view") + entry(1, "listPortGraphics", "GRAPHICS", "Antialiasing, shadows, level of detail and post effects")
-        + entry(2, "listPortKeys", "MOUSE AND KEYBOARD", "Change the controls") + entry(3, "listPortPad", "CONTROLLER", "Vibration, input delay, gyro and dead zones") + entry(4, "listPortCheats", "CHEATS", language ? "Unlocked missions are played in a campaign of their own. Yours stays as it is" : "Endless ammunition and god mode")
+        + entry(2, "listPortKeys", "MOUSE AND KEYBOARD", "Change the controls") + entry(3, "listPortPad", "CONTROLLER", "Vibration, input delay, gyro and dead zones") + entry(4, "listPortCheats", "CHEATS", language ? "Unlocked missions are played in a campaign of their own. Yours stays as it is" : "Endless ammunition and god mode", language ? "" : grey_online)
         + (language ? "{ " + entry_text("LANGUAGE", "Change the language of the game") + ", link = \"file:///kin/menu/options/languageselect.jsp\", links = {}}," + nl : "");
 }
 // TROPHIES, in the main menu: a row for each trophy of the set on the disc, in a list that scrolls like the controls': its name, what it asks for, and its grade or when it was completed. The
@@ -494,7 +495,7 @@ const ArchiveOverlay* port_menu_overlay(const std::filesystem::path& file) {
     static std::mutex m; static std::map<std::filesystem::path, std::unique_ptr<ArchiveOverlay>> known; std::lock_guard g(m); auto it = known.find(file); if (it == known.end()) it = known.emplace(file, build(file)).first; return it->second.get();
 }
 
-// ---- the script function. ceTrace does nothing in the retail game; here "PORTD" tells whether left or right was pressed, "PORTX" whether the cut scene warning is due, "PORTA" whether a cheat changed what the campaign offers, "PORTY" whether Elite can be chosen, "PORTU" undoes UNLOCKED, "PORTG2" moves row 2 of the graphics page that way, "PORTT2" is its text and "PORTR" puts the angles back; "PORTl" is the place of LEVEL OF DETAIL on its slider, "PORTJ" lets the next search for matches find ranked and unranked ones.
+// ---- the script function. ceTrace does nothing in the retail game; here "PORTD" tells whether left or right was pressed, "PORTX" whether the cut scene warning is due, "PORTA" whether a cheat changed what the campaign offers, "PORTY" whether Elite can be chosen, "PORTg" whether this is online play, without cheats, "PORTU" undoes UNLOCKED, "PORTG2" moves row 2 of the graphics page that way, "PORTT2" is its text and "PORTR" puts the angles back; "PORTl" is the place of LEVEL OF DETAIL on its slider, "PORTJ" lets the next search for matches find ranked and unranked ones.
 void movie_can_skip(); // movie_pause.cpp
 int pad_prompts(); // input.cpp
 static std::string trophy_state(const TrophyLine& l) { // "BRONZE", and when it is completed "BRONZE - COMPLETED 2026-12-22"
@@ -515,7 +516,7 @@ static void trace_call(PPUContext& ctx, u8* base) { // "PORTK5": row 5 of the co
     case 'K': kbm_row_press(atoi(t + 5)); ctx.r[3] = 0; return; case 'S': if (t[5] >= '0' && t[5] < '0' + SLIDE_COUNT) kbm_slider(t[5] - '0', (float)atof(t + 6)); ctx.r[3] = 0; return; case 'G': gfx_step(atoi(t + 5), kbm_menu_side(true)); ctx.r[3] = 0; return; case 'R': gfx_default(); ctx.r[3] = 0; return; case 'l': { char b[16]; const int r = atoi(t + 5); if (r != GFX_LOD && r != GFX_SATURATION) break; snprintf(b, 16, "%.6f", gfx_slider(r)); text = b; break; } case 'T': text = gfx_value(atoi(t + 5)); break;
     case 'Y': text = cheats_elite() ? "1" : "0"; break;       // the page of the difficulties: may Elite be chosen
     case 'P': text = kbm_active() ? "1" : pad_prompts() ? "2" : "0"; break; // used last: keyboard or mouse, an Xbox controller or a Steam Deck (both have MENU), any other
-    case 'C': case 'D': case 'X': case 'A': ctx.r[3] = state; ctx.r[4] = t[4] == 'C' ? kbm_rows_changed() : t[4] == 'A' ? cheats_menu() : t[4] == 'X' ? gfx_cut_warning() : kbm_menu_side(false) != 0; call(0x3FD650); ctx.r[3] = 1; return; // X: CUTSCENE FRAME RATE became UNLOCKED
+    case 'C': case 'D': case 'X': case 'A': case 'g': ctx.r[3] = state; ctx.r[4] = t[4] == 'C' ? kbm_rows_changed() : t[4] == 'A' ? cheats_menu() : t[4] == 'X' ? gfx_cut_warning() : t[4] == 'g' ? net_online() : kbm_menu_side(false) != 0; call(0x3FD650); ctx.r[3] = 1; return; // X: CUTSCENE FRAME RATE became UNLOCKED
     case 'W': trophy_rows_prepare(); ctx.r[3] = 0; return; // the main menu opened: the trophies' icons get ready behind it
     case 'O': trophy_rows_prepare(); /* some may have been completed since */ text = std::string(tr("TROPHIES")) + " " + std::to_string(trophy_done()) + " / " + std::to_string(trophy_count()); break;
     case 'N': case 'E': case 'M': { TrophyLine l; if (!trophy_line(atoi(t + 5), l)) { text = " "; break; } text = t[4] == 'N' ? l.name : t[4] == 'E' ? l.detail : trophy_state(l); if (text.empty()) text = " "; break; }

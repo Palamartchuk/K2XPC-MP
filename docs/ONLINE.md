@@ -235,6 +235,8 @@ Ports are the server's: universe 10071, sign-in 10075, lobby 10078, matches 1007
   finished left some players at "DISCONNECTING FROM THE NETWORK..." or kept WARZONE from opening again.
 - When the host of a party leaves, the game waits 3 seconds and joins another player's. If the server went down in between, the party was gone and the game
   read address 0 and closed. `game_fixes.cpp` (0x4B1118) leaves that step out when there is no party. Seen once in play; checked by calling the function without a party.
+- The page CHEATS (PC_SETTINGS.md) has no effect online: `net_online` in `net.cpp` says whether the game is signed in at a server or in a match
+  with others. The campaign and SKIRMISH keep the cheats.
 
 ## Friends
 The game has a list of friends of its own: WARZONE, JOIN GAME, tab JOIN FRIEND. It shows the friends who are in a match, and CROSS joins them. On the console

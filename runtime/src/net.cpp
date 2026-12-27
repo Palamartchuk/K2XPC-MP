@@ -30,6 +30,7 @@
 #include "services.h"
 #include "sysutil.h"
 #include "net.h"
+#include "cheats.h"
 #include "net_settings.h"
 #include "invite.h"
 #include "tunnel.h"
@@ -495,8 +496,14 @@ static void friends_playing(PPUContext& ctx) {
     guest_fn(ctx, method(m, 88), m, list); watch.list = 0; if (who.empty()) return;
     kz_log("net: %s is playing", who.c_str()); std::string say = tr("{NAME} IS PLAYING: JOIN GAME / JOIN FRIEND"); if (const size_t at = say.find("{NAME}"); at != say.npos) say.replace(at, 6, who); rsx::notice_online(say.c_str());
 }
+// Two signs, and either is enough: the game's own (its state is made once, at 0x11B0790; +20 is what is played: 0 the campaign, 1 to 4 a match with others, 5 SKIRMISH; the pages ask the same as IsOnlineGame and IsBotzone),
+// and a connection to the server: the game has one from the sign-in on and closes all of them on the way back to the main menu.
+bool net_online() {
+    if (const u32 state = ld32(P(0x11B0790))) if (const u32 what = ld32(P(state + 20)); what >= 1 && what <= 4) return true;
+    if (!on) return false; std::lock_guard g(lock); for (auto& [id, k] : socks) { sockaddr_in h{}; int l = sizeof h; if (k.type == 1 && !getpeername(k.s, (sockaddr*)&h, &l)) return true; } return false;
+}
 void net_callbacks(PPUContext& ctx) { // from cellSysutilCheckCallback, as on the console
-    if (!on) return; ticket_callback(ctx); empty_lists_sent(); pals_callback(ctx); friends_playing(ctx);
+    if (!on) return; if (net_online()) cheats_online(); ticket_callback(ctx); empty_lists_sent(); pals_callback(ctx); friends_playing(ctx);
 }
 // Lookup of another player's NP ID by name: it is made from the name alone
 static std::atomic<u32> np_id{ 1 };

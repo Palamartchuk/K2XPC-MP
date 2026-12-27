@@ -6,6 +6,7 @@
 #include "../../runtime/src/audio_out.h"
 #include "../../runtime/src/gcm.h"
 #include "../../runtime/src/h264.h"
+#include "../../runtime/src/net.h"
 #include "../../runtime/src/port_settings.h"
 #include "../../runtime/src/port_text.h"
 #include "../../runtime/src/save_store.h"
@@ -17,6 +18,7 @@
 #include <windows.h>
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <fstream>
@@ -312,10 +314,29 @@ static void test_fibers() {
     printf("  1200 work functions, %d switches in the middle, %d registers damaged\n", fib_switched, fib_bad); CHECK(!fib_bad); CHECK(fib_switched > 100); self().r[1] += 0x400;
 }
 
+// The cheats in the campaign, in SKIRMISH and in a match with others (net_online), through the functions the game calls: its own for guns and grenades, a stand-in for the one that draws the crosshair
+static u32 cross_gun, cross_res; static u8 cross_hidden;
+static PPU_FUNC(cross_draw) { cross_hidden = P(cross_res + 37)[0]; } static PPU_FUNC(cross_weapon) { ctx.r[3] = cross_gun; } static PPU_FUNC(cross_settings) { ctx.r[3] = cross_res; }
+static void test_cheats_online() {
+    auto code = [](u32 f) -> PPUFunc*& { return kz_func_table[(f - kz_text_begin) / 4]; }; auto on = [](int row, int v) { while (gfx_now(row) != v) gfx_step(row, 1); };
+    u32 top = 0x0F100000; mem_commit(top, 0x10000); /* where the game has its own memory */ auto zero = [&](u32 n) { const u32 a = top; top += n + 15 & ~15u; memset(P(a), 0, n); return a; }; auto put = [](u32 a, float f) { st32(P(a), std::bit_cast<u32>(f)); };
+    const u32 PROFILE = 0x11B0780, STATE = 0x11B0790, was_profile = ld32(P(PROFILE)), was_state = ld32(P(STATE)), p = zero(0x200), state = zero(64); st32(P(PROFILE), p); st32(P(STATE), state); auto playing = [&](u32 what) { st32(P(state + 20), what); };
+    const u32 gun = zero(0x200), clip = zero(0x200), n = zero(64), res = zero(0x200), size = zero(64), grenade = zero(0x200), body = zero(0x100), h = zero(64), most = zero(64), table = zero(256), desc = zero(16), cross = zero(64);
+    st32(P(gun + 0x1A4), clip); st32(P(clip + 0x118), n); st32(P(clip + 0xC4), res); st32(P(res + 0x68), size); st32(P(size + 0x10), 32); st32(P(body + 0xE0), h); st32(P(h + 0xC), most); put(most + 0x10, 100);
+    cross_gun = zero(16); cross_res = zero(64); P(cross_res + 37)[0] = 1; st32(P(cross_gun), table); st32(P(table + 128), desc); st32(P(desc), 0x6AF69C); for (u32 o = 8; o <= 16; o += 4) st32(P(cross + o), cross);
+    code(0x29A768) = cross_draw; code(0x6AF698) = cross_weapon; code(0x6AF69C) = cross_settings; cheats_init(); on(GFX_AMMO, 2); on(GFX_GRENADES, 1); on(GFX_GOD, 1); on(GFX_CROSSHAIR, 1);
+    for (u32 what = 0; what <= 5; what++) {
+        const bool works = what == 0 || what == 5; playing(what); CHECK(net_online() == !works, "%u", what); st32(P(n + 0xC), 64); st32(P(n + 0x10), 5); put(h + 0x18, 10);
+        guest(0x19B5B0, gun, 0); CHECK(P(clip + 429)[0] == works, "%u: endless ammunition", what); CHECK(ld32(P(n + 0x10)) == (works ? 32u : 5u), "%u: %u in the gun", what, ld32(P(n + 0x10))); guest(0xA9AC14, grenade, 0); CHECK(P(grenade + 392)[0] == works, "%u: endless grenades", what);
+        cheats_play(); CHECK(ld32(P(p + 0x54)) == (u32)works, "%u: cannot die", what); cheats_heal(body); CHECK(ld32(P(h + 0x18)) == std::bit_cast<u32>(works ? 100.f : 10.f), "%u: healed", what); guest(0x29A768, cross); CHECK(cross_hidden == !works && P(cross_res + 37)[0] == 1, "%u: crosshair", what); }
+    playing(0); cheats_play(); CHECK(ld32(P(p + 0x54)) == 1); playing(2); cheats_online(); CHECK(!ld32(P(p + 0x54)), "taken back before the match runs"); CHECK(gfx_now(GFX_GOD) == 1 && gfx_now(GFX_AMMO) == 2 && gfx_now(GFX_GRENADES) == 1, "the player's settings stay"); playing(0); cheats_play(); CHECK(ld32(P(p + 0x54)) == 1, "back in the campaign");
+    st32(P(p + 0x54), 0); playing(2); cheats_play(); on(GFX_AMMO, 0); on(GFX_GRENADES, 0); on(GFX_GOD, 0); on(GFX_CROSSHAIR, 0); st32(P(PROFILE), was_profile); st32(P(STATE), was_state);
+}
+
 static const char* only;
 #include "test_net.cpp"
 static PPU_FUNC(everything) {
-    struct { const char* name; void (*fn)(); } tests[] = { NET_TESTS { "store", test_store }, { "savedata", test_savedata }, { "cheats", test_cheats }, { "mix", test_mix }, { "clock", test_clock }, { "ring", test_ring }, { "ac3", test_ac3 }, { "video", test_video }, { "trophies", test_trophies }, { "system", test_system }, { "fibers", test_fibers } };
+    struct { const char* name; void (*fn)(); } tests[] = { NET_TESTS { "store", test_store }, { "savedata", test_savedata }, { "cheats", test_cheats }, { "cheats_online", test_cheats_online }, { "mix", test_mix }, { "clock", test_clock }, { "ring", test_ring }, { "ac3", test_ac3 }, { "video", test_video }, { "trophies", test_trophies }, { "system", test_system }, { "fibers", test_fibers } };
     for (auto& t : tests) { if (only && strcmp(only, t.name)) continue; int before = failures; double a = seconds(); printf("%s\n", t.name); t.fn(); printf("  %s, %.1f s\n", failures == before ? "ok" : "FAILED", seconds() - a); }
     printf("%d checks, %d failed\n", checks.load(), failures.load()); fflush(stdout); TerminateProcess(GetCurrentProcess(), failures ? 1 : 0); ctx.r[3] = 0;
 }

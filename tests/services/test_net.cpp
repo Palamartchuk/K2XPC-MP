@@ -25,13 +25,13 @@ static void test_net() {
     CHECK(!lib("cellNetCtlInit")); CHECK(!lib("cellNetCtlGetState", v) && ld32(P(v)) == 3); CHECK(!lib("cellNetCtlGetInfo", 19, buf));
     const u32 dns = lib("inet_addr", buf); CHECK(dns == 0xC0000235, "%s", (char*)P(buf));
     // TCP: listen, a connection that does not block, data both ways, the end of it
-    const u32 l = lib("socket", 2, 1, 0); CHECK((s32)l > 0); CHECK(!lib("bind", l, guest_to(0, 0), 16)); CHECK(!lib("listen", l, 4));
+    const u32 l = lib("socket", 2, 1, 0); CHECK((s32)l > 0); CHECK(!lib("bind", l, guest_to(0, 0), 16)); CHECK(!lib("listen", l, 4)); CHECK(!net_online(), "nobody signed in yet");
     CHECK(!lib("getsockname", l, a, al)); const u16 port = ld16(P(a + 2));
     CHECK(port && ld8(P(a)) == 16 && ld8(P(a + 1)) == 2 && ld32(P(al)) == 16);
     const u32 c = lib("socket", 2, 1, 0); CHECK(!opt(c, 0xFFFF, 0x1100, 1)); CHECK(!opt(c, 6, 1, 1));
     CHECK(lib("recv", c, buf, 10, 0) == ~0u && err() == 57, "not connected: %u", err());
     CHECK(lib("connect", c, guest_to(0x7F000001, port), 16) == ~0u && err() == 36, "in progress: %u", err());
-    CHECK(wait(c, true, 2000) == 1); const u32 d = lib("accept", l, a, al); CHECK((s32)d > 0 && ld32(P(a + 4)) == 0x7F000001);
+    CHECK(wait(c, true, 2000) == 1); const u32 d = lib("accept", l, a, al); CHECK((s32)d > 0 && ld32(P(a + 4)) == 0x7F000001); CHECK(net_online(), "connected: no cheats");
     CHECK(lib("recv", c, buf, 10, 0) == ~0u && err() == 35, "nothing yet: %u", err()); CHECK(wait(c, false, 30) == 0 && !ld32(P(rd)));
     strcpy((char*)P(buf), "killzone"); CHECK(lib("send", d, buf, 9, 0) == 9);
     CHECK(wait(c, false, 2000) == 1 && ld32(P(rd + (c >> 5) * 4)) == 1u << (c & 31)); memset(P(buf), 0, 16);
@@ -43,7 +43,7 @@ static void test_net() {
         VirtualProtect(at, 4096, PAGE_READONLY, &was); CHECK(lib("recv", c, page, 4096, 0) == 9 && !strcmp((char*)at, "helghast"), "received into protected memory: %u", err());
         CHECK(lib("send", d, buf, 9, 0) == 9 && wait(c, false, 2000) == 1 && lib("recv", c, page, 16, 0) == 9, "the connection still works"); RemoveVectoredExceptionHandler(lift); }
     CHECK(!lib("socketclose", d));
-    CHECK(wait(c, false, 2000) == 1); CHECK(lib("recv", c, buf, 10, 0) == 0, "the other side closed"); CHECK(!lib("socketclose", c));
+    CHECK(wait(c, false, 2000) == 1); CHECK(lib("recv", c, buf, 10, 0) == 0, "the other side closed"); CHECK(!lib("socketclose", c)); CHECK(!net_online(), "signed out");
     CHECK(!lib("socketclose", l)); CHECK(lib("socketclose", l) == ~0u && err() == 9);
     { // closed without an answer: an error, not the end of the data
         const u32 l2 = lib("socket", 2, 1, 0), c2 = lib("socket", 2, 1, 0); lib("bind", l2, guest_to(0, 0), 16); lib("listen", l2, 4); lib("getsockname", l2, a, al); CHECK(!lib("connect", c2, guest_to(0x7F000001, ld16(P(a + 2))), 16));

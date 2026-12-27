@@ -5,6 +5,7 @@
 class SaveStore;
 void cheats_init();                                                    // after the game code is linked, before the game starts
 void cheats_play();                                                    // once per game tick, while a level runs
+void cheats_online();                                                  // as long as net_online(): takes back what GOD MODE has put into the profile
 void cheats_heal(unsigned body);                                        // GOD MODE: the player's soldier, while the engine works on it
 bool cheats_menu();                                                    // the main menu asks as it updates: moves to the other campaign when UNLOCK ... was switched. True once after anything that changes what can be chosen
 bool cheats_elite();                                                   // Elite can be chosen though the campaign is not finished

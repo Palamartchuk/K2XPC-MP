@@ -69,6 +69,8 @@ system setting the game can ask for (0x0156) says off.
 | UNLOCK ALL LEVELS | 84040, "is everything unlocked", says yes |
 | UNLOCK ELITE DIFFICULTY | `campaigndifficultyselect.jsp` asked the same question; it now asks `PORTY`, so that levels and Elite are separate |
 
+**Not in online play.** From the sign-in at a server to the sign-out, and in every match with other players, the first four do nothing, whatever is set, and CHEATS is grey in the pause menu (`net_online` in net.cpp). The settings stay and count again in the campaign and in SKIRMISH.
+
 **Two campaigns.** With either UNLOCK on, saves go to `<name>-CHEATS` (`cheats_save_dir`), which begins as a copy of the player's. The switch happens in the main menu once the game is not saving (`PORTA`, polled by the page): the campaign part of PROFILE.DAT (B98 to 5B0D and bit 0 of 5B0E) is read from the other folder, settings stay, CONTINUE is looked up again (`MC()`), and the game saves. With both off the player's own campaign is back, byte for byte; the other one is kept for the next time. Without a save of one's own yet, the campaign is how the profile was before the first save was read. A save that does not fit is left alone and named in the log.
 
 For tests: `KZ_CHEAT_LOG=1` writes health, magazines and grenades twice a second; `section.py` takes `DIFF=3` for Elite; `trophies.py` takes steps like `set:cheat_levels=1` with `KZ_SET_LIVE`.
