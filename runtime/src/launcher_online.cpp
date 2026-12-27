@@ -311,12 +311,16 @@ void take_account(const Player& p) {
     const fs::path u = root / "userdata"; if (me_wrong.empty()) account_keep(me); const auto kept = accounts_kept(); if (there(u / "player.cfg") && std::none_of(kept.begin(), kept.end(), [](const Account& a) { return a.p.key == me.key; })) if (told(player_aside(u))) return;
     if (told(player_save(u, p))) return; names.clear(); host.save(); online_load(); account_keep(me); look_around(); tell("You are " + me.name + " now.", true); have_account();
 }
-void use_account(const Player& p) {
-    if (me.name.empty()) take_account(p); else ask_first(L"You are " + wide(me.name) + L" now. Go on as " + wide(p.name) + L"? The other account stays on this PC, and you can choose it here again.", L"USE THIS ACCOUNT", [p] { take_account(p); });
+void use_account(const Player& p, bool file) { // file: it may be from somebody else, who then has the account too
+    const std::wstring to = wide(p.name), who = L"? Use only a file that you saved yourself: whoever gave it to you plays with this account too."; if (me.name.empty() && !file) { take_account(p); return; }
+    ask_first(me.name.empty() ? L"Go on as " + to + who : L"You are " + wide(me.name) + L" now. Go on as " + to + (file ? who : L"? The other account stays on this PC, and you can choose it here again."), L"USE THIS ACCOUNT", [p] { take_account(p); });
+}
+void leave_account(const Player& p) { // after a visit: the only other way out would be to delete it at the servers
+    ask_first(L"Take the account " + wide(p.name) + L" off this PC? Nothing changes at servers. Without a saved file nobody can bring it back.", L"TAKE IT OFF", [p] { account_forget(p); go(Page::accounts); });
 }
 void open_account(const fs::path& f) {
     if (f.empty()) return; Player p; const std::string w = account_read(f, p); if (!w.empty()) { go(Page::accounts); tell(w); return; } if (page == Page::question) page = Page::accounts;
-    if (p.key != me.key) { use_account(p); return; } go_on = nullptr; go(Page::account); tell("This is the account you have already.", true);
+    if (p.key != me.key) { use_account(p, true); return; } go_on = nullptr; go(Page::account); tell("This is the account you have already.", true);
 }
 void new_player() {
     auto name = [] { ask_name([] { have_account(); }); }; if (!unreadable()) { name(); return; } ask_first(L"Start as a new player? The file of the other account stays here, as player.old.cfg. Its name, points and clan at servers do not come to the new player.", L"NEW PLAYER", [name] { if (told(player_aside(root / "userdata"))) return; forget_key(); online_load(); me = {}; name(); });
@@ -333,7 +337,7 @@ void save_account(fs::path f) {
 struct Told { ServerEntry e; bool own = false; std::string wrong; JoinAnswer a; bool done() const { return a.why == Join::ok || a.why == Join::unknown; } };
 void ask_servers(bool remove, const std::string& name, std::function<void(std::vector<Told>)> then) {
     std::vector<Told> all; for (auto& e : added.servers) { Told t; t.e = e; t.own = true; all.push_back(t); } for (auto& s : seen) if (!s.own && !server_list_find(added, s.e.id) && s.asked && s.wrong.empty()) { Told t; t.e = s.e; all.push_back(t); }
-    begin<std::vector<Told>>(L"Asking your servers\x2026", [all, remove, name, key = me.key]() mutable { std::vector<std::future<void>> f; for (Told& t : all) f.push_back(std::async(std::launch::async, [&t, remove, name, key] { t.wrong = server_account(t.e, remove, name, key, &t.a, server_route(t.e)); })); for (auto& x : f) x.wait(); std::erase_if(all, [](const Told& t) { return !t.own && t.a.why != Join::ok && t.a.why != Join::name_taken && t.a.why != Join::wait; }); return all; }, std::move(then)); host.refresh(L"");
+    begin<std::vector<Told>>(L"Asking your servers\x2026", [all, remove, name, key = me.key]() mutable { std::vector<std::future<void>> f; for (Told& t : all) f.push_back(std::async(std::launch::async, [&t, remove, name, key] { t.wrong = server_account(t.e, remove, remove && !t.own ? "Player-0000" : name, key, &t.a, server_route(t.e)); })); for (auto& x : f) x.wait(); std::erase_if(all, [](const Told& t) { return !t.own && t.a.why != Join::ok && t.a.why != Join::name_taken && t.a.why != Join::wait; }); return all; }, std::move(then)); host.refresh(L"");
 }
 void change_name(const std::string& why = "") {
     type({ .prompt = L"YOUR NAME ONLINE", .hint = L"3 to 16 letters, digits, - or _. The other players see it. Your points and your clan stay with you. You can change it once in 30 days.", .value = wide(me.name), .limit = 16, .why = why, .problem = net_name_problem, .done = [](const std::string& s) {
@@ -478,7 +482,7 @@ int buttons(const Add& add, const std::wstring& keep) {
         if (kind == 1) again(L"REMOVE", [id, u] { told(friends_remove(u, id)); }); if (kind == 1 || kind == 2) again(L"BLOCK", [id, u] { told(friends_block(u, id)); }); if (kind == 3) again(L"UNBLOCK", [id, u] { told(friends_unblock(u, id)); }); leave(); break; }
     case Page::account: if (me.name.empty()) { put(L"CHOOSE A NAME", [] { ask_name([] { go(Page::account); }); }); put(L"I HAVE AN ACCOUNT", [] { choose_account(nullptr); }); leave(); break; }
         put(L"SAVE MY ACCOUNT", [] { const fs::path f = account_file(me); save_account(f.empty() ? pick_place(account_name(me)) : f); }); put(L"CHANGE NAME", [] { change_name(); }); put(L"USE ANOTHER ACCOUNT", [] { choose_account(nullptr); }); put(L"DELETE MY ACCOUNT", [] { delete_account(); }); leave(); break;
-    case Page::accounts: if (l) put(L"USE THIS ACCOUNT", [] { if (line_at < found.size()) use_account(Player(found[line_at].p)); }); put(L"OTHER FILE\x2026", [] { open_account(pick_file(L"Open your account", L"K2XPC-MP", L"*.k2account")); }); if (me.name.empty()) put(L"NEW PLAYER", [] { new_player(); }); leave(); break;
+    case Page::accounts: if (l) put(L"USE THIS ACCOUNT", [] { if (line_at < found.size()) use_account(Player(found[line_at].p), !found[line_at].file.empty()); }); if (l && line_at < found.size() && found[line_at].file.empty()) put(L"TAKE IT OFF", [] { if (line_at < found.size()) leave_account(Player(found[line_at].p)); }); put(L"OTHER FILE\x2026", [] { open_account(pick_file(L"Open your account", L"K2XPC-MP", L"*.k2account")); }); if (me.name.empty()) put(L"NEW PLAYER", [] { new_player(); }); leave(); break;
     case Page::saved: put(L"SHOW FILE", [] { show_file(saved_to); }); put(L"SAVE ELSEWHERE\x2026", [] { save_account(pick_place(saved_to.filename())); }); leave(); break;
     case Page::more:
         put(L"MY ACCOUNT", [] { if (unreadable()) choose_account(nullptr); else go(Page::account); }); if (where != Where::none) again(online_on ? L"ONLINE PLAY: ON" : L"ONLINE PLAY: OFF", [] { online_on = !online_on; if (!online_on) local_server_stop(); server_wrong.clear(); host.save(); });

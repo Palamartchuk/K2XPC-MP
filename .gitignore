@@ -4,6 +4,7 @@ gamedata/
 reference/
 __pycache__/
 userdata/
+*.k2account
 last_run.log
 ls_dump.bin
 bug_reports

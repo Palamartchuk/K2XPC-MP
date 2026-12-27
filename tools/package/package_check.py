@@ -11,6 +11,7 @@ BAD_NAME = [  # (what, pattern on the lower-case path)
     ('log', r'\.(log|etl|dmp|mdmp)$|(^|/)logs?/'),
     ('database', r'\.(db|sqlite3?|db-wal|db-shm)$'),
     ('players or addresses of a host', r'(^|/)(players|host)\.json$|\.k2invite$|(^|/)online\.cfg$'),
+    ('account of a player', r'\.k2account$'),
     ('debug symbols', r'\.pdb$'),
     ('game file', r'\.(psarc|self|sprx|pkg|iso|rap|edat)$|(^|/)(eboot\.\w+|param\.sfo|k2xpc_game\.dll|kz2_game[^/]*)$'),
     ('saves or settings of a player', r'(^|/)userdata/|(^|/)k2xpc\.cfg$'),
