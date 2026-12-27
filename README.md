@@ -6,11 +6,11 @@
 
 This is a fork of [K2XPC](https://github.com/dodoflump/K2XPC) by dodoflump, which turns the game's PS3 code into a native Windows program on your own PC. It is not an emulator. The fork adds online play.
 
-> **Version 0.1.0 is an experiment.** Online play was tried with two copies of the game on one PC, never between two PCs and never over the internet. There is no central server: a friend hosts, or you do.
+> **Version 0.1.0 is an experiment.** Online play was tried with up to six copies of the game on one PC, which is what the pictures show. Never between two PCs, never over the internet.
 
-| Open an invitation | Find the match | Play, with bots if you are few |
+| The server comes up: PLAY | WARZONE: find a match | Wait for the others, or add bots |
 |---|---|---|
-| ![Launcher with an invitation](assets/online-invitation.jpg) | ![List of matches](assets/online-join.jpg) | ![Lobby with two players and twelve bots](assets/online-lobby.jpg) |
+| ![Launcher with an invitation](assets/online-invitation.jpg) | ![List of matches](assets/online-join.jpg) | ![Lobby with five players](assets/online-lobby.jpg) |
 
 ## How to play
 

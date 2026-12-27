@@ -46,7 +46,7 @@ if [ -n "$SERVER" ]; then "$TC/python/python" -B tools/package/server/server_rel
   sed 's/$/\r/' > "$O/HOSTING.txt" <<'EOT'
 Hosting for other people with K2XPC-MP 0.1.0 (experimental)
 
-Read this first. It was tried by two players on one PC, never with players on two PCs or over the internet. You open a program on your PC to
+Read this first. It was tried with up to six copies of the game on one PC, never with players on two PCs or over the internet. You open a program on your PC to
 others: invite only people you trust, and close it again when you no longer need it.
 
 In the launcher: ONLINE, HOST ON THIS PC, WHO CAN JOIN. As long as it says "only this PC", nothing is open to the network.
@@ -136,7 +136,7 @@ K2XPC-MP 0.1.0 (experimental) - Killzone 2 on PC with online play, from your own
 Based on K2XPC 1.1.0 by dodoflump. Em portugues: LEIA-ME.txt
 
 READ THIS FIRST
-  - This is an experiment. Online play was tried by two players on one PC, never with players on two PCs or over the internet. Expect errors.
+  - This is an experiment. Online play was tried with up to six copies of the game on one PC, never with players on two PCs or over the internet. Expect errors.
   - Join only people you trust. Whoever runs a server sees your internet address, your name and what you do in the game.
   - There is no voice, no clans, no messages and no text chat in a match. Points and ranks are kept by each server for itself.
   - The logs and the folder userdata/bug_reports hold names and internet addresses. Look through them before you share them.

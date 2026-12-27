@@ -2,7 +2,7 @@
 
 You need your own copy of Killzone 2 with updates 1.28 and 1.29, set up as in the [README](../README.md#how-to-play).
 
-**This is an experiment.** It was tried with two copies of the game on one PC, with the server on that PC or on a second one at home. Never with players on two PCs, never over the internet. Join only people you trust. There is no voice, no clans, no messages and no text chat in a match.
+**This is an experiment.** It was tried with up to six copies of the game on one PC, with the server on that PC or on a second one at home. Never with players on two PCs, never over the internet. Join only people you trust. There is no voice, no clans, no messages and no text chat in a match.
 
 Online play is off until you have a server. The first time K2XPC asks for your name, which the other players see.
 
@@ -67,13 +67,14 @@ One player chooses CREATE GAME, the other JOIN GAME. Both set their status to re
 Logs and `userdata/bug_reports` hold names and internet addresses: look through them before you share them. For a report, attach `userdata/k2xpc.log`, of the second player `userdata/player2/k2xpc.log`. Never attach `player.cfg` or `online.cfg`: they hold your key and your account.
 
 ## What was tried
-Up to 26 December 2026: two copies of the game on one PC, with the server on the same PC and on a second one at home. Full matches, kills both ways, the change of maps, statistics, passwords, joining a friend, bots, leaving and coming back.
+Up to 27 December 2026: two copies of the game on one PC, with the server on the same PC and on a second one at home. Full matches, kills both ways, the change of maps, statistics, passwords, joining a friend, bots, leaving and coming back.
+Six copies in one match, without bots: all six in the lobby and the scores, one rejoined the running match, and the copy at 2560x1440 kept 60 pictures a second. The six did not fight each other.
 The players used mouse and keyboard or a simulated controller. With an artificial ping of 200 ms and 8 % packet loss the other player still moved smoothly. One server carried 32 simulated players.
 The Linux installer ran on Ubuntu 22.04 (in WSL) and in a Fedora 45 virtual machine. SECOND PLAYER was last tried on 24 December, on an earlier build.
 
 A break of about 15 seconds in the connection is survived. After a longer one the game goes back to its menus, and you can join again.
 
-Never tried: two PCs against each other, a connection over the internet, more than two people, the USA and Asian versions online.
+Never tried: two PCs against each other, a connection over the internet, the USA and Asian versions online.
 
 ## Building it
 You need what [BUILD.md](BUILD.md) lists: Visual Studio's tools, Python, the Vulkan SDK, `gpg`, your paths in `env.sh`, and the decrypted EBOOT of your own copy of the game.
