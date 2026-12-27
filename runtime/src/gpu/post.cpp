@@ -120,10 +120,10 @@ static void enlarge(u32 ea, u32 pitch, u32 h, u32 scale, u32* o) {
         for (u32 k = 0; k < 32; k += 8) { auto t = [&](u32 q) { return (float)(c[q] >> k & 255); }; v |= (u32)((t(0) * (1 - a + i) + t(1) * (a - i)) * (1 - b + j) + (t(2) * (1 - a + i) + t(3) * (a - i)) * (b - j) + .5f) << k; } }
 }
 bool post_hd_test(const PostPlan& p, u32 scale, float shape, std::vector<u8>& picture, std::vector<u8>& grain, u32& result, std::string& why, bool real) { // real: the depth as a float
-    HdPlan hd; if (!hd_read(p, hd, why)) return false; result = hd.result; Image* in[3]{}; const u32 ea[3] = { hd.picture, hd.depth, hd.speed }; pass_end();
-    for (u32 k = 0; k < 3; k++) if (ea[k]) { const u32 w = k ? 320 : 640, h = k ? 180 : 360, size = w * h * scale * scale * 4; guest_read(ea[k], w * h * 4); in[k] = image_create({ real && k == 1 ? VK_FORMAT_R32_SFLOAT : VK_FORMAT_B8G8R8A8_UNORM, w * scale, h * scale, 1, 1, 1, 1, false, false, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT }); ring_room(size + 64, 0); RingPtr r = ring_alloc(size, 16); enlarge(ea[k], w * 4, h, scale, (u32*)r.p);
+    HdPlan hd; if (!hd_read(p, hd, why)) return false; result = hd.result; Image* in[4]{}; const u32 ea[4] = { hd.picture, hd.depth, hd.speed, hd.close }; pass_end();
+    for (u32 k = 0; k < 4; k++) if (ea[k]) { const bool big = !k || k == 3; const u32 w = big ? 640 : 320, h = big ? 360 : 180, size = w * h * scale * scale * 4; guest_read(ea[k], w * h * 4); in[k] = image_create({ real && k == 1 ? VK_FORMAT_R32_SFLOAT : VK_FORMAT_B8G8R8A8_UNORM, w * scale, h * scale, 1, 1, 1, 1, false, false, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT }); ring_room(size + 64, 0); RingPtr r = ring_alloc(size, 16); enlarge(ea[k], w * 4, h, scale, (u32*)r.p);
         image_use(in[k], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, true); VkBufferImageCopy c{}; c.bufferOffset = r.off; c.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }; c.imageExtent = { w * scale, h * scale, 1 }; VkImage i = in[k]->i; cmd_fn([=](VkCommandBuffer cb) { vkCmdCopyBufferToImage(cb, ring.b, i, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c); }); }
-    hd_run(hd, in[0], in[1], in[2], scale, shape); picture = image_read(hd_result(), 4); grain = image_read(hd_grain(), 4); for (auto* v : { &picture, &grain }) for (size_t k = 0; k < v->size(); k += 4) std::swap((*v)[k], (*v)[k + 2]); for (Image* i : in) if (i) image_release(i); return true;
+    hd_run(hd, in[0], in[1], in[2], in[3], scale, shape); picture = image_read(hd_result(), 4); grain = image_read(hd_grain(), 4); for (auto* v : { &picture, &grain }) for (size_t k = 0; k < v->size(); k += 4) std::swap((*v)[k], (*v)[k + 2]); for (Image* i : in) if (i) image_release(i); return true;
 }
 // Above the console's size the effects run on images, if the graph is the one post_hd.cpp knows and its pictures are there. KZ_POST_HD=0: as before.
 static HdPlan hd; static bool hd_on;
@@ -133,13 +133,13 @@ static Image* hd_drawn(u32 ea, u32 w, u32 h, bool depth = false) { // the shader
 }
 static bool run_on_images(const PostPlan& p) {
     static const char* const way = getenv("KZ_POST_HD"); const bool off = way && *way == '0'; hd_on = false; if (off || post_scale < 2 || post_check || rsx_capturing()) return false; std::string why;
-    if (!hd_read(p, hd, why)) { static u32 n; if (++n <= 5) kz_log("post effects: not on images: %s", why.c_str()); return false; }
-    Image* a = hd_drawn(hd.picture, 640, 360), * b = hd_drawn(hd.depth, 320, 180, true), * c = hd_drawn(hd.speed, 320, 180); if (!a || !b || (hd.speed && !c)) return false;
-    hd_run(hd, a, b, c, post_scale, res_shape()); surface_epoch++; hd_on = true;
+    if (!hd_read(p, hd, why)) { static std::vector<std::string> told; if (told.size() < 20 && std::find(told.begin(), told.end(), why) == told.end()) { told.push_back(why); kz_log("post effects: not on images: %s", why.c_str()); } return false; }
+    Image* a = hd_drawn(hd.picture, 640, 360), * b = hd_drawn(hd.depth, 320, 180, true), * c = hd_drawn(hd.speed, 320, 180), * d = hd_drawn(hd.close, 640, 360); if (!a || !b || (hd.speed && !c) || (hd.close && (!d || (way && !strcmp(way, "nocover"))))) return false; // "nocover": tests, the weapon in cover the way above, as up to 1.1.0
+    hd_run(hd, a, b, c, d, post_scale, res_shape()); surface_epoch++; hd_on = true;
     if (static u32 frame; way && !strcmp(way, "check") && ++frame % 60 == 0) { // tests: the same frame the way above, and how far apart the two are
         const HdPlan was = hd; const u32 size = 640 * 360 * 4; const auto x = image_read(hd_result(), 4); post_run(p, false); if (run_scale != post_scale) return hd_on; const auto y = post_read_scaled(was.result, size, post_scale); u64 sum[2] = {}, far = 0; const size_t n = x.size() / 4;
         for (size_t k = 0; k < n; k++) for (u32 q = 0; q < 4; q++) { const s32 u = x[k * 4 + (q == 3 ? 3 : q)], v = y[k * 4 + (q == 3 ? 0 : q + 1)], e = std::abs(u - v); sum[q == 3] += e; far += e > 16; }
-        kz_log("post check: on images, mean %.3f, alpha %.3f, %.4f%% more than 16 apart (motion blur %d, depth of field %d, bloom %d, reflections %d; depth in format %d)", sum[0] / 3. / n, (double)sum[1] / n, 100. * far / n / 4, was.motion, was.dof, was.bloom, was.lens, (int)b->fmt); }
+        kz_log("post check: on images, mean %.3f, alpha %.3f, %.4f%% more than 16 apart (motion blur %d, depth of field %d, bloom %d, reflections %d, weapon in cover %d; depth in format %d)", sum[0] / 3. / n, (double)sum[1] / n, 100. * far / n / 4, was.motion, was.dof, was.bloom, was.lens, was.close != 0, (int)b->fmt); }
     return true;
 }
 void post_run(const PostPlan& p, bool from_guest, float test_shape, u32 test_scale) {

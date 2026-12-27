@@ -38,6 +38,7 @@ with another shape than 16:9 ORIGINAL works at 1280x720. `post_tests --round FIL
 Above ORIGINAL the effects run in `gpu/post_hd.cpp` and `glsl/post_hd.comp` instead. At 4K the way above moved a buffer of 144 MB about for some 50 steps, and with the copies around it that took 5 ms of a frame's 9.4. Now:
 - **The graph is read as what it means** (`hd_read`: picture, depth, velocity, blur amount, glow of five sizes, reflections, grain) instead of step by step. Only the graph the engine is known to build is taken. Anything else
   goes the way above, as does a frame whose result is read at another address or with gamma (`post_texture`), and everything at ORIGINAL, which stays as compared with the SPUs.
+- **In cover** the engine draws a picture of its own that says how far out of focus the raised weapon is; `HdPlan::close`, added to the blur amount in one step. Until 1.1.0 such a graph was refused, which doubled the GPU time (issue 110). A refusal is in the log, once for every reason ("not on images").
 - **Nothing is copied.** The shaders sample the pictures the RSX drew, and write images that the engine's last draw samples.
 - **What is blurred anyway is worked out smaller**: blur amount, velocity, glow and reflections at 960x540 for a picture of 3840x2160 (`hd_inner`: scale 6 -> 3, 4 -> 2, 3 and 2 as they are). The curves that are read from
   them are smooth over several pixels of that size.
@@ -66,7 +67,7 @@ Both were the same in all 18 recordings (every mission group). VIGNETTE off also
 | wws13, 14 | blur across, down: 1 6 15 20 15 6 1, divided by 64; variants gain 2 (blur amount) or count the outer six of alpha twice (velocity) |
 | wws09 | twice as large, 3:1 between neighbours; copied, added, or laid over by alpha |
 | wws08 | half as large. 64-bit pixels: not a square but four neighbours of one row, the odd columns from the row below. That is what the console's program does |
-| wws19 | motion blur: 8 samples along the velocity, weighted by brightness (alpha says how far above white a pixel is) |
+| wws19 | motion blur: 8 samples along the velocity, weighted by brightness (alpha: the light that falls on that place, not how far above white it is: HDR.md) |
 | wws20 | depth of field: up to 37 samples in a disc as large as the pixel is out of focus, weighted by brightness and by how far out of focus each one is |
 | wws15 | what shines: brightness * scale + bias + 4 * alpha, times a curve over the depth; 12.4 fixed point |
 | wws11, 16 | scale each level; sum up and go back to 8 bits |
@@ -76,6 +77,10 @@ Both were the same in all 18 recordings (every mission group). VIGNETTE off also
 | wws06 | clear |
 
 The formulas come from `tools/post/spusym.py`: it runs an SPU program from a snapshot of its local store and keeps beside every value the expression that made it; asked for an output pixel, it prints the formula.
+
+Since 25 December 2026 a disc whose points lie closer together than the pixels reads each pixel once, times the points on it, and the blur of the
+velocity takes two pixels with one sample where both count the same (`short_ways`, `KZ_SHORT_WAYS=0`: as before). Against before: the disc 0 to 3 of
+3.7 million bytes differ by one, the velocity up to 0.09 % by one, none by more.
 
 ## Checks
 - `tests/post` (`post_tests FILE..`) compares every stage with memory recorded from the running game (`KZ_POST_CAPTURE=FROM,STEP,COUNT`, `tools/bench/postcap.sh`): 40 frames, standing, turning, firing,

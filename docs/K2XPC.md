@@ -99,7 +99,7 @@ the install. That build is the same program as development's `kz2.exe`, except:
 Both carry `runtime/res/k2xpc.rc`: K2XPC's icon, also on the launcher's and the game's windows, and version details.
 
 ### Version
-K2XPC-MP has a version of its own, 0.1.0, which says nothing about the original's: it is based on K2XPC 1.1.0. The launcher shows both. The program is still called
+K2XPC-MP has a version of its own, 0.1.1, which says nothing about the original's: it is based on K2XPC 1.1.1. The launcher shows both. The program is still called
 K2XPC.exe, and `userdata`, `game` and `k2xpc.cfg` keep their names, so saves and settings made with K2XPC stay where they are.
 K2XPC-MP does not look for updates (`kFork` in `updater.h`): what "UPDATE" below says is about the original.
 

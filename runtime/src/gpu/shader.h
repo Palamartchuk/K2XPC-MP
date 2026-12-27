@@ -43,7 +43,7 @@ inline u32 vs_block_vec4s(const VpInfo& i) { return 2 + __builtin_popcount(i.in_
 enum : u8 { TK_2D = 0, TK_3D = 1, TK_CUBE = 2, TK_SHADOW = 3, TK_QUINCUNX = 4, TK_1D = 5, TK_UNNORM = 8, TK_SAMPLES = 16, TK_MS = 32, TK_MSD = 64, TK_BOX = 128 }; // TK_UNNORM: coordinates in texels, combined with the rest
 // TK_SAMPLES: a full-screen pass reads the samples of a multisampled surface as neighbouring texels, and the internal resolution is raised. See Fp::samples.
 // TK_MS, with TK_SAMPLES: the image itself is multisampled (two samples). TK_MSD: and it is the depth, read as the three bytes the engine's programs expect (remap AA93).
-// TK_BOX, with TK_QUINCUNX: the plain mean of the two samples instead of the filter; with TK_SAMPLES as well: the first of them alone.
+// TK_BOX, with TK_2D and TK_MS: the texture unit's linear filter between the samples as texels, done by the program. With TK_QUINCUNX: the plain mean of the two samples instead of the filter; with TK_SAMPLES as well: the first of them alone.
 constexpr u8 TK_SCALE = TK_UNNORM | TK_SAMPLES;
 constexpr u8 SAMPLES_MORE = 0x80, SAMPLES_RAISED = 0x40, SAMPLES_COUNT = 0x3F; // RAISED: the count stands for the engine's two (MSAA OFF, 4X, 8X)
 struct FpInfo {

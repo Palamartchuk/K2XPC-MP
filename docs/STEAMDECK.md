@@ -58,7 +58,7 @@ Things that are different on purpose:
 
 ## Building it (on Windows, from `port/`)
 
-Needs in `build/linux`: a Linux sysroot (Valve's Steam Runtime sniper), clang 19.1.7 and Python 3.12 for Linux, SDL 3 and FFmpeg 7.1.1 sources, the AppImage type 2 runtime.
+Needs in `build/linux`: a Linux sysroot (Valve's Steam Runtime sniper), clang 19.1.7 and Python 3.12 for Linux, SDL 3 and FFmpeg 7.1.1 sources, the AppImage type 2 runtime. SDL is built once with `bash linux/sdl.sh`; it runs an old wayland-scanner on a Linux machine with Steam's sniper runtime.
 
 ```
 . ./env.sh; . linux/tc.sh

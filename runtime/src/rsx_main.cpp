@@ -44,6 +44,13 @@ static void shadow_method(u32 m, u32 v) {
     if (m == 0x1E9C) vp_at = v * 4; else if (m >= 0xB80 && m < 0xC00) vp_code[vp_at++ & 2047] = v;
     else if (m == 0x1EFC) const_at = v * 4; else if (m >= 0x1F00 && m < 0x1F80) vp_const[const_at++ & 2047] = v;
 }
+static void shadow_methods(u32 m, const u32* w, u32 n, bool same) { // the same for a whole packet; most of them write vertex constants or a few registers next to each other
+    if (!same && m == 0x1EFC && n > 1) { shadow_method(m, __builtin_bswap32(*w++)); m += 4; n--; }
+    if (!same && m >= 0xB80 && m + n * 4 <= 0xC00 && vp_at + n <= 2048) { words_swapped(vp_code + vp_at, w, n); vp_at += n; return; }
+    if (!same && m >= 0x1F00 && m + n * 4 <= 0x1F80 && const_at + n <= 2048) { words_swapped(vp_const + const_at, w, n); const_at += n; return; }
+    if (!same && m + n * 4 <= 0x1E9C && (m >= 0xC00 || m + n * 4 <= 0xB80)) { words_swapped(shadow + (m >> 2), w, n); memset(shadow_set + (m >> 2), 1, n); return; }
+    for (u32 i = 0; i < n; i++) shadow_method(same ? m : m + i * 4, __builtin_bswap32(w[i]));
+}
 static void cap_start() {
     cap = fopen(cap_path, "wb"); if (!cap) kz_fatal(nullptr, "cannot write the capture %s", cap_path);
     fwrite("KZC1", 1, 4, cap); cap_pages.clear(); memset(cap_io, 0, sizeof cap_io); cap_map();
@@ -113,7 +120,7 @@ void rsx_method(u32 m, u32 v) {
 }
 void rsx_methods(u32 m, const u32* w, u32 n, bool same) {
     if (cap) { for (u32 i = 0; i < n; i++) rsx_method(same ? m : m + i * 4, __builtin_bswap32(w[i])); return; }
-    now_m.store(m, std::memory_order_relaxed); beat.store(beat.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed); if (cap_path && !replaying) for (u32 i = 0; i < n; i++) shadow_method(same ? m : m + i * 4, __builtin_bswap32(w[i]));
+    now_m.store(m, std::memory_order_relaxed); beat.store(beat.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed); if (cap_path && !replaying) shadow_methods(m, w, n, same);
     be->methods(m, w, n, same);
 }
 bool rsx_aside_begin(const u32* mv, u32 n) {

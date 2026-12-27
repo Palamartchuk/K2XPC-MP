@@ -35,6 +35,7 @@ present; without it the same state goes into the pipeline key (tested with `KZ_N
 | KZ_NO_WINDOW=1, KZ_FOCUS=1 | no window; or let the window take the focus |
 | KZ_SHOT=n, KZ_SHOT_DIR=dir | write every nth frame as a BMP |
 | KZ_CAPTURE=file, KZ_CAPTURE_FROM=flip, KZ_CAPTURE_FLIPS=n | record commands and the memory they read |
+| KZ_SMALL_SHARED=0, KZ_SHORT_WAYS=0, KZ_DIRECT_INDICES=0, KZ_ASK_FENCE=1 | as before 25 December 2026: small textures by address, more steps in the colour grading, small pictures and blur, index lists in two passes, the fence asked every time (NATIVE.md); 2: by turns of two seconds |
 | KZ_OVERLAP=0 | the queue waits for the post effects at the end of every frame instead of beginning the next (see "Speed") |
 | KZ_NO_EDS=1, KZ_D32=1, KZ_NO_CONDITIONAL=1 | behave like a card without dynamic state, D24, or conditional rendering |
 | KZ_VIEW_LISTS=1 or 0 | images name their view formats, as on AMD cards, or do not (see below) |

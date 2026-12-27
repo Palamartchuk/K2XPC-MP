@@ -4,8 +4,8 @@
 1 ICON "k2xpc.ico"
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 0,1,0,0
-PRODUCTVERSION 0,1,0,0
+FILEVERSION 0,1,1,0
+PRODUCTVERSION 0,1,1,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x2L // VS_FF_PRERELEASE
 FILEOS VOS_NT_WINDOWS32
@@ -18,12 +18,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "K2XPC-MP"
             VALUE "FileDescription", "K2XPC-MP - runs your own copy of the game on this PC, with online play"
-            VALUE "FileVersion", "0.1.0"
+            VALUE "FileVersion", "0.1.1"
             VALUE "InternalName", "K2XPC"
             VALUE "OriginalFilename", "K2XPC.exe"
             VALUE "ProductName", "K2XPC-MP"
-            VALUE "ProductVersion", "0.1.0"
-            VALUE "Comments", "Based on K2XPC 1.1.0 by dodoflump. Killzone is a trademark of Sony Interactive Entertainment, which has nothing to do with this program."
+            VALUE "ProductVersion", "0.1.1"
+            VALUE "Comments", "Based on K2XPC 1.1.1 by dodoflump. Killzone is a trademark of Sony Interactive Entertainment, which has nothing to do with this program."
         END
     END
     BLOCK "VarFileInfo"

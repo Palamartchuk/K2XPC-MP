@@ -48,7 +48,7 @@ struct TexBind { VkImageView view; VkSampler sampler; VkImageLayout layout; u32 
 VkDescriptorSet texture_set(const TexBind* t, u32 mask);               // t[unit] for each unit in mask
 
 // Fixed helper pipelines. Layouts and sets are the same as for engine draws; parameters are push constants.
-enum Util { U_MS_TO_TEXEL, U_DEPTH_TO_TEXEL, U_MS_DEPTH_TO_TEXEL, U_DEPTH16_TO_TEXEL, U_MS_DEPTH16_TO_TEXEL, U_TEXEL_TO_MS, U_TEXEL_TO_DEPTH, U_TEXEL_TO_STENCIL, U_TEXEL_RESIZE, U_SOLID, U_SOLID4, U_OVERLAY, U_ONE_TO_TEXEL, U_PLANE, U_PLANE_DEPTH, U_SATURATION, U_COUNT }; // U_OVERLAY: blends premultiplied alpha
+enum Util { U_MS_TO_TEXEL, U_DEPTH_TO_TEXEL, U_MS_DEPTH_TO_TEXEL, U_DEPTH16_TO_TEXEL, U_MS_DEPTH16_TO_TEXEL, U_TEXEL_TO_MS, U_TEXEL_TO_DEPTH, U_TEXEL_TO_STENCIL, U_TEXEL_RESIZE, U_SOLID, U_SOLID4, U_OVERLAY, U_ONE_TO_TEXEL, U_PLANE, U_PLANE_DEPTH, U_SATURATION, U_HDR, U_COUNT }; // U_OVERLAY: blends premultiplied alpha
 struct UtilPush { s32 ax = 1, ay = 1, flags = 0, bit = 0; float color[4]{}; };
 void depth_order_choose();                                             // sets vk.depth_ordered (depth_test.cpp)
 void depth16_choose();                                                 // sets vk.depth16, before the first pipeline or surface (depth_test.cpp)

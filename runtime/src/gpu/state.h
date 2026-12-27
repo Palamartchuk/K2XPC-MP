@@ -28,7 +28,7 @@ extern FrameStats frame_stats;
 
 struct VulkanOptions { bool window = true, validate = false, load_programs = true; std::string cache_dir; u32 height = 720, width = 0; };                              // height: lines of the internal resolution
 void backend_start(const VulkanOptions& o);                            // what rsx_init does, with explicit options; for tools and tests
-void backend_method(u32 m, u32 v);
+void backend_method(u32 m, u32 v); void backend_methods(u32 m, const u32* w, u32 n, bool same); // one packet, big-endian words
 void backend_sync();
 void backend_set_register(u32 m, u32 v);                               // stores a register without triggering anything
 bool backend_is_trigger(u32 m);

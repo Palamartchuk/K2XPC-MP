@@ -2,9 +2,12 @@
 // Axes as SDL has them, for a controller lying flat: x to the right, y up, z towards the player; turning is positive anticlockwise seen from the axis' tip. w in degrees a second, a in g (at rest it points up; only its direction counts).
 #pragma once
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <deque>
 #include <mutex>
+
+inline std::atomic<bool> gyro_world{ false }; // GYRO TYPE: WORLD SPACE, else PLAYER SPACE. kbm.cpp sets it; it may change at any time, the sums go on from where they are
 
 class GyroSense { // one controller. Times in seconds, of one clock
 public:
@@ -17,9 +20,12 @@ public:
                 const float k = (float)dt / 57.29578f, x = up[0], y = up[1], z = up[2]; up[0] -= (v[1] * z - v[2] * y) * k; up[1] -= (v[2] * x - v[0] * z) * k; up[2] -= (v[0] * y - v[1] * x) * k;
                 const float to = (float)std::min(dt / .7, 1.); for (int i = 0; i < 3; i++) up[i] += (a[i] / g - up[i]) * to; }
         }
-        // Up and down is the turn about the controller's own left-right axis. To the side is the turn about the world's upright, however far the controller is tipped back; the middle way between that and all the turning
+        // PLAYER SPACE: up and down is the turn about the controller's own left-right axis. To the side is the turn about the world's upright, however far the controller is tipped back; the middle way between that and all the turning
         // that is not up or down keeps it as quick when the upright is not known exactly. Tilting it like a steering wheel while it lies flat turns nothing.
         const float about = v[1] * up[1] + v[2] * up[2], left = std::copysign(std::min(std::fabs(about) * 1.41f, std::hypot(v[1], v[2])), about); float r = -left, u = v[0];
+        // WORLD SPACE: both by the room. To the side is exactly the turn about the upright, up and down the turn about the level line that the controller's left-right axis points along, so a controller held at a lean
+        // still moves the view level and upright. Standing on its side that axis points along no level line any more: up and down fades out before it.
+        if (gyro_world) { const float size = std::max(.1f, std::hypot(up[0], up[1], up[2])), x = up[0] / size, level = std::sqrt(std::max(0.f, 1 - x * x)), whole = (v[0] * up[0] + about) / size; r = -whole; u = level > .01f ? (v[0] - whole * x) / level * std::clamp((level - .125f) / .125f, 0.f, 1.f) : 0; }
         if (const float all = std::hypot(r, u); all < STILL) { r *= all / STILL; u *= all / STILL; } // the trembling of a hand that means to hold still fades out instead of stopping at an edge
         if (dt > 0 && dt <= .1) { right += (rate_r + r) * dt / 2; upward += (rate_u + u) * dt / 2; } rate_r = r; rate_u = u;
     }

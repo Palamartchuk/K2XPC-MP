@@ -60,6 +60,16 @@ HLE(cellSpursEventFlagWait) { // (flag, u16 mask and result*, mode): mode 0 any,
     st16(P(m), got); RET(OK);
 }
 
+// Sets bits as a task does, for native code that does a task's work (ppu_native.cpp). Only flags that tasks set and the PPU waits for.
+bool event_flag_from_task(u32 f) { return f && !(f & 127) && ld8(P(f + F_DIR)) == SPU2PPU && flag_inst(f); }
+void event_flag_set(u32 f, u16 set) {
+    bool wake = false; line_update(f, [&](u8* l) {
+        u16 bits = ld16(l + F_BITS) | set; const u16 want = ld16(l + F_PPU_MASK), hit = bits & want; const u32 how = l[F_PPU_MODE]; wake = want && !l[F_PPU_DONE] && (how & 15 ? hit == want : hit != 0);
+        if (wake) { st16(l + F_RECEIVED + (how >> 4) * 2, hit); st16(l + F_PPU_MASK, 0); l[F_PPU_DONE] = 1; if (!l[F_CLEAR]) bits &= ~hit; } st16(l + F_BITS, bits); return true; });
+    if (!wake) return; Inst* in = flag_inst(f); const u32 n = ld8(P(f + F_PORT)); std::shared_ptr<PortSem> s; { std::lock_guard g(in->port_lock); if (n < 64) s = in->ports[n].sem; }
+    if (s) { { std::lock_guard l(s->m); s->n++; } s->cv.notify_all(); }
+}
+
 // ---- lock-free queue with a PPU producer and SPU consumers. Counters run to twice the depth so that full and empty differ.
 // u16 popped, bitmap of pops finished out of order, -, pop reserved; pushed, its bitmap, PPU state (bit 1: waits for room), push reserved;
 // u32 element size, depth; u64 buffer; u8 ports[4]; u32 direction; 0x30: u16 with three 5-bit counters modulo 30 (registered waiters at

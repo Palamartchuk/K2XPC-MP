@@ -5,7 +5,7 @@ O=${1:-build/linux/AppDir}; case "$O" in build/linux/*) ;; *) echo "only below b
 command -v llvm-objcopy > /dev/null || { echo "source env.sh first"; exit 1; }
 set -e; rm -rf "$O"; K=$O/k2xpc; mkdir -p $K/lib $K/sdk/include/kz $K/sdk/game $K/sdk/shaders $K/tools/{spurecomp,shaders,psarc,versions} $K/toolchain/llvm $K/toolchain/python/{bin,lib} $K/licenses
 KZ_PGO_RT=use bash linux/build.sh | grep -qx "errors: 0" || { echo "the build with counts failed: build/linux/t/log.txt"; exit 1; }
-cp build/linux/rt_use/K2XPC $K/; llvm-objcopy --strip-debug $K/K2XPC; cp build/linux/sysroot/usr/lib/x86_64-linux-gnu/libSDL3.so.0 $K/lib/
+cp build/linux/rt_use/K2XPC $K/; llvm-objcopy --strip-debug $K/K2XPC; cp build/linux/sdl3/out/libSDL3.so.0 $K/lib/ # linux/sdl.sh: takes the desktop's libraries only when they are there
 cp runtime/include/kz/*.h $K/sdk/include/kz/; cp runtime/game/game_module.cpp runtime/game/k2xpc_game.def build/linux/gen/exports.cpp linux/game/prefix.h linux/game/setjmp.h $K/sdk/game/; cp runtime/game/shaders/pipelines.k2x $K/sdk/shaders/
 cp build/linux/ppurecomp $K/tools/; llvm-objcopy --strip-debug $K/tools/ppurecomp; cp tools/ppurecomp/hooks.txt $K/tools/
 for f in spurecomp regflow floatrun spu_isa programs analyze; do cp tools/spurecomp/$f.py $K/tools/spurecomp/; done; for f in prepare extract sho; do cp tools/shaders/$f.py $K/tools/shaders/; done; cp tools/psarc/psarc.py $K/tools/psarc/; cp tools/versions/pspatch.py $K/tools/versions/

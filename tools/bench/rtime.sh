@@ -1,0 +1,2 @@
+# rtime.sh CAPTURE LOOPS [EXE ..]: the drawing thread's time per draw in a replay, for each program given, three times by turns
+cd "$(dirname "$0")/../.."; C=$1; L=$2; shift 2; for i in 1 2 3; do for x in "$@"; do printf "%-22s " $x; build/svc/$x.exe $C --loop $L --still --height 720 2>&1 | grep -E "queue-thread|validation errors, " | sed 's/.*draws, \([0-9]*\) validation.*/errors \1,/; s/gpu: //; s/of queue-thread.*/a draw/' | tr '\n' ' '; echo; done; done

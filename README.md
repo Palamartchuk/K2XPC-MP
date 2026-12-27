@@ -16,7 +16,7 @@
 
 **[Download K2XPC-MP](https://github.com/Palamartchuk/K2XPC-MP/releases)**
 
-1. Unzip `K2XPC-MP-0.1.0.zip` into a folder you can write to, not Program Files.
+1. Unzip `K2XPC-MP-0.1.1.zip` into a folder you can write to, not Program Files.
 2. Put [your game and its two updates](#game-files) into the folder `UPDATE AND GAME DATA HERE`.
 3. Start `K2XPC.exe` and press **BUILD GAME CODE**. This takes a few minutes, once.
 4. Copy the link of [a server](#which-server): it shows up in K2XPC-MP. Press **PLAY** and choose a name.
@@ -57,7 +57,7 @@ Either way you get a link to send to your friends. Players outside your home nee
 
 ## What to expect
 
-- **Works:** creating, finding and finishing matches, passwords, friends, bots, points and ranks (kept by each server), removing and banning players. The campaign and Skirmish work as in K2XPC 1.1.0.
+- **Works:** creating, finding and finishing matches, passwords, friends, bots, points and ranks (kept by each server), removing and banning players. The campaign and Skirmish work as in K2XPC 1.1.1.
 - **Missing:** voice, clans, messages, text chat in a match.
 - **Everybody needs the same version** of K2XPC-MP. Online play was tried with the European game only.
 - **Not tested on Linux:** the download is for Windows, and nobody has tried it with Wine or Proton yet. The source has K2XPC's Linux and Steam Deck version too, but without online play. Only the [server](docs/HOSTING.md#on-linux) was tried on Linux, on Ubuntu 22.04 and Fedora 45.
@@ -66,7 +66,7 @@ Either way you get a link to send to your friends. Players outside your home nee
 
 More: [playing online](docs/ONLINE-SETUP.md) · [what was tried](docs/ONLINE-SETUP.md#what-was-tried) · [how it works](docs/ONLINE.md) · [graphics, controls and tested PCs](https://github.com/dodoflump/K2XPC#readme)
 
-Only want the campaign? Get [the original K2XPC](https://github.com/dodoflump/K2XPC/releases/latest), which is newer than the version this fork is based on.
+Only want the campaign? Get [the original K2XPC](https://github.com/dodoflump/K2XPC/releases/latest). K2XPC-MP is based on its version 1.1.1.
 
 ## Contributing
 
@@ -76,7 +76,7 @@ Using AI is fine, but you have to know what your change does: write in the pull 
 
 ## Building
 
-[docs/BUILD.md](docs/BUILD.md) builds the program, [docs/ONLINE-SETUP.md](docs/ONLINE-SETUP.md#building-it) the package with the server. The server's source is on the release page. `git diff c54a23f` shows everything this fork changes in K2XPC 1.1.0.
+[docs/BUILD.md](docs/BUILD.md) builds the program, [docs/ONLINE-SETUP.md](docs/ONLINE-SETUP.md#building-it) the package with the server. The server's source is on the release page. `git diff 7c32c53` shows everything this fork changes in K2XPC 1.1.1.
 
 ## Credits and license
 

@@ -7,12 +7,13 @@ clang-cl -nologo -std:c++20 -O1 -EHsc -D_CRT_SECURE_NO_WARNINGS -Iruntime/includ
 python - <<'P'
 import re,sys
 t=open('runtime/src/port_text.cpp',encoding='utf-8').read(); have={m for m in re.findall(r'^    "([^"|]+)\|',t,re.M)}; miss=set()
-for f in('port_menu','port_settings','kbm','gpu/pause_screen','gpu/trophies'):
+for f in('port_menu','port_settings','kbm','pad_map','gpu/pause_screen','gpu/trophies'):
     s=open('runtime/src/%s.cpp'%f,encoding='utf-8').read()
     for c in re.findall(r'\b(?:tr|T|say|entry_text|entry)\(((?:[^()]|\([^()]*\))*)\)',s):
         for x in re.findall(r'"([^"\\]*)"',c):
             if x not in have and not x.startswith('listPort'): miss.add(x)
     if f=='kbm': miss|={x for x in re.findall(r'\{ "\w+", "([^"]+)", (?:0x|KEY_)',s) if x not in have}; miss|={x for x in re.findall(r'"([^"]+)"',re.search(r'kbm_row_label\(int r\) \{.*',s)[0]) if x not in have}
+    if f=='pad_map': miss|={x for x in re.findall(r'\{ "([A-Z /]+)", \{ [\d, ]+\}',s) if x not in have}; miss|={x for x in re.findall(r'"([^"]+)"',re.search(r'names\[PR_BINDS\] = \{.*',s)[0]) if x not in have}; miss|={x for x in ('COPY THE GAME\'S CONTROLS','TRIANGLE','CIRCLE','CROSS','SQUARE') if x not in have}
     if f=='port_settings': miss|={x for x in re.findall(r'\{ "\w+", "([A-Z ]+)",',s) if x not in have}
 miss-={''}
 print('not in the table:',sorted(miss)) if miss else print('every text is in the table:',len(have)); sys.exit(bool(miss))

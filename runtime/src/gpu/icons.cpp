@@ -22,7 +22,7 @@
 namespace rsx {
 static constexpr int W = 1024, H = 512, S = 4, CAP = 28, X0 = 624, Y0 = 334, X1 = 944, Y1 = 506; // the empty part
 struct Px { u8 b, g, r, a; };
-static std::mutex lock; static std::vector<KeyCap> wanted; static u32 sheet, generation, drawn; static bool building; static std::vector<Px> canvas; static std::atomic<bool> shown; static std::atomic<u32> ready;
+static std::mutex lock; static std::vector<KeyCap> wanted; static u32 sheet, drawn; static std::atomic<u32> generation{ 0 }; static bool building; static std::vector<Px> canvas; static std::atomic<bool> shown; static std::atomic<u32> ready;
 
 // ---- drawing
 #ifdef _WIN32
@@ -52,11 +52,16 @@ static void draw_pad(const KeyCap& k, Px* out, int pitch) { // our own controlle
         switch (k.pad) { case 2: d = box(u, v, cx, cy, cx - 1, cy - 1.5f, cy - 2.f); break; case 3: d = std::max(box(u, v, cx, cy, cx - 1, cy - 1.5f, 5), -box(u, v, cx, cy + k.h, cx * 1.6f, cy + 2.f, cy * 2)) ; d = std::min(d, box(u, v, cx, cy, cx - 1, cy - 1.5f, 9)); break;
             case 8: case 9: d = box(u, v, cx, cy, 15.f, 9.5f, 7.f); break; default: d = std::hypot(u - scx, v - scy) - R; }
         float shape = in(d), light = .04f + .22f * std::max(0.f, 1 - (v - (scy - R)) / (R * 1.1f)) * in(d + 2.5f, 2.f), white = 0, arrow = 0;
-        if (k.pad == 2 || k.pad == 3 || k.pad >= 8) light = .04f + .2f * std::max(0.f, 1 - v / (k.h * .55f)) * in(d + 2.f, 2.f);
+        if (k.pad == 2 || k.pad == 3 || k.pad == 8 || k.pad == 9) light = .04f + .2f * std::max(0.f, 1 - v / (k.h * .55f)) * in(d + 2.f, 2.f);
         light = std::max(light, in(std::fabs(d + 1.1f) - .45f) * .32f); if (k.pad == 4 || turn) light = std::max(light, in(std::fabs(d + 4.2f) - .5f) * .18f); // the rim, and a stick's hollow
         const int tx = x - (int)(scx * S) + cols / 2, ty = y - (int)(scy * S) + rows / 2; if (tx >= 0 && ty >= 0 && tx < cols && ty < rows) white = ink[(size_t)ty * cols + tx] / 255.f;
         if (k.pad == 9) for (float line : { -3.6f, 0.f, 3.6f }) white = std::max(white, in(box(u, v, cx, cy + line, 5.8f, .85f, .8f)));
         if (k.pad == 8) { const float front = box(u, v, cx + 1.8f, cy + 1.5f, 4.6f, 3.4f, 1.f), behind = box(u, v, cx - 1.8f, cy - 1.5f, 4.6f, 3.4f, 1.f); white = std::max(in(std::fabs(front) - .65f), in(std::fabs(behind) - .65f) * (1 - in(front - 1.f))); }
+        if (k.pad >= 10) { // triangle, circle, cross, square; the d-pad with one arm lit: up, right, down, left
+            const float a = u - cx, b = v - cy; if (k.pad == 10) white = in(std::fabs(std::max(b - 3.4f, std::fabs(a) * .866f - b * .5f - 3.4f)) - .8f); if (k.pad == 11) white = in(std::fabs(std::hypot(a, b) - 5.6f) - .85f);
+            if (k.pad == 12) white = std::max(std::fabs(a), std::fabs(b)) > 5.6f ? 0 : in(std::min(std::fabs(a - b), std::fabs(a + b)) * .7071f - .85f); if (k.pad == 13) white = in(std::fabs(std::max(std::fabs(a), std::fabs(b)) - 4.9f) - .85f);
+            if (k.pad >= 14) { const float x = k.pad == 14 ? a : k.pad == 15 ? b : k.pad == 16 ? -a : -b, y = k.pad == 14 ? -b : k.pad == 15 ? a : k.pad == 16 ? b : -a; // y towards the lit arm
+                const float plus = std::min(std::max(std::fabs(a) - 2.6f, std::fabs(b) - 8), std::max(std::fabs(b) - 2.6f, std::fabs(a) - 8)); white = std::max(in(std::fabs(plus) - .5f) * .75f, in(std::max(std::fabs(x) - 2.6f, std::max(2.2f - y, y - 8)))); } }
         if (turn) { // an arc round the stick, open at the bottom, with a head at the end it turns to
             const float A = 19, way = k.pad == 7 ? 1.f : -1.f, a = std::atan2(u - scx, -(v - scy)) * way, r = std::fabs(std::hypot(u - scx, v - scy) - A); if (a > -2.2f && a < 1.7f) arrow = in(r - 1.4f);
             const float e = 1.7f, ex = scx + way * A * std::sin(e), ey = scy - A * std::cos(e), dx = way * std::cos(e), dy = std::sin(e), along = (u - ex) * dx + (v - ey) * dy, across = std::fabs((u - ex) * dy - (v - ey) * dx);
@@ -112,10 +117,13 @@ bool icon_caps(u32 ea, std::vector<KeyCap>& caps) {
     std::lock_guard g(lock); sheet = ea; wanted = caps; generation++; return true;
 }
 void icon_caps_show(bool on) { shown = on; }
-bool icon_sheet_changed() { static bool was; static u32 gen; bool on = shown; u32 r = ready; if (on == was && r == gen) return false; was = on; gen = r; return true; }
+bool icon_sheet_changed() { static bool was; static u32 gen, asked; bool on = shown; u32 r = ready, a = generation; if (on == was && r == gen && a == asked) return false; was = on; gen = r; asked = a; return true; /* asked: other pictures are wanted, and icon_sheet_image is what starts drawing them */ }
+// The HUD draws from the sheet before the engine first looks a button up on it, so it is also known by what is on it: 64 bytes with the L2 on the tab of the grenades.
+static std::atomic<u32> seen{ 0 }; u32 icon_sheet_seen() { return seen; }
+static bool is_sheet(u32 ea) { static const u8 mark[64] = { 0x00,0x05,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xA6,0x31,0x62,0x62,0x62,0x62,0x00,0x05,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0xC7,0x39,0x45,0x29,0x02,0xAA,0xAB,0xFF,0x00,0x05,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0x9E,0xF7,0xA6,0x31,0x01,0x43,0x7D,0x55,0x00,0x05,0xFF,0xFF,0xFF,0xFF,0xFF,0xFF,0x9E,0xF7,0xE7,0x39,0x40,0xC1,0xC1,0x42 }; return !memcmp(guest(ea) + (67 * 256 + 242) * 16, mark, 64); }
 Image* icon_sheet_image(const TexDesc& d) {
-    static Image* image; static u32 in_image; if (!shown || d.w != W || d.h != H || d.linear || (d.fmt & 0x9F) != 0x88) return nullptr; std::lock_guard g(lock); if (d.ea != sheet) return nullptr;
-    if (drawn != generation && !building) { drawn = generation; building = true; guest_read(d.ea, W * H); std::thread(build, std::vector<u8>(guest(d.ea), guest(d.ea) + W * H), wanted, generation).detach(); }
+    static Image* image; static u32 in_image; if (shown && d.w == W && d.h == H && !d.linear && (d.fmt & 0x9F) == 0x88 && d.ea != seen && is_sheet(d.ea)) { seen = d.ea; kz_log("prompts: the sheet is at %X", d.ea); } if (!shown || d.w != W || d.h != H || d.linear || (d.fmt & 0x9F) != 0x88) return nullptr; std::lock_guard g(lock); if (d.ea != sheet) return nullptr;
+    if (drawn != generation && !building) { drawn = generation; building = true; guest_read(d.ea, W * H); std::thread(build, std::vector<u8>(guest(d.ea), guest(d.ea) + W * H), wanted, generation.load()).detach(); }
     if (!canvas.empty()) { // just finished
         texture_epoch++; if (image) { release_later([i = image] { image_destroy_now(i); }); image = nullptr; } const u32 n = (u32)(canvas.size() * 4); ring_room((u64)n + 64, 0); RingPtr r = ring_alloc(n, 16); memcpy(r.p, canvas.data(), n); canvas = {};
         image = image_create({ VK_FORMAT_B8G8R8A8_UNORM, W * S, H * S, 1, 1, 1, 1, false, true, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT }); VkBufferImageCopy c{}; c.bufferOffset = r.off; c.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }; c.imageExtent = { W * S, H * S, 1 }; pre_upload(image, { c }); in_image = ready;

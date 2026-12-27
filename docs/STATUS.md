@@ -1,5 +1,126 @@
 # Status (2026-12-14)
 
+## Skirmish: weapons and badges of the match, 26 December 2026 (in the files of 1.1.1, installed on the user's PC, NOT released)
+
+- GitHub issue 114: turning weapons or badge combinations off did nothing, and badges could not be taken out. Cause and fix in PC_SETTINGS.md (SKIRMISH). K2XPC.exe only, no rebuild of the game code. New texts in 16 languages.
+- **Checked in play**, logs and pictures: all weapons off (16 bots and the player with the pistol only), only the shotgun, only the scout (16 of 16 bots), medic and scout, no badge at all, combinations off, a choice the match takes out (page and spawn), nothing changed (as before), bots coming back after dying, mission 1. The page in German, Polish, Russian and Japanese; text suite 230 cases.
+- Two matches of three minutes, 16 bots, all weapons off and only the scout: bots coming back after dying (24 and 4 times) still follow the rules, no crash. They hold on the next map too.
+- **On the Deck**, the packed AppImage in a hidden gamescope: the BADGES page, a match with only the scout and no weapons (8 of 8 bots, the player with the pistol), mission 1. Suites on the PC: pad, text, services, spurs, unpack, rsx, ppu 0 failed; longjmp fails as before.
+- Not done, as the user wished: the two extra requests of that issue (another Helghast model, helmets that stay).
+- Before it: build/snapshots/install-before-skirmish-rules, src-before-skirmish-rules.
+
+## Everything of 1.1.1 on the Deck, 26 December 2026 (installed there, NOT released)
+
+- AppImage build/release/1.1.1 (sha256 5d0de879..), the same file as `~/K2XPC` on the user's Deck: HDR, remapping, stick acceleration, shared buttons, the shorter freeze, gyro types. The one before on the Deck: build/snapshots/K2XPC-1.1.1-before-hdr.AppImage.
+- **Measured on the LCD Deck**, 1280x800: Overlook asked for by script stops the game for 1,065 ms (2,863 with the old loading), the first load of the level 1,598 ms (3,440); playing 33 to 36 s after the start (40). Speed in mission 1, no limit: 44.9 fps before, 44.5 after (runs differ by 3). Unpacking: 8,192 pieces, 0 wrong.
+- Gyro types with a made-up Deck, level and leaning 30 degrees: right in both (`build/linux/gyrotype.py`, `freeze.sh`, `lastlook.sh`).
+- **Not checked there**: remapping and shared buttons in play, the gyro in hands, HDR (LCD).
+
+## Gyro type, 26 December 2026 (installed on the user's PC, NOT released)
+
+- GYRO TYPE on CONTROLLER: PLAYER SPACE (as before, the default) and WORLD SPACE, 16 languages: INPUT.md, "Gyro aiming". Runtime only.
+- **Checked**: tests/pad with made-up controllers at 35 holds (39,597 checks, 0 failed; world space at most 0.25 degrees off); both types in play with a made-up controller, level and leaning up to 60 degrees; saved and loaded; main menu in all languages, pause menu; text and services suites. Linux builds without errors.
+- **Not checked**: a real controller in hands. PC before: build/snapshots/src-before-gyro-type.
+
+## The long freeze at a new part of a level, 26 December 2026 (installed on the user's PC, NOT released)
+
+- Asked for by the user, with a film: 0.73 s of a still picture with LOADING in Corinth River, at the wooden stairs. The PS3 has it too. The main thread waits in 668C30 until the "Asset Streaming Thread" (6682E8) has the next part.
+- **What the stop was made of**: 45 ms until that thread looked (it sleeps 60 ms); 130 ms for four frames of a loading screen that draws every 33 ms; about 485 ms unpacking on one SPU task, a piece at a time under a lock (reading: 19 ms); 110 ms setting up; 85 ms until it said that it was done (60 ms again).
+- **Changes**, runtime only: the pieces are unpacked by the thread that read them (NATIVE.md, "Unpacking"); the loading thread is woken by the waiting game and else looks every 10 ms, its limit of 500 looks for frames still counts 10 ms looks; the four frames come at up to 120 a second (`game_sleep`, runtime.cpp).
+- **Measured**, by script: Overlook then Yard, no head start: 936 and 1,820 ms before, about 460 and 670 after; at 30 fps 1,065 and 1,801 -> 632 and 933. The Yard with 0.9 s of head start: 794 and 813 ms before; after, no pause over 45 ms in two of three runs, 85 ms in one (before the loader looked every 10 ms). With 0.3 s: 326 ms. A very slow disk (`KZ_FS_SLOW=80`): 33.2 and 32.2 s, the disk decides. The frame rate standing still is the same (243 and 245).
+- **Checked**: unpacking compared with the console's program in 8 missions, 4,096 to 16,384 pieces each, 0 wrong; tests/unpack (2 seeds, 127,000 checks, damaged data); services 23,061, spurs 15.8 million, rsx, ppu 303,800, pad, text: 0 failed. Eight switches in a row. Linux builds without errors.
+- The spurs suite found a fault on the way: the first version did not set the event flag of the last piece. Fixed (`event_flag_set`, spurs_sync.cpp).
+- **Not checked**: the place of the film reached by playing; the Deck. PC before: build/snapshots/src-before-freeze.
+- Tests: `KZ_LOAD_LOG=1` logs every wait for loading, what part is asked for and pauses over 45 ms. `KZ_LOAD_POLL=5000`: the old waiting.
+
+## Several actions on one button, 26 December 2026 (installed on the user's PC, NOT released)
+
+- ACTIONS PER BUTTON (ONE, SEVERAL) in CUSTOM CONTROLS, 16 languages: INPUT.md, last section. Runtime only.
+- **Checked** with a scripted controller: bound in the pause menu and played, five combinations by picture; pad suite 126,177 checks, text suite, 0 wrong; Linux builds without errors. Frame rate before 155.0, after 157.1, shared 158.6.
+- **Not checked**: a real controller; shared buttons in vehicles in play (unit tests only); the Deck. PC before: build/snapshots/src-before-share.
+
+## Stick acceleration types, 26 December 2026 (installed on the user's PC, NOT released)
+
+- STICK ACCELERATION in CUSTOM CONTROLS: ORIGINAL, LINEAR, DYNAMIC, 16 languages, saved in presets: INPUT.md, last section. Runtime only.
+- **Checked** with a scripted controller: 60 of 60 places on the formula on foot, aiming, sliders, inverted and swapped sticks, dead zones 10 % and default, exo, anti-air gun, tank, gyro, mouse, switching from the pause menu; ORIGINAL and OFF turn as before. Suites: pad (125,856 checks), text, services, spurs, rsx, ppu 0 failed. Linux builds without errors.
+- Frame rate at the user's settings: before 156.8, after 156.8, DYNAMIC 158.3 fps.
+- **Confirmed by the user** on their PC, 26 December 2026: "Feels right" (asked about DYNAMIC).
+- **Not checked**: the Deck. PC before: build/snapshots/src-before-accel.
+
+## Controller remapping, 26 December 2026 (installed on the user's PC, NOT released)
+
+- CUSTOM CONTROLS on the page CONTROLLER, OFF at first, 16 languages: INPUT.md, last section. Runtime only; nobody builds the game code again.
+- **Checked** with a scripted controller: copied layout against the engine in play, some 23,900 answers in one run, none different; every button of a modern layout on foot, turret, tank, anti-air gun and exo; hold and toggle; turning speed (OFF 260.0, ON after the copy 259.8 degrees a second); inversion, swapped sticks, dead zones, gyro; keyboard and mouse beside it; the page in main menu, mission and match, all languages by picture; presets; missions 0, 2, 4, 6, 7, 8. The save's PROFILE.DAT stays the same to the byte.
+- Frame rate at the user's settings, one at a time: before 157.3 and 158.0, after 157.2, ON 157.7 and 157.2 fps. Suites: pad, text, services, spurs, rsx, ppu 0 failed; longjmp fails as before. The Linux build has no errors.
+- **Confirmed by the user** on their PC, 26 December 2026: "works good".
+- **Not checked**: a valve or a charge with CUSTOM CONTROLS on (L1 and R1 are fixed there, only tested outside the game); Linux and the Deck in play.
+- PC before: build/snapshots/src-before-remap (sources and K2XPC.exe). No AppImage with it yet.
+
+## HDR, 25 December 2026 (installed on the user's PC, NOT released)
+
+- DISPLAY has HDR, HDR BRIGHTNESS and HDR HIGHLIGHTS, 16 languages, OFF at first: HDR.md has what it does, how, and what was measured. Runtime only; nobody builds the game code again.
+- **What it is**: the game has no light above white anywhere. Middle and dark tones stay, highlights of the scene go up to the screen's peak, HUD, menus and films stay at normal white.
+- **Checked** on the user's HDR monitor: film, paused film, main menu, loading screen, play, subtitles, pause menu, dialogs, the DISPLAY page, FPS counter, SATURATION 0 and 140, window, borderless, fullscreen, the second screen without HDR. Suites: rsx 535, post 10 captures, spurs, services, text 230: no failure.
+- The list of DISPLAY is longer than its panel now and scrolls (13 rows fit; port_menu.cpp).
+- One Deck run showed 45 ms a frame for some seconds; three repeats of it held 60, with HDR and without. That run had the steady graphics clock off, as all test runs there.
+- **Confirmed by the user** on their HDR monitor, 26 December 2026: "looks right".
+- **Lower load on the graphics card, asked by the user**: no regression. Copy of their save, their settings (1440p, LEVEL OF DETAIL 300, FOV 110, no limit, about 2,900 draws), one version at a time (tools/bench/exes.py): 1.1.0 142.0 and 145.2 fps at 75 and 65 % load, before the processor work 142.5 at 66 %, before HDR 140.5 at 63 %, now 141.7 at 61 %; processor time a frame 60 -> 56 ms. The processor is the limit there.
+- **Not checked**: a real HDR screen on Linux, AMD and Intel.
+- AppImage with it: build/release/1.1.1, not installed on the Deck. The one before (it is on the Deck): build/snapshots/K2XPC-1.1.1-before-hdr.AppImage. PC before: build/snapshots/install-before-hdr.
+
+## Uneven camera at 60 and 30 fps on Linux, issue 83, 25 December 2026 (installed on the user's Deck, NOT released)
+
+- **Cause**: on Linux the frame limit never followed the screen: a 59.94 Hz timer beside a 60 Hz screen, so frames were shown twice or not at all. Windows follows a fixed refresh since December 15.
+- **Fix**: PC_SETTINGS.md, "The frame rate", Linux. Runtime only; Windows does as before.
+- **Measured on the LCD Deck** (59.997 Hz; 22 s each, without a window: when frames were finished against the screen's own refreshes, for a compositor that takes them 1, 2.5, 4 or 5.5 ms before): mission 8 at 60: 1.7 to 2.8 uneven frames a second -> 0 (0.4 at 5.5 ms);
+  at 30: 2.2 to 3.6 -> 0. Bridge fight at 30: 1.8 to 2.7 -> 0.9 to 1.9; there the frames themselves take 5 to 13 ms more or less.
+- New AppImage: build/release/1.1.1 (sha256 e0e888d0), the one before: build/snapshots/K2XPC-1.1.1-before-linux-sync.AppImage. The packed file at 60: 1 of 1,321 frames uneven.
+- Checked: hidden gamescope with a window, pretended 90, 160 and variable screens, rsx 535, Windows build. **Not checked**: seen on a real screen by a person, KDE or GNOME desktops, NVIDIA and Intel, two screens, Proton (it has no such call there, it stays on the timer).
+- Seen, not from this: at a limit of 120 or 160 the start-up screens run some 10 to 25 % over the limit, with the old timer too.
+
+## Processor cost in big fights, Steam Deck and Windows, 25 December 2026 (installed on the user's Deck and PC, NOT released)
+
+- Asked for by the user: "Bridge East" fell to 17 fps on the Deck. Found again in a hidden run of the same place with the user's settings: 1.1.1 at the 30 fps limit falls to 18.0 fps in its worst quarter of a second.
+- **What it was**: the processor, not the graphics chip. The game's own SPU programs, copies for the job manager, waking every job thread for every job, thousands of tiny sleeps and driver questions.
+- **What changed** and how each part is switched off, checked and measured: NATIVE.md. Only the runtime; nobody builds the game code again.
+- **Steam Deck, same fight, 1280x800, old and new in turn**: no limit 33.8 -> 46.4 fps on average, 1 % slowest frames 57 -> 40 ms; 30 fps limit 28.6 -> 29.9 fps, worst quarter of a second 18.0 -> 26.2 fps, 10.3 -> 8.3 W. Blood Meridian, first section, 60 fps limit: 37.1 -> 46.5 fps. Same place and same fight in both, seen in pictures.
+- **Confirmed by the user on their Deck**, 25 December 2026: "runs way alot better". Their logs, second section played, 30 fps limit, 1.1.1 against this build (their own play, not the same moves): 28.9 -> 29.8 fps on average,
+  slowest 300 frames 25.2 -> 28.9 fps, 300-frame blocks whose 1 % slowest took over 50 ms 13 of 19 -> 2 of 15. First section with the limit at 45: 41.5 to 43.7 fps. No error, no audio underrun (2 at a time in 8 lines before).
+- **Installed on the PC** at the user's word: K2XPC.exe only (build/pkg), no new build of the game code. The same file with the installed game module and a copy of the installed shader cache, same fight, 60 fps limit: 44.0 -> 40.1 ms of processor time a frame. Before: build/snapshots/install-before-cpu-work.
+- **60 fps in that fight is not reached.** Processor and graphics chip share 15 W, and both are near their end there.
+- **Windows** (16 logical processors): 3 to 10 % less processor time a frame; the frame rate was at its cap before and after.
+- **Checked**: 116 pictures each at 800 with MSAA ORIGINAL, OFF, 4X and 8X and at 1440: none differs from before. 229,376 jobs run twice in missions 4, 5 and 7: none differs. Missions 0 to 8 start, play and end on Windows, 1 and 4 on the Deck. Suites on the PC: rsx, services, spurs, pad, text, ppu 0 failed; longjmp fails as before. On the Deck: spurs three times, 0 failed. New AppImage: build/release/1.1.1 (sha256 1a97cda7), the one before: build/snapshots/K2XPC-1.1.1-before-cpu-work.AppImage.
+- **Not checked**: by ear; the services suite on the Deck (it wants the European disc); hours of play; an Intel or desktop AMD card.
+- An F9 recording made with the new build plays back without a validation error, to the pixel the same in the old and the new replay.
+- The list of pipelines keeps the form older versions know (`plain` in pipeline.cpp): with the first builds of this work, going back to 1.1.1 crashed at the start.
+
+## Processor use, issue 113 (25 December 2026, looked at, nothing changed)
+
+- User's own game on the 13700KF, Windows, 120 fps held: 4.2 to 6.1 of 16 logical processors. SPURS workers 3.0 to 3.75, main 0.9, gpu queue 1.0 (awake on purpose, `queue_pause`: a whole core that does nothing but wait; Linux sleeps there instead).
+- Steam Deck, first mission's checkpoint, 1280x800, 30 fps: 5.45 of 8, 185 ms of processor time a frame. Samples: the game's SPU programs 72 %, its main program 7 %, our layers 13 %, waiting 3.4 % (nearly all `report_wait`). LOD 300 with shadows 4096: 205 ms, 27.5 fps. Clock 2970 MHz.
+- Laptop in issue 113 (i5-1135G7, Linux Mint): MangoHud shows all cores at 1900 to 2000 MHz and the GPU at 950 to 1000. Held back by a power or heat limit. 9800X3D log: held at its limit of 120 and 90 fps; "maxed out" not confirmed.
+- Tools: `build/linux/deckcpu.py`, `cpucat.py`. Possible: let the gpu queue sleep on Windows without losing frame time.
+
+## GPU load twice as high in cover (GitHub issue 110), 25 December 2026 (installed, NOT released)
+
+- **Cause**: in cover, facing it, the engine draws a second out-of-focus picture for the raised weapon (640x360 times the scale, normally cleared to black) and adds the blur amount of the distance to it. `hd_read` only knew the black one, refused the graph ("not on images: step 5 (enlarge)") and every such frame went through post.cpp: 46 steps and four copies of whole pictures. Only with POST EFFECTS RESOLUTION above ORIGINAL; shadows and LOD only add to the load.
+- **Fix**: that picture is `HdPlan::close`; one more small step (`ADD`) puts the two together, then everything runs as usual.
+- **Measured** (RTX 3080, 4K, LOD 300, back to back, same route): effects at 2160 GPU 10.4 -> 5.4 to 5.8 ms a frame in cover (looking away 5.3), 83 -> 135 fps. Effects at 1440, shadows 4096, field of view 110 (another run, card at a lower clock): 14.2 to 14.7 -> 10.8 to 12.1 ms (looking away 9.1 to 10.8).
+- **Picture**: compared with the way above in cover at 1080p, 1440p and 2160p in the running game: at most 0.3 of 255 apart on average, as out of cover. `post_tests --hd` on nine new recordings, three of them in cover, 16:9 and 32:9: none refused.
+- **What is left**: a wall that is slightly out of focus costs what blur costs (`FINAL`, up to 2.2 ms at 2160 if the whole picture is), in cover as anywhere else.
+- **Steam Deck** (hidden run, effects at 720, not limited): effects in cover 5.1 and 5.5 -> 2.9 and 3.0 ms a frame. The Deck's default ORIGINAL never had the fault. AppImage packed (sha256 2a43fa96) and put on the user's Deck on 25 December 2026. Not tested on a desktop AMD or an Intel card.
+- Tests: `KZ_POST_HD=nocover` is the behaviour up to 1.1.0. Cover locks only at places the level has for it (LeanAndPeekArea): `tools/bench/spots.sh NAME MISSION SECTION` lists them, `covercont.sh` or `secrun.sh` starts, `coverat.py NAME X/Y/FACING ..` goes there and measures. `KZ_GPU_PASSES` now writes a file for every period (FILE, FILE.1, ..).
+
+## K2XPC 1.1.1: starts on older Linux systems, 25 December 2026 (built, NOT released)
+
+- **Cause**: the AppImage carried the SDL 3 of Valve's sysroot, which is linked to 17 desktop libraries and needs libdecor 0.2. On Ubuntu 22.04 (libdecor 0.1) 1.1.0 ended at once with `undefined symbol: libdecor_frame_get_min_content_size`; with one of the libraries missing it did not start either. Found by the AppImage catalog's automatic test (AppImage/appimage.github.io pull request 14369).
+- **Fix**: `linux/sdl.sh` builds the same SDL 3.4.22 from its source so that it looks for each library while it runs and does without. The library now needs only glibc (2.30). `linux/tree.sh` takes it from `build/linux/sdl3/out`.
+- The setup page no longer goes through OpenGL on X11 (`Ui::show`): SDL ended the program where OpenGL did not work. Wayland keeps it, SDL has no other way there.
+- **Tested on the Deck**: with a stand-in for the old libdecor and with a broken one 1.1.0 fails and 1.1.1 opens; with nine libraries broken at once, on Debian 11's own glibc and libraries (sniper's), and on Wayland 1.1.1 opens. Corinth River in a hidden gamescope: 53 s of play, median 33.3 ms (30 fps limit), controller and PipeWire found, no crash; the frame times up to the mission are those of 1.1.0. The sound was muted, nobody has listened to it.
+- **A crash seen with a test command only**: `gModule:LoadSection("Section_02_Facility")` over KZ_LUA_LIVE a few seconds after the start of that same mission ends the game in 1.1.0 (guest 00066060) and in 1.1.1 (guest 002D4F0C, a script gets no object from the engine and the game does not check). Players have no such command; started normally the mission runs. Not looked into further.
+- **Not tested**: a real Ubuntu 22.04 or Mint; a player's own report.
+- **Test scripts**: never take GAMESCOPE_WAYLAND_DISPLAY away inside a hidden gamescope. Its Vulkan layer then talks to `wayland-0`, the user's desktop: the test's windows and an error box ("Hooking has failed somewhere!") appeared on the user's Deck, and the game waited 48 s for the click. Use a runtime folder of the test's own (`XDG_RUNTIME_DIR=/dev/shm/k2dev/xdg`).
+
 ## Updates on Linux and the Steam Deck, 24 December 2026 (1.1.0)
 
 - Asked for by the user. The setup screen has CHECK FOR UPDATES, UPDATE TO <version> and WHAT CHANGED; what it does: STEAMDECK.md. The list, version and notes code is the Windows one (`updater.cpp`); the download and the replacing are in `linux/include/updater.inc`.

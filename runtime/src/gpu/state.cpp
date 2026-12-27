@@ -28,7 +28,7 @@ static u32 reg[0x800]; static inline u32& R(u32 m) { return reg[m >> 2]; } stati
 
 // ---- what each method means to this renderer
 enum Kind : u8 { UNKNOWN, STATE, NOTED, TRIGGER, EXPECT };             // NOTED: recorded, listed at exit, no effect here. EXPECT: only one value is implemented
-static u8 kind[0x800]; static u32 expected[0x800]; static bool written[0x800]; static std::vector<u16> unexpected; // registers whose value is not implemented; fatal at the next draw
+static u8 kind[0x800]; static u16 plain[0x800]; /* how many registers from here on are only stored */ static u32 expected[0x800]; static bool written[0x800]; static std::vector<u16> unexpected; // registers whose value is not implemented; fatal at the next draw
 struct Note { u16 from, to; Kind k; u32 value; const char* what; };
 static const Note TABLE[] = {
     { 0x000, 0x000, NOTED, 0, "bind object" }, { 0x100, 0x100, NOTED, 0, "no operation" }, { 0x110, 0x110, NOTED, 0, "wait for idle (commands already run in order)" },
@@ -50,6 +50,7 @@ bool backend_is_trigger(u32 m) { return m >= 0x2000 || kind[m >> 2] == TRIGGER; 
 static void expect_check(u32 i) { auto it = std::find(unexpected.begin(), unexpected.end(), (u16)i); bool bad = reg[i] != expected[i]; if (bad && it == unexpected.end()) unexpected.push_back((u16)i); else if (!bad && it != unexpected.end()) unexpected.erase(it); }
 static void set_defaults() { // what the console's library sets up before the engine's first command
     for (auto& n : TABLE) for (u32 m = n.from; m <= n.to; m += 4) { kind[m >> 2] = n.k; if (n.k == EXPECT) reg[m >> 2] = expected[m >> 2] = n.value; }
+    for (u32 k = 0x2000 / 4; k--;) plain[k] = kind[k] == STATE && k != VP_START / 4 ? (k + 1 < 0x2000 / 4 ? plain[k + 1] : 0) + 1 : 0;
     static const u32 d[][2] = { { COLOR_MASK, 0x01010101 }, { ALPHA_FUNC, 0x207 }, { BLEND_SRC, 0x00010001 }, { BLEND_EQUATION, 0x80068006 }, { STENCIL_MASK, 0xFF }, { STENCIL_FUNC, 0x207 }, { STENCIL_FUNC_MASK, 0xFF }, { STENCIL_FAIL, 0x1E00 }, { STENCIL_ZFAIL, 0x1E00 }, { STENCIL_ZPASS, 0x1E00 },
         { 0x34C, 0xFF }, { 0x350, 0x207 }, { 0x358, 0xFF }, { 0x35C, 0x1E00 }, { 0x360, 0x1E00 }, { 0x364, 0x1E00 }, { LOGIC_OP, 0x1503 }, { BOUNDS_MAX, 0x3F800000 }, { CLIP_MAX, 0x3F800000 }, { LINE_WIDTH, 8 }, { SCISSOR_H, 0x10000000 }, { SCISSOR_V, 0x10000000 }, { VIEWPORT_H, 0x10000000 }, { VIEWPORT_V, 0x10000000 },
         { VIEWPORT_OFFSET, 0x45000000 }, { VIEWPORT_OFFSET + 4, 0x45000000 }, { VIEWPORT_OFFSET + 8, 0x3F000000 }, { VIEWPORT_SCALE, 0x45000000 }, { VIEWPORT_SCALE + 4, 0x45000000 }, { VIEWPORT_SCALE + 8, 0x3F000000 }, { DEPTH_FUNC, 0x201 }, { DEPTH_WRITE, 1 }, { POLY_MODE_FRONT, 0x1B02 }, { POLY_MODE_BACK, 0x1B02 }, { CULL_FACE, 0x405 }, { FRONT_FACE, 0x901 },
@@ -98,9 +99,17 @@ struct Release { u32 ea, value; std::shared_ptr<Tally> t; };           // t set:
 static std::deque<Release> releases; // reports and labels in the order the engine asked for them
 static void store_word(u32 ea, u32 v) { std::atomic_ref<u32>(*(u32*)guest(ea)).store(__builtin_bswap32(v), std::memory_order_seq_cst); }
 static std::atomic<u32> report_pending[4096];                        // per address: reports whose pixel count is still to come
+#ifndef _WIN32
+} void nap(u64 us); namespace rsx {
+#endif
 void report_wait(u32 ea) { // the engine's main thread is about to read one
     auto& n = report_pending[ea >> 4 & 4095]; if (!n.load(std::memory_order_acquire)) return; const u64 t0 = gcm_time_ns(); bool told = false;
-    while (n.load(std::memory_order_acquire)) { for (int i = 0; i < 32; i++) _mm_pause(); if (!told && gcm_time_ns() - t0 > 2000000000ull) { told = true; kz_log("gpu: the engine has waited 2 s for the pixel count at %08X", ea); } }
+    for (u32 k = 0; n.load(std::memory_order_acquire); k++) {
+#ifndef _WIN32
+        if (k >= 8) nap(20); else                       // the core has better things to do
+#endif
+        for (int i = 0; i < 32; i++) _mm_pause();
+        if (!told && gcm_time_ns() - t0 > 2000000000ull) { told = true; kz_log("gpu: the engine has waited 2 s for the pixel count at %08X", ea); } }
     timeline("report wait", ea, (u32)(gcm_time_ns() - t0));
 }
 static bool deliver() { // in order, as far as the results exist
@@ -215,7 +224,7 @@ static void clear(u32 mask) {
 }
 
 // ---- textures
-struct Unit { u32 r[8]{}; u32 ss = 1, c3 = 0, epoch = 0, surf = 0; bool plain = false, hot = false, drawn = false; /* a picture that was drawn, not one from the disc */ Image* image = nullptr; TexBind bind{}; u8 kind = 0; float scale[4]{}; u32 images = 0, gen = 0, tick = 0, ea = 0, size = 0; u64 sum = 0; };
+struct Unit { u32 r[8]{}; u32 ss = 1, c3 = 0, epoch = 0, surf = 0; bool plain = false, hot = false, drawn = false; /* a picture that was drawn, not one from the disc */ Image* image = nullptr; TexBind bind{}; u8 kind = 0; float scale[4]{}; u32 images = 0, gen = 0, tick = 0, ea = 0, size = 0; u64 sum = 0; bool again = false; TexDesc desc; VkFormat view = VK_FORMAT_UNDEFINED; u32 order = 0; /* again: an ordinary picture without depth, and how its view is made */ };
 // Is what a unit remembers of an ordinary texture still right? Most of the time nothing has changed at all. Otherwise its own pages count, not those of others, and surfaces only where there ever was one.
 // Memory that is written all the time (hot: the engine's light probes) is as it was until the engine sends commands again.
 static bool still(Unit& u, u32 ep) {
@@ -225,13 +234,19 @@ static bool still(Unit& u, u32 ep) {
     u.surf = surface_epoch; return true;
 }
 static Unit units[16]; static Image* dummy;
+static Surface* graded; // the picture with two samples that the draw of the colour grading replaces (grading_source)
 static void bind_texture(u32 n, const Targets& t, Surface* const* bound, u32 nb, u32 used) { // used: the components the program makes use of
     Unit& u = units[n]; const u32* r = &reg[(TEX + n * 0x20) >> 2]; u32 c3 = R(TEX_CONTROL3 + n * 4), ep = watch_epoch.load(std::memory_order_acquire);
-    bool same = !memcmp(u.r, r, 32) && u.c3 == c3 && u.ss == t.ss; if (same && still(u, ep)) { u.image->last_batch = cur->id; return; }
+    const bool itself = graded && !n; bool same = !itself && !memcmp(u.r, r, 32) && u.c3 == c3 && u.ss == t.ss; if (same && still(u, ep)) { u.image->last_batch = cur->id; return; }
     // Units are set up anew for almost every draw, but mostly to textures seen a moment ago. Only ordinary textures are remembered.
     static Unit memo[4096]; Unit& seen = memo[((r[0] >> 7) * 0x9E3779B1u ^ (r[1] + r[2] * 31 + r[5] * 17 + r[6] + c3) * 0x85EBCA77u) >> 20];
-    if (seen.plain && seen.c3 == c3 && seen.ss == t.ss && !memcmp(seen.r, r, 32) && still(seen, ep)) { u = seen; u.scale[2] = 1.f / t.pw; u.scale[3] = 1.f / t.ph; u.image->last_batch = cur->id; return; }
-    memcpy(u.r, r, 32); u.c3 = c3; u.ss = t.ss; u.plain = u.drawn = false; u32 addr = r[2], ctl = r[3], remap = r[4], filter = r[5], fmt = r[1] >> 8 & 0xFF; SamplerKey sk;
+    if (!itself && seen.plain && seen.c3 == c3 && seen.ss == t.ss && !memcmp(seen.r, r, 32) && still(seen, ep)) { u = seen; u.scale[2] = 1.f / t.pw; u.scale[3] = 1.f / t.ph; u.image->last_batch = cur->id; return; }
+    // The same registers, but the memory has changed or may have: the light probes, whose memory the engine uses in turn. Only the picture is looked up again.
+    if (!itself && seen.plain && seen.again && seen.c3 == c3 && seen.ss == t.ss && !memcmp(seen.r, r, 32) && seen.images == texture_epoch && (seen.surf == surface_epoch || !surface_near(seen.ea)) && !rsx_capturing()) {
+        Image* i = texture_get(seen.desc); seen.sum = watch_sum(seen.ea, seen.size, false, seen.hot); i->last_batch = cur->id; seen.image = i; seen.gen = i->gen; seen.images = texture_epoch; seen.tick = guest_tick; seen.surf = surface_epoch; seen.epoch = watch_epoch.load(std::memory_order_acquire); if (seen.epoch != ep) seen.plain = false;
+        seen.bind.view = image_view(i, VK_IMAGE_VIEW_TYPE_2D, seen.view, VK_IMAGE_ASPECT_COLOR_BIT, seen.order); seen.bind.uid = i->uid; u = seen; u.scale[2] = 1.f / t.pw; u.scale[3] = 1.f / t.ph; return;
+    }
+    memcpy(u.r, r, 32); u.c3 = c3; u.ss = t.ss; u.plain = u.drawn = u.again = false; u32 addr = r[2], ctl = r[3], remap = r[4], filter = r[5], fmt = r[1] >> 8 & 0xFF; SamplerKey sk;
     if (!(ctl >> 31)) { // disabled unit: reads as opaque black
         static u32 k; if (++k <= 5) kz_log("gpu: a fragment program samples texture unit %u, which is disabled; it reads black", n);
         if (!dummy) { dummy = image_create({ VK_FORMAT_B8G8R8A8_UNORM, 1, 1, 1, 1, 1, 1, false, false, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT }); pass_end(); image_use(dummy, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, true); VkImage i = dummy->i; cmd_fn([i](VkCommandBuffer cb) { VkClearColorValue c{ { 0, 0, 0, 1 } }; VkImageSubresourceRange s{ VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 }; vkCmdClearColorImage(cb, i, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &c, 1, &s); }); image_use(dummy, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, false); }
@@ -269,10 +284,12 @@ static void bind_texture(u32 n, const Targets& t, Surface* const* bound, u32 nb,
     if (lazily && d.fmt == 0x85) { stencil = false; for (u32 c = 0; c < 4; c++) if (used >> (c ? c - 1 : 3) & 1 && (remap >> (8 + 2 * c) & 3) == 2 && (c ? remap >> (2 * c) & 3 : remap & 3) == 3) stencil = true; } // c: alpha, red, green, blue; the stencil is where blue is
     const u32 channels = d.fmt == 0x85 && !d.order && (remap & 0xFFFF) == 0xAAE4 ? used : 15; // the order of the channels is kept
     static const bool ms_read = [] { const char* e = getenv("KZ_MS_READ"); return !e || *e != '0'; }();
-    const bool finer = res_scaled() || t.ss > 1 || ms_n > 2; if (conv && ms_resolve) u.kind |= ms_resolve == 1 ? TK_BOX : TK_BOX | TK_SAMPLES;
+    const bool finer = res_scaled() || t.ss > 1 || ms_n > 2 || itself; if (conv && ms_resolve) u.kind |= ms_resolve == 1 ? TK_BOX : TK_BOX | TK_SAMPLES;
     u8 direct = ms_read && finer && ms_n > 1 && (u.kind & 7) == TK_2D && mn == 1 && mg == 1 && d.w >= t.w && !(d.w % t.w) && !(d.h % t.h) && !gamma ? 1 : 0; // a read of single samples (TK_SAMPLES below)
+    // The small picture of the normals for smoke: a quarter of the pixels, each the mean of four samples. They come from the picture itself, which would otherwise be turned into texels as a whole for it.
+    const bool halves = ms_read && short_ways() && ms_n == 2 && (u.kind & 7) == TK_2D && mn == 2 && mg == 2 && d.fmt == 0x85 && d.levels == 1 && d.linear && d.w >= 2 * t.w && d.h >= 2 * t.h && !gamma && !d.order && sk.wrap[0] == 3 && sk.wrap[1] == 3 && !sk.bias && !rsx_capturing(); if (halves) direct = 1;
     if (direct && d.fmt == 0x85 && (remap & 0xFFFF) == 0xAA93 && !(t.depth && t.writes_depth && t.depth->ea == d.ea)) direct = 3; // the bytes of the depth, and the draw leaves the depth alone
-    Image* made = post_texture(d, gamma != 0); if (made) i = made, direct = 0, u.ea = 0; else if (!surface_textures(d, bound, nb, i, from, stencil, channels, &direct)) { i = texture_get(d); u.ea = d.ea; u.size = tex_size(d); u.sum = watch_sum(d.ea, u.size, false, u.hot); u.plain = !rsx_capturing(); }
+    Image* made = itself ? nullptr : post_texture(d, gamma != 0); if (itself) { from = graded; i = from->native; direct = 1; if (i->layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) { pass_end(); image_use(i, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, false); } u.ea = 0; } else if (made) i = made, direct = 0, u.ea = 0; else if (!surface_textures(d, bound, nb, i, from, stencil, channels, &direct)) { i = texture_get(d); u.ea = d.ea; u.size = tex_size(d); u.sum = watch_sum(d.ea, u.size, false, u.hot); u.plain = !rsx_capturing(); }
     if (from && finer && (u.kind & 7) == TK_2D && mn == 1 && mg == 1 && (d.w > t.w || direct)) { // samples read as texels
         if (from->samples() > 1 ? !(d.w % t.w) && !(d.h % t.h) : (d.w == 2 * t.w && d.h == t.h) || (t.ss > 1 && d.w == 2 * t.w && d.h == 2 * t.h)) u.kind |= TK_SAMPLES; else if (from->samples() > 1) { static u32 k; if (++k <= 5) kz_log("gpu: samples of surface %08X are read by a pass of %ux%u, which is not exact at a raised resolution", from->ea, t.w, t.h); } }
     u.drawn = from || !(u.plain || u.ea == d.ea);
@@ -283,23 +300,23 @@ static void bind_texture(u32 n, const Targets& t, Surface* const* bound, u32 nb,
     if (i->listed && vf != i->fmt && vf != i->twin) { if (!from) kz_fatal(nullptr, "gpu: texture unit %u: format %02X read from an image of format %d", n, fmt, (int)i->fmt); i = surface_alias(from, i, vf); } // AMD: image_create in vk.cpp
     const bool bytes = from && from->zfmt == 2 && !direct && !f->depth && (remap & 0xFFFF) == 0xAA93; if (bytes) i = surface_ordered(from, i, stencil); // RX 580
     u32 sel[4], from_ch[4] = { f->a, f->r, f->g, f->b }; for (int c = 0; c < 4; c++) { u32 how = remap >> (8 + 2 * c) & 3; sel[c] = how == 0 ? SW_0 : how == 1 ? SW_1 : from_ch[d.order ? c : remap >> (2 * c) & 3]; } // order A, R, G, B
-    if (direct) u.kind |= from->zfmt ? TK_MSD : TK_MS;
+    if (direct) u.kind |= from->zfmt ? TK_MSD : halves ? TK_MS | TK_BOX : TK_MS;
     if (extern bool trace; trace && from && from->samples() > 1 && !direct) kz_log("trace: unit %u reads surface %08X through a copy: %ux%u format %02X remap %04X kind %u filter %u %u gamma %u stencil %d, into %ux%u, bound %d", n, from->ea, d.w, d.h, d.fmt, remap & 0xFFFF, u.kind, mn, mg, gamma, stencil, t.w, t.h, [&] { for (u32 b = 0; b < nb; b++) if (bound[b] == from) return 1; return 0; }());
     u.image = i; VkImageViewType vt = d.cube ? VK_IMAGE_VIEW_TYPE_CUBE : d.dim == 3 ? VK_IMAGE_VIEW_TYPE_3D : VK_IMAGE_VIEW_TYPE_2D;
     if (d.dim == 3 && i->d == 1) kz_fatal(nullptr, "gpu: texture unit %u: volume texture of depth 1", n);
     if (direct && from->zfmt) u.bind = { image_view(i, vt, i->fmt, VK_IMAGE_ASPECT_DEPTH_BIT, SW_ID, 0, 1), sampler_get(sk), image_layout(i, VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_STENCIL_ATTACHMENT_OPTIMAL), i->uid };
     else u.bind = { image_view(i, vt, vf, f->depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT, f->depth || (bytes && vk.depth_ordered) ? SW_ID : sw(sel[1], sel[2], sel[3], sel[0])), sampler_get(sk), f->depth ? image_layout(i, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL) : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, i->uid };
-    u.epoch = watch_epoch.load(std::memory_order_acquire); u.surf = surface_epoch; if (u.epoch != ep) u.plain = false; if (u.plain) { u.images = texture_epoch; u.gen = i->gen; u.tick = guest_tick; seen = u; }
+    u.epoch = watch_epoch.load(std::memory_order_acquire); u.surf = surface_epoch; if (u.epoch != ep) u.plain = false; u.again = u.plain && !from && !made && !caps && !direct && !bytes && !f->depth && !d.cube && d.dim == 2 && !i->listed; if (u.again) { u.desc = d; u.view = vf; u.order = sw(sel[1], sel[2], sel[3], sel[0]); } if (u.plain) { u.images = texture_epoch; u.gen = i->gen; u.tick = guest_tick; seen = u; }
 }
 
 // ---- vertices
 struct Span { u32 first, count; };
 static u32 prim; static std::vector<Span> batches_; static bool indexed_batches; static std::vector<u32> inline_words, inline_index; static std::vector<std::array<float, 64>> immediate;
-static float attr_value[16][4]; static u32 vp_mem[512 * 4], vp_at, const_at; static float consts[512][4]; static u32 consts_dirty = 1; static bool vp_dirty = true; static VProg* vprog;
+static float attr_value[16][4]; static u32 vp_mem[512 * 4], vp_at, const_at; static float consts[512][4]; static u32 consts_dirty = 1; static bool vp_dirty = true; static u32 vp_version = 1; /* goes up when vp_mem changes */ static VProg* vprog;
 static struct AttrInit { AttrInit() { for (auto& a : attr_value) { a[0] = a[1] = a[2] = 0; a[3] = 1; } } } attr_init;
 static u32 attr_bytes(u32 type, u32 size) { switch (type) { case VT_S1: case VT_SF: case VT_S32K: return size * 2; case VT_F: return size * 4; case VT_UB: case VT_UB256: return size; case VT_CMP: return 4; default: kz_fatal(nullptr, "gpu: vertex attribute type %u", type); } }
 
-struct IndexOut { u32 off = 0, count = 0; u8 bytes = 0; u32 lo = 0, hi = 0; VkPrimitiveTopology topo{}; };
+struct IndexOut { u32 off = 0, count = 0; u8 bytes = 0; u64 batch = 0; /* not 0: they are in the ring already, for this batch */ u32 from = 0; /* what is not in the numbers but in the addresses */ u32 lo = 0, hi = 0; VkPrimitiveTopology topo{}; };
 static std::vector<u32> scratch, lists;
 static VkPrimitiveTopology native_topology(u32 p) { switch (p) { case 1: return VK_PRIMITIVE_TOPOLOGY_POINT_LIST; case 2: return VK_PRIMITIVE_TOPOLOGY_LINE_LIST; case 4: return VK_PRIMITIVE_TOPOLOGY_LINE_STRIP; case 5: return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST; case 6: return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP; case 7: case 10: return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN; default: return VK_PRIMITIVE_TOPOLOGY_MAX_ENUM; } }
 // Turns one run of indices into list primitives.
@@ -328,7 +345,17 @@ static bool read_indices(const u8* g, u32 n, bool wide, u32 stop, u32* d, u32& l
     for (; i < n; i++) { u32 v; if (wide) { memcpy(&v, g + i * 4, 4); v = __builtin_bswap32(v); } else { u16 h; memcpy(&h, g + i * 2, 2); v = __builtin_bswap16(h); } d[i] = v; found |= v == stop; lo = std::min(lo, v); hi = std::max(hi, v); }
     return found;
 }
-static bool gather(IndexOut& o) { // which vertices, in which order. Indices go to scratch or lists; false when there is nothing to draw
+// The same for the usual list, 16 bits each and drawn as it is: straight to where the graphics card reads them, sixteen at a time. That memory is only written.
+static bool swap_indices(const u8* g, u32 n, u16 stop, u16* d, u32& lo, u32& hi) {
+    __m256i mn = _mm256_set1_epi32(-1), mx = _mm256_setzero_si256(), hit = _mm256_setzero_si256(); const __m256i st = _mm256_set1_epi16((short)stop), sw = _mm256_setr_epi8(1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14, 1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14); u32 i = 0;
+    for (; i + 16 <= n; i += 16) { __m256i v = _mm256_shuffle_epi8(_mm256_loadu_si256((const __m256i*)(g + i * 2)), sw); hit = _mm256_or_si256(hit, _mm256_cmpeq_epi16(v, st)); mn = _mm256_min_epu16(mn, v); mx = _mm256_max_epu16(mx, v); _mm256_storeu_si256((__m256i*)(d + i), v); }
+    alignas(32) u16 a[16], b[16]; _mm256_store_si256((__m256i*)a, mn); _mm256_store_si256((__m256i*)b, mx); bool found = !_mm256_testz_si256(hit, hit); u32 l = 0xFFFF, h = 0; for (int k = 0; k < 16; k++) { l = std::min<u32>(l, a[k]); h = std::max<u32>(h, b[k]); }
+    for (; i < n; i++) { u16 v; memcpy(&v, g + i * 2, 2); v = __builtin_bswap16(v); d[i] = v; found |= v == stop; l = std::min<u32>(l, v); h = std::max<u32>(h, v); }
+    lo = l; hi = h; return found;
+}
+static bool direct_indices() { static const int way = [] { const char* e = getenv("KZ_DIRECT_INDICES"); return e ? atoi(e) : 1; }(); return way == 1 || (way == 2 && !(gcm_time_ns() / 2000000000 & 1)); } // 0: never; 2: by turns, for measurements
+u64 stat_index_direct, stat_index_again, stat_index_other;
+static bool gather(IndexOut& o, bool direct = true) { // which vertices, in which order. Indices go to scratch or lists; false when there is nothing to draw
     if (!indexed_batches && inline_index.empty()) {
         u32 total = 0; for (auto& b : batches_) total += b.count; if (!total) return false; o.topo = native_topology(prim);
         if (batches_.size() == 1 && o.topo != VK_PRIMITIVE_TOPOLOGY_MAX_ENUM) { o.lo = batches_[0].first; o.hi = o.lo + total - 1; o.count = total; return true; }
@@ -338,6 +365,11 @@ static bool gather(IndexOut& o) { // which vertices, in which order. Indices go 
         u32 base = R(VB_BASE_INDEX);
         if (!inline_index.empty()) scratch = inline_index;
         else { // the usual case in one pass: byte order, the restart index, and the range of the results
+            if (const VkPrimitiveTopology plain = native_topology(prim); direct && !wide && batches_.size() == 1 && plain != VK_PRIMITIVE_TOPOLOGY_MAX_ENUM && batches_[0].count && direct_indices()) {
+                const u32 n = batches_[0].count, ea = dma_ea(R(INDEX_FORMAT) & 15 ? 0xFEED0001 : 0xFEED0000, R(INDEX_OFFSET) + batches_[0].first * 2, "index buffer"); guest_read(ea, n * 2); ring_room(n * 2 + 4, 0); const RingPtr r = ring_alloc(n * 2, 4); u32 lo, hi; const bool found = swap_indices(guest(ea), n, (u16)stop, (u16*)r.p, lo, hi);
+                if (!(restart && found) && hi < 0xFFFF && (u64)hi + base <= 0xFFFFFFFFull) { stat_index_direct++; o.topo = plain; o.lo = lo + base; o.hi = hi + base; o.count = n; o.bytes = 2; o.off = r.off; o.from = base; o.batch = cur->id; return true; }
+                stat_index_again++;
+            } else stat_index_other++;
             bool found = false; u32 lo = ~0u, hi = 0; for (auto& b : batches_) {
                 u32 sz = wide ? 4 : 2, ea = dma_ea(R(INDEX_FORMAT) & 15 ? 0xFEED0001 : 0xFEED0000, R(INDEX_OFFSET) + b.first * sz, "index buffer"); guest_read(ea, b.count * sz); size_t at = scratch.size(); scratch.resize(at + b.count);
                 found |= read_indices(guest(ea), b.count, wide, stop, &scratch[at], lo, hi);
@@ -362,6 +394,7 @@ ranged:
 static FProg* fprog; static const u8* fprog_code; static u64 part[6], part_at; static void lap(int i) { u64 t = __rdtsc(); part[i] += t - part_at; part_at = t; } // cycles of draw() by stage, printed with KZ_GPU_TRACE
 // The dark corners: a picture of 256x256 laid over the whole frame right after the post effects, by the program that also draws the HUD's pictures. So it is known by what is in it, read once for each address.
 static constexpr u64 VIGNETTE_PICTURE = 0x5271D600604EA0E0ull;
+static constexpr u64 SCENE_ENDS = 0xCE1376EE86C36C11ull; extern Surface* hdr_target; void hdr_blend(u32& blend, Surface* target, bool finishes, bool vignette); // hdr.cpp. The draw that lays the post effects over the picture: the scene is finished, what follows is the HUD
 static bool is_vignette() {
     if (fprog->hash != 0x69609CDE244F8F75ull) return false; const u32* r = &reg[TEX >> 2]; if ((r[1] & 3) != 1 || r[6] != 0x01000100 || (r[1] >> 8 & 0x9F) != 0x88) return false;
     static std::unordered_map<u32, bool> seen; auto [it, fresh] = seen.emplace(r[0], false); if (fresh) { const u32 ea = LOCAL_EA + r[0]; guest_read(ea, 65536); const u64 h = hash_bytes(guest(ea), 65536); it->second = h == VIGNETTE_PICTURE; } return it->second;
@@ -398,6 +431,15 @@ static void black_sides(const Targets& t, float shape) { // what the page does n
     cmd_fn([=](VkCommandBuffer cb) { vkCmdClearAttachments(cb, 1, &at, 2, r); });
 }
 // total_draws is declared near the top
+// The colour grading replaces the finished picture, each of its two samples, through a view of the same memory that has a texel for each. It covers all of it and reads nothing but the texel it writes
+// and the depth. So the picture goes in as it is, and not through a copy for the new view and another one because a draw cannot read what it draws to: two of 2560x800 a frame on the Steam Deck.
+static Surface* grading_source(const Targets& t, const VkRect2D& area) {
+    if (!short_ways()) return nullptr;
+    Surface* s = t.color[0]; if (fprog->hash != 0xFED13F696298E5ADull || !s || t.color[1] || t.color[2] || t.color[3] || t.depth || t.ss > 1 || ms_n != 2 || rsx_capturing() || R(BLEND_ENABLE) & 1 || write_mask(0) != 15) return nullptr;
+    if (area.offset.x || area.offset.y || area.extent.width != s->native->w || area.extent.height != s->native->h) return nullptr;
+    const u32* r = &reg[TEX >> 2]; const u32 filter = r[5]; if ((r[1] & 3) != 1 || (r[1] >> 8 & 0xBF) != 0xA5 || !(r[3] >> 31) || r[4] != 0xAAE4 || r[2] >> 20 & 15 || (filter >> 16 & 7) != 1 || (filter >> 24 & 7) != 1 || r[6] >> 16 != s->w || (r[6] & 0xFFFF) != s->h || (R(TEX_CONTROL3) & 0xFFFFF) != s->pitch || dma_ea(0xFEED0000, r[0], "texture") != s->ea) return nullptr;
+    return surface_replaced(s);
+}
 static void draw_now() {
     if (!unexpected.empty()) kz_fatal(nullptr, "gpu: %s = %08X is not implemented (method %04X)", what_is(unexpected[0] * 4), reg[unexpected[0]], unexpected[0] * 4);
     frame_stats.draws++; if (!render_on) return; static const bool eager = !getenv("KZ_LAZY"); if (eager && !releases.empty() && frame_stats.draws % 16 == 0) { batch_poll(); deliver(); } // jobs wait for these
@@ -412,7 +454,8 @@ static void draw_now() {
     // programs
     try {
         if (vp_dirty) { u32 start = R(VP_START); if (start >= 512) kz_fatal(nullptr, "gpu: vertex program starts at %u", start);
-            u32 n = start; while (n < 511 && !(vp_mem[n * 4 + 3] & 1)) n++; static std::unordered_map<u64, VProg*> known; VProg*& kn = known[hash_bytes(&vp_mem[start * 4], (n + 1 - start) * 16)]; if (kn) { vprog = kn; vp_dirty = false; } else { static u8 be[512 * 16]; for (u32 i = start * 4; i < 2048; i++) { u32 w = __builtin_bswap32(vp_mem[i]); memcpy(be + (i - start * 4) * 4, &w, 4); } vprog = kn = vprog_get(be, 512 - start); vp_dirty = false; } }
+            struct Front { u32 version = 0; VProg* p = nullptr; }; static Front front[512]; Front& fr = front[start]; if (fr.version == vp_version) { vprog = fr.p; vp_dirty = false; } else {
+            u32 n = start; while (n < 511 && !(vp_mem[n * 4 + 3] & 1)) n++; static std::unordered_map<u64, VProg*> known; VProg*& kn = known[hash_bytes(&vp_mem[start * 4], (n + 1 - start) * 16)]; if (kn) { vprog = kn; vp_dirty = false; } else { static u8 be[512 * 16]; for (u32 i = start * 4; i < 2048; i++) { u32 w = __builtin_bswap32(vp_mem[i]); memcpy(be + (i - start * 4) * 4, &w, 4); } vprog = kn = vprog_get(be, 512 - start); vp_dirty = false; } fr.version = vp_version; fr.p = vprog; } }
         u32 sp = R(SHADER_PROGRAM), loc = sp & 3; if (loc != 1 && loc != 2) kz_fatal(nullptr, "gpu: fragment program address %08X", sp); u32 ea = dma_ea(loc == 1 ? 0xFEED0000 : 0xFEED0001, sp & ~3u, "fragment program");
         if (watch_is_gpu_owned(ea, 4096)) if (const u32 n = surface_gap(ea, 4096); n == 4096 || watch_is_gpu_owned(ea, n)) surfaces_flush_pages(ea, n, "program"); fprog = fprog_get(ea, R(SHADER_CONTROL), &fprog_code);
     } catch (Unhandled& e) { kz_fatal(nullptr, "gpu: %s", e.what()); }
@@ -427,12 +470,12 @@ static void draw_now() {
     PipeKey k; memset(&k, 0, sizeof k); k.vprog = vprog->id; k.fprog = fprog->id; u32 slots = 0; static const bool every = [] { const char* e = getenv("KZ_FP_EVERY_OUTPUT"); return !e || *e != '0'; }(); for (int i = 0; i < target_count(); i++) if (write_mask(i) && (every || fi.out_mask >> i & 1)) slots |= 1u << i; // RSX writes an enabled target's output register even when the program leaves it alone (docs/RENDERER.md)
     bool z_test = R(DEPTH_TEST) & 1, z_write = z_test && R(DEPTH_WRITE) & 1, st_test = R(STENCIL_TEST) & 1, bounds = R(BOUNDS_TEST) & 1; u32 zfmt = R(RT_FORMAT) >> 5 & 7; if (zfmt == 1) st_test = false;
     Targets t = targets(slots, z_test || st_test || bounds); t.writes_depth = z_write; DrawCmd dc{}; region(t, true, dc.s.scissor); if (!dc.s.scissor.extent.width) return;
-    for (Surface* s : t.color) if (s) surface_prepare(s, false); if (t.depth) surface_prepare(t.depth, false);
+    graded = grading_source(t, dc.s.scissor); for (Surface* s : t.color) if (s) surface_prepare(s, graded != nullptr); if (t.depth) surface_prepare(t.depth, false);
 
     lap(2);
     // textures
     Surface* bound[5]; u32 nb = 0; for (Surface* s : t.color) if (s) bound[nb++] = s; if (t.depth) bound[nb++] = t.depth;
-    static TexBind tb[16]; static float tex_scale[16][4]; u32 un = 0; for (u32 m = fi.tex_mask; m; m &= m - 1) { u32 n = __builtin_ctz(m); bind_texture(n, t, bound, nb, fi.tex_used[n]); k.tex[n] = units[n].kind; tb[n] = units[n].bind; if (units[n].kind & TK_SCALE) memcpy(tex_scale[un++], units[n].scale, 16); }
+    static TexBind tb[16]; static float tex_scale[16][4]; u32 un = 0; for (u32 m = fi.tex_mask; m; m &= m - 1) { u32 n = __builtin_ctz(m); bind_texture(n, t, bound, nb, fi.tex_used[n]); k.tex[n] = units[n].kind; tb[n] = units[n].bind; if (units[n].kind & TK_SCALE) memcpy(tex_scale[un++], units[n].scale, 16); } graded = nullptr;
 
     lap(3);
     // upload memory for everything below
@@ -484,17 +527,19 @@ static void draw_now() {
     }
     // vertex uniforms. Indices are stored relative to ix.lo, so ix.lo moves into the base addresses; divided streams need the true index.
     bool rebase = ix.bytes != 0; for (u32 m = vi.in_mask; m; m &= m - 1) if (div[__builtin_ctz(m)]) rebase = false;
+    if (ix.batch && (ix.batch != cur->id || (!rebase && ix.from))) { const IndexOut was = ix; ix = {}; gather(ix, false); ix.lo = was.lo; ix.hi = was.hi; } // room had to be made for something else since, which began a new batch; or the true numbers are needed
+    if (!ix.batch) ix.from = ix.lo;
     u32 vec4s = vs_block_vec4s(vi); RingPtr vu = ring_alloc(vec4s * 16, (u32)vk.props.limits.minUniformBufferOffsetAlignment); struct { float m[8]; } head; u32* out = (u32*)(vu.p + 32); u32 sx = t.w, sy = t.h;
     float zs = F(VIEWPORT_SCALE + 8), zo = F(VIEWPORT_OFFSET + 8); head = { { 2 * F(VIEWPORT_SCALE) / sx * page_x, 2 * F(VIEWPORT_SCALE + 4) / sy * page_y, .5f, F(POINT_SIZE), (2 * F(VIEWPORT_OFFSET) / sx - 1) * page_x, (2 * F(VIEWPORT_OFFSET + 4) / sy - 1) * page_y, .5f, t.factor() } }; memcpy(vu.p, &head, 32);
     if (t.depth && t.depth->native->fmt == VK_FORMAT_D32_SFLOAT_S8_UINT && R(POLY_OFFSET_FILL) & 1 && zs != 0) { float b = .5f + F(POLY_OFFSET_UNITS) / 16777216.f / (2 * zs); memcpy(vu.p + 24, &b, 4); } // a constant offset in steps of 2^-24, which a float format's own bias cannot express
     for (u32 m = vi.in_mask; m; m &= m - 1, out += 4) {
         u32 n = __builtin_ctz(m), f = R(VTXFMT + n * 4), base, stride; if (imm) { base = imm_off + n * 16; stride = 256; } else if (!(f >> 4 & 15)) { RingPtr r = vring_alloc(16, 0); memcpy(r.p, attr_value[n], 16); base = r.off; stride = 0; } else if (use_inline) { base = imm_off + inl_at[n]; stride = inl_stride; } else { base = start[n] + bl[at_block[n]].off; stride = f >> 8 & 255; }
-        u32 w[4] = { base + (rebase ? ix.lo * stride : 0), stride, div[n], 0 }; memcpy(out, w, 16);
+        u32 w[4] = { base + (rebase ? ix.from * stride : 0), stride, div[n], 0 }; memcpy(out, w, 16);
     }
     if (vi.indexed) memcpy(out, consts, sizeof consts); else for (u16 c : vi.consts) { memcpy(out, consts[c], 16); out += 4; }
 
     // indices
-    if (ix.bytes) { u32 lo = rebase ? ix.lo : 0; if (!rebase && ix.hi >= 0xFFFF) ix.bytes = 4; RingPtr r = ring_alloc(ix.count * ix.bytes, 4); ix.off = r.off; const u32* s = scratch.data(); if (ix.bytes == 2) { u16* d = (u16*)r.p; u32 i = 0; const __m256i l = _mm256_set1_epi32((int)lo); for (; i + 16 <= ix.count; i += 16) { __m256i a = _mm256_sub_epi32(_mm256_loadu_si256((const __m256i*)(s + i)), l), b = _mm256_sub_epi32(_mm256_loadu_si256((const __m256i*)(s + i + 8)), l); _mm256_storeu_si256((__m256i*)(d + i), _mm256_permute4x64_epi64(_mm256_packus_epi32(a, b), 0xD8)); } for (; i < ix.count; i++) d[i] = (u16)(s[i] - lo); } else { u32* d = (u32*)r.p; for (u32 i = 0; i < ix.count; i++) d[i] = s[i] - lo; } }
+    if (ix.bytes && !ix.batch) { u32 lo = rebase ? ix.lo : 0; if (!rebase && ix.hi >= 0xFFFF) ix.bytes = 4; RingPtr r = ring_alloc(ix.count * ix.bytes, 4); ix.off = r.off; const u32* s = scratch.data(); if (ix.bytes == 2) { u16* d = (u16*)r.p; u32 i = 0; const __m256i l = _mm256_set1_epi32((int)lo); for (; i + 16 <= ix.count; i += 16) { __m256i a = _mm256_sub_epi32(_mm256_loadu_si256((const __m256i*)(s + i)), l), b = _mm256_sub_epi32(_mm256_loadu_si256((const __m256i*)(s + i + 8)), l); _mm256_storeu_si256((__m256i*)(d + i), _mm256_permute4x64_epi64(_mm256_packus_epi32(a, b), 0xD8)); } for (; i < ix.count; i++) d[i] = (u16)(s[i] - lo); } else { u32* d = (u32*)r.p; for (u32 i = 0; i < ix.count; i++) d[i] = s[i] - lo; } }
 
     lap(4);
     // fragment uniforms
@@ -526,6 +571,7 @@ static void draw_now() {
         k.color[i] = (u16)use.fmt[i]; if (!(slots >> i & 1)) continue; u32 wm = write_mask(i); bool on = i ? R(BLEND_ENABLE_MRT) >> i & 1 : R(BLEND_ENABLE) & 1; if (surface_format(R(RT_FORMAT) & 31).no_alpha) wm &= 7; u32 a = R(BLEND_SRC), b = R(BLEND_DST), e = R(BLEND_EQUATION);
         k.blend[i] = on && !k.logic ? blend_bits(true, factor(a & 0xFFFF), factor(b & 0xFFFF), equation(e & 0xFFFF), factor(a >> 16), factor(b >> 16), equation(e >> 16), wm) : blend_bits(false, 0, 0, 0, 0, 0, 0, wm);
     }
+    if (const bool ends = fprog->hash == SCENE_ENDS; (ends || t.color[0] == hdr_target) && t.color[0] && !t.color[1] && !t.depth) hdr_blend(k.blend[0], t.color[0], ends, !ends && is_vignette());
     if (use.depth) k.depth = (u16)use.depth->native->fmt; k.samples = (u8)(ms_of(t.samples) | (t.samples == 2 && ms_n != 2 ? SAMPLES_RAISED : 0)); if (ms_n > 2) for (u32 n = 0; n < 16; n++) if (k.tex[n] & (TK_MS | TK_MSD)) k.samples |= SAMPLES_MORE; if (!vk.eds) memcpy(k.fixed, &s.cull, sizeof k.fixed);
 
     // KZ_DRAW_LOG=FIRST,LAST: each draw in that range, numbered as rsxreplay --until counts them, with its programs, targets and depth state (tests)
@@ -609,7 +655,7 @@ static bool in_begin, dry; static void dry_use(bool clears); static u64 draw_cyc
 static void attribute(u32 n, int from, int count, const float* v, bool last) { for (int i = 0; i < 4; i++) { if (i >= from && i < from + count) attr_value[n][i] = v[i - from]; } if (last && n == 0 && in_begin) { immediate.emplace_back(); memcpy(immediate.back().data(), attr_value, sizeof attr_value); } } // writing the position emits a vertex
 static void add_batch(u32 v, bool ix) { u32 first = v & 0xFFFFFF, count = (v >> 24) + 1; if (!batches_.empty() && batches_.back().first + batches_.back().count == first) batches_.back().count += count; else batches_.push_back({ first, count }); indexed_batches = ix; }
 static void trigger(u32 m, u32 v) {
-    if (m >= VP_UPLOAD && m < VP_UPLOAD + 0x80) { if (vp_at >= 2048) kz_fatal(nullptr, "gpu: vertex program upload past the end"); if (vp_mem[vp_at] != v) { vp_mem[vp_at] = v; vp_dirty = true; } vp_at++; return; }
+    if (m >= VP_UPLOAD && m < VP_UPLOAD + 0x80) { if (vp_at >= 2048) kz_fatal(nullptr, "gpu: vertex program upload past the end"); if (vp_mem[vp_at] != v) { vp_mem[vp_at] = v; vp_dirty = true; vp_version++; } vp_at++; return; }
     if (m >= CONST_DATA && m < CONST_DATA + 0x80) { if (const_at >= 2048) kz_fatal(nullptr, "gpu: vertex constant upload past the end"); memcpy(&consts[0][0] + const_at++, &v, 4); return; }
     float fv[4] = { std::bit_cast<float>(v) };
     if (m >= 0x1C00 && m < 0x1D00) { attribute(m >> 4 & 15, m >> 2 & 3, 1, fv, (m >> 2 & 3) == 3); return; }
@@ -654,9 +700,14 @@ void backend_method(u32 m, u32 v) {
 }
 
 void backend_methods(u32 m, const u32* w, u32 n, bool same) {
-    if (!same && m >= CONST_DATA && m + n * 4 <= CONST_DATA + 0x80) { // vertex constants, the bulk of all commands
-        if (const_at + n > 2048) kz_fatal(nullptr, "gpu: vertex constant upload past the end"); u32* d = (u32*)&consts[0][0] + const_at; for (u32 i = 0; i < n; i++) d[i] = __builtin_bswap32(w[i]); const_at += n; return;
+    if (!same && m == CONST_LOAD && n > 1 && n <= 33) { const u32 v = reg[CONST_LOAD / 4] = __builtin_bswap32(*w++); if (v >= 512) kz_fatal(nullptr, "gpu: vertex constant position %u", v); const_at = v * 4; m += 4; n--; }
+    if (!same && m >= CONST_DATA && m + n * 4 <= CONST_DATA + 0x80) { // vertex constants, the bulk of all commands, most with their position in front
+        if (const_at + n > 2048) kz_fatal(nullptr, "gpu: vertex constant upload past the end"); u32* d = (u32*)&consts[0][0] + const_at; words_swapped(d, w, n); const_at += n; return;
     }
+    if (!same && m >= VP_UPLOAD && m + n * 4 <= VP_UPLOAD + 0x80) { // vertex programs: the same one again more often than not
+        if (vp_at + n > 2048) kz_fatal(nullptr, "gpu: vertex program upload past the end"); u32 v[32]; words_swapped(v, w, n); if (memcmp(vp_mem + vp_at, v, n * 4)) { memcpy(vp_mem + vp_at, v, n * 4); vp_dirty = true; vp_version++; } vp_at += n; return;
+    }
+    if (!same && plain[m >> 2] >= n) { words_swapped(&reg[m >> 2], w, n); return; }
     for (u32 i = 0; i < n; i++, m += same ? 0 : 4) { u32 v = __builtin_bswap32(w[i]), k = m >> 2; if (kind[k] == STATE && m != VP_START) reg[k] = v; else backend_method(m, v); }
 }
 
@@ -679,7 +730,7 @@ static void save_context(Context& c) {
 static void swap_context(Context& c) {
     pass_end(); std::swap_ranges(reg, reg + 0x800, c.reg); std::swap_ranges(vp_mem, vp_mem + 2048, c.vp_mem); std::swap_ranges(&consts[0][0], &consts[0][0] + 2048, &c.consts[0][0]); std::swap_ranges(&attr_value[0][0], &attr_value[0][0] + 64, &c.attr[0][0]);
     std::swap(vp_at, c.vp_at); std::swap(const_at, c.const_at); std::swap(prim, c.prim); unexpected.swap(c.unexpected); std::swap(counting, c.counting); std::swap(drew_since_reset, c.drew); std::swap(in_begin, c.in_begin); std::swap(indexed_batches, c.indexed); std::swap(render_on, c.render_on); std::swap(predicate, c.predicate);
-    tally.swap(c.tally); batches_.swap(c.batches); inline_words.swap(c.words); inline_index.swap(c.index); immediate.swap(c.immediate); vp_dirty = true;
+    tally.swap(c.tally); batches_.swap(c.batches); inline_words.swap(c.words); inline_index.swap(c.index); immediate.swap(c.immediate); vp_dirty = true; vp_version++;
 }
 template <class F> static void each_target(F f) { // memory of the surfaces that the registers select: (first, end)
     static const u32 src[4][3] = { { DMA_COLOR_A, OFFSET_A, PITCH_A }, { DMA_COLOR_B, OFFSET_B, PITCH_B }, { DMA_COLOR_C, OFFSET_C, PITCH_C }, { DMA_COLOR_D, OFFSET_D, PITCH_D } };
@@ -735,11 +786,11 @@ void backend_tick(int why) {
 static double us_per_draw() { return timed_draws ? draw_cycles / (double)timed_draws * ((gcm_time_ns() - ns0) / 1e3) / (double)(__rdtsc() - tsc0) : 0; }
 static u64 last_flip_ns, flip_count; static u32 shot_every; static std::string shot_dir = "build/shots"; std::string kz_shot_now; /* file for the next frame */ bool kz_shot_more = false; /* with it the surfaces and a check of the textures */ // KZ_SHOT=n: every nth frame goes to KZ_SHOT_DIR
 static void set_size(u32 w, u32 h); static bool size_differs(); void backend_size(u32 w, u32 h); static void follow_options(bool first = false);
-void flip_hidden(); /* pause_screen.cpp */ void saturation_present(Present& p); // saturation.cpp
+void flip_hidden(); /* pause_screen.cpp */ bool hdr_scene(Surface* shown); /* hdr.cpp */ void saturation_present(Present& p); // saturation.cpp
 bool conv_log(); void conv_report(u64 frames); // texture.cpp
 void backend_flip(u32 offset, u32 pitch, u32 w, u32 h) {
     u32 ea = LOCAL_EA + offset; pass_end(); Image* i = nullptr; bool drawn = false; flip_count++; extern u64 stat_flips; stat_flips = flip_count;
-    if (Surface* s = surface_find(ea, pitch * (h - 1) + w * 4); s && s->samples() == 1 && !s->zfmt && s->pitch == pitch && s->bpp == 4) { surface_prepare(s, false); i = s->native; drawn = true; }
+    if (Surface* s = surface_find(ea, pitch * (h - 1) + w * 4); s && s->samples() == 1 && !s->zfmt && s->pitch == pitch && s->bpp == 4) { surface_prepare(s, false); i = s->native; drawn = true; cur->present.scene = hdr_scene(s); }
     else { TexDesc d; d.ea = ea; d.pitch = pitch; d.w = (u16)w; d.h = (u16)h; d.fmt = 0x85; d.linear = 1; i = texture_get(d); }
     if (!kz_shot_now.empty()) { image_to_bmp(i, kz_shot_now.c_str()); if (kz_shot_more) { const std::string b = kz_shot_now.substr(0, kz_shot_now.rfind('.')); surfaces_to_files(b); textures_check(b + "_textures.bin"); } kz_shot_now.clear(); }
     if (shot_live) image_to_bmp(i, (shot_dir + "/live_" + std::to_string(shot_live.exchange(0)) + ".bmp").c_str());

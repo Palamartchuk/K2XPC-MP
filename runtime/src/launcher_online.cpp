@@ -54,7 +54,7 @@ bool same_name(const std::string& a, const std::string& b) { return !_stricmp(a.
 void second_player_setup() {
     const fs::path from = root / "userdata", to = launcher_user_folder(); std::error_code ec; fs::create_directories(to, ec);
     auto once = [&](const char* name) { std::error_code e; if (!fs::exists(to / name, e)) fs::copy_file(from / name, to / name, e); };
-    once("controls.txt");
+    once("controls.txt"); once("controller.txt");
     if (!fs::exists(to / "port_settings.txt", ec)) {
         std::ifstream in(from / "port_settings.txt"); std::ofstream out(to / "port_settings.txt"); out << "display 0\n"; for (std::string l; std::getline(in, l);) if (l.rfind("display ", 0)) out << l << "\n";
     }

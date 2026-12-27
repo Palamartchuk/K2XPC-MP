@@ -71,13 +71,20 @@ void programs_load(const char* path) {
     kz_log("gpu: %u known fragment programs, %zu after removing patched constants", kept, fprogs.size());
 }
 const char* where_now();
-static FProg* program_at(u32 ea, u32 control) {
+// What is known of an address that programs are drawn from: the one there (program_at), and a copy of what it held when it was last used (fprog_get). Entries are never taken away, so a small table of
+// pointers in front of the map finds most of them at once.
+struct Place { FProg* p = nullptr; u32 tick = 0, gen = 0; struct { FProg* p = nullptr; u32 block = 0, tick = ~0u; std::vector<u8> consts; } kept; };
+static Place& place_at(u32 ea, bool wide) {
+    static std::unordered_map<u64, Place> all; struct Front { u64 key = ~0ull; Place* p = nullptr; }; static Front front[8192]; const u64 key = (u64)wide << 32 | ea; Front& f = front[(ea >> 7 ^ ea >> 20 ^ (u32)wide << 12) & 8191];
+    if (f.key != key) { f.p = &all[key]; f.key = key; } return *f.p;
+}
+static FProg* program_at(Place& l, u32 ea, u32 control) {
     // Between two looks at the same address the microcode is the same as long as the engine has sent no new commands (guest_tick) and the queue itself has written nothing there.
-    struct Last { FProg* p = nullptr; u32 tick = 0, gen = 0; }; static std::unordered_map<u64, Last> seen; bool wide = control & 0x40; Last& l = seen[(u64)wide << 32 | ea]; const u8* code = g_mem + ea; const bool now = l.p && l.tick == guest_tick && !rsx_capturing();
-    const u32 gen = watch_gen(ea) + (l.p ? watch_gen(ea + l.p->info.size - 1) : 0); if (now && l.gen == gen) return l.p; l.tick = guest_tick; struct Keep { Last& l; u32 ea; ~Keep() { l.gen = watch_gen(ea) + (l.p ? watch_gen(ea + l.p->info.size - 1) : 0); } } keep{ l, ea };
+    const bool wide = control & 0x40; const u8* code = g_mem + ea; const bool now = l.p && l.tick == guest_tick && !rsx_capturing();
+    const u32 gen = watch_gen(ea) + (l.p ? watch_gen(ea + l.p->info.size - 1) : 0); if (now && l.gen == gen) return l.p; l.tick = guest_tick; struct Keep { Place& l; u32 ea; ~Keep() { l.gen = watch_gen(ea) + (l.p ? watch_gen(ea + l.p->info.size - 1) : 0); } } keep{ l, ea };
     FProg*& s = l.p; if (s) { if (rsx_capturing()) rsx_capture_memory(ea, s->info.size); if (same_program(*s, code)) return s; }
     // The engine writes patched copies of its programs to new addresses all the time. Candidates are found by the first instruction, which holds no constant.
-    static std::unordered_map<u64, std::vector<FProg*>> starts; u64 first; memcpy(&first, code, 8); u64 second; memcpy(&second, code + 8, 8); auto& cand = starts[(first ^ second * 0x9E3779B97F4A7C15ull) + wide];
+    static std::unordered_map<u64, std::vector<FProg*>> starts; u64 first; memcpy(&first, code, 8); u64 second; memcpy(&second, code + 8, 8); const u64 start = (first ^ second * 0x9E3779B97F4A7C15ull) + wide; struct Front { u64 start = 0; std::vector<FProg*>* v = nullptr; }; static Front front[1024]; Front& fr = front[start * 0x9E3779B97F4A7C15ull >> 54]; if (!fr.v || fr.start != start) { fr.v = &starts[start]; fr.start = start; } auto& cand = *fr.v;
     for (size_t i = 0; i < cand.size(); i++) if (same_program(*cand[i], code)) { s = cand[i]; if (i) std::swap(cand[i], cand[i - 1]); if (rsx_capturing()) rsx_capture_memory(ea, s->info.size); return s; }
     FpInfo info; try { info = fp_scan(code, 1024 * 16, control); } catch (Unhandled&) { if (all_known) return nullptr; throw; } if (rsx_capturing()) rsx_capture_memory(ea, info.size);
     static std::vector<u8> z; u64 h = structure_hash(code, info, wide, z); FProg* spare = nullptr;
@@ -99,8 +106,7 @@ static FProg* program_at(u32 ea, u32 control) {
 // last used, and a draw that finds no program there gets it.
 u32 program_blocks; u64 stat_programs_kept, stat_programs_lost;          // counts those labels; how often a kept copy was needed, and how often there was none
 FProg* fprog_get(u32 ea, u32 control, const u8** code) {
-    struct Kept { FProg* p = nullptr; u32 block = 0, tick = ~0u; std::vector<u8> consts; }; static std::unordered_map<u64, Kept> kept; static std::vector<u8> image;
-    FProg* p = program_at(ea, control); if (code) *code = g_mem + ea; Kept& k = kept[(u64)(control & 0x40 ? 1 : 0) << 32 | ea];
+    static std::vector<u8> image; Place& at = place_at(ea, control & 0x40); FProg* p = program_at(at, ea, control); if (code) *code = g_mem + ea; auto& k = at.kept;
     static const bool test = getenv("KZ_TEST_KEPT") != nullptr; if (test && p && k.p == p && k.tick == guest_tick) p = nullptr; // tests: as if the memory were lost after the first draw
     if (p) {
         if (k.p != p || k.tick != guest_tick) { k.p = p; k.tick = guest_tick; k.consts.resize(p->buffered.size() * 16); u8* o = k.consts.data(); for (u16 q : p->buffered) { memcpy(o, g_mem + ea + q * 16, 16); o += 16; } }
@@ -205,10 +211,12 @@ static u32 checksum(const u8* p, size_t n) { u32 h = 0x811C9DC5; for (size_t i =
 // The list on disk knows the engine's two samples only, whatever MSAA the player uses: the rest follows from that (sampled).
 static PipeKey plain(PipeKey k) {
     if (k.samples & SAMPLES_RAISED) { k.sample_mask = (u16)((k.sample_mask & raised_mask(1, k.samples & SAMPLES_COUNT) ? 1 : 0) | (k.sample_mask & raised_mask(2, k.samples & SAMPLES_COUNT) ? 2 : 0)); k.samples = 2; } k.samples &= SAMPLES_COUNT;
-    for (u8& t : k.tex) if ((t & 7) == TK_QUINCUNX) t &= ~(TK_BOX | TK_SAMPLES); return k; }
+    // A texture whose two samples are averaged as they are read (surface_textures) is new since 1.1.1: the list keeps the form with the resolved one, from which this one follows at each start (more, below). Versions
+    // before that crash in the driver on a list that has it, and players do go back to an older version.
+    for (u8& t : k.tex) if ((t & 7) == TK_QUINCUNX) t &= ~(TK_BOX | TK_SAMPLES); else if ((t & (7 | TK_BOX | TK_MS)) == (TK_2D | TK_BOX | TK_MS)) t &= ~(TK_BOX | TK_MS); return k; }
 static PipeKey raised(PipeKey k, u32 n, u32 resolve) { // the same draw with other MSAA
     if (n != 2 && k.samples == 2) { k.samples = (u8)(n | SAMPLES_RAISED); k.sample_mask = raised_mask(k.sample_mask, n); }
-    for (u8& t : k.tex) { if (n == 1) t &= ~(TK_MS | TK_MSD); /* such images are read as texels */ if (n > 2 && t & (TK_MS | TK_MSD)) k.samples |= SAMPLES_MORE; if ((t & 7) == TK_QUINCUNX && resolve) t |= resolve == 1 ? TK_BOX : TK_BOX | TK_SAMPLES; } return k; }
+    for (u8& t : k.tex) { if (n != 2 && (t & (7 | TK_BOX | TK_MS)) == (TK_2D | TK_BOX | TK_MS)) t &= ~(TK_BOX | TK_MS); if (n == 1) t &= ~(TK_MS | TK_MSD); /* such images are read as texels */ if (n > 2 && t & (TK_MS | TK_MSD)) k.samples |= SAMPLES_MORE; if ((t & 7) == TK_QUINCUNX && resolve) t |= resolve == 1 ? TK_BOX : TK_BOX | TK_SAMPLES; } return k; }
 // The list is the same for every card: the engine's depth is written as D24S8. Cards without that format (AMD) draw with D32S8, and a pipeline made for the other one is of no use to them:
 // the shipped list, made on an NVIDIA card, had them compile nearly all pipelines again while the game was played (RX 6700 XT: 747 in seven minutes, 20 to 40 ms each).
 static PipeKey for_list(PipeKey k) { k = plain(k); if (k.depth == VK_FORMAT_D32_SFLOAT_S8_UINT) k.depth = VK_FORMAT_D24_UNORM_S8_UINT; if (k.depth == VK_FORMAT_D32_SFLOAT) k.depth = VK_FORMAT_D16_UNORM; return k; }
@@ -229,8 +237,9 @@ static bool one_sample; static std::unordered_map<PipeKey, bool, KeyHash, KeyEq>
 static bool prepare(const PipeKey& k) { if (pipes.count(k)) return false; if (one_sample && k.samples == 2) { parked[k] = true; return false; } enqueue(k, false); return true; }
 Pipeline* pipeline_get(const PipeKey& k) {
     static PipeKey last; static Pipeline* lp; if (lp && !memcmp(&last, &k, sizeof k)) return lp;
-    auto it = pipes.find(k); last = k; if (it != pipes.end()) return lp = it->second;
-    lp = enqueue(k, true); if (const PipeKey p = for_list(k); !on_disk.count(p)) key_write(p); return lp;
+    struct Front { u64 h = 0; Pipeline* p = nullptr; }; static Front front[4096]; const u64 h = hash_bytes(&k, sizeof k); Front& f = front[h >> 52]; last = k; if (f.p && f.h == h) return lp = f.p; // pipelines are never taken out of the map
+    auto it = pipes.find(k); f.h = h; if (it != pipes.end()) return lp = f.p = it->second;
+    lp = f.p = enqueue(k, true); if (const PipeKey p = for_list(k); !on_disk.count(p)) key_write(p); return lp;
 }
 VkPipeline pipeline_wait(Pipeline* p) { // called by the recorder: the draw cannot be skipped
     Job* j; { std::lock_guard g(job_mutex); j = jobs[p]; } LARGE_INTEGER f, s, e; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&s); int z = 0;
@@ -268,7 +277,7 @@ void pipeline_init(const std::string& d, u32 threads) {
     }
     // Lists made before the lights read the multisampled surfaces themselves (TK_MS): the same programs in that form. The engine keeps the depth on unit 9 and the rest of the
     // G-buffer on 10 to 12; passes over the whole picture have the depth on 0 or 1.
-    std::vector<PipeKey> more; for (const PipeKey& k : keys) { PipeKey m = k; for (int n = 0; n < 16; n++) if (m.tex[n] & TK_SAMPLES && !(m.tex[n] & (TK_MS | TK_MSD))) m.tex[n] |= n == 9 || n < 2 ? TK_MSD : n >= 10 && n <= 12 ? TK_MS : 0; if (memcmp(&m, &k, sizeof m)) { if (const PipeKey c = for_card(m); prepare(c)) count++; if (!on_disk.count(m)) { on_disk[m] = true; more.push_back(m); } } }
+    std::vector<PipeKey> more; for (const PipeKey& k : keys) { PipeKey m = k; if (fprogs[k.fprog].hash == 0xFED13F696298E5ADull && m.tex[0] == TK_UNNORM) m.tex[0] |= TK_SAMPLES | TK_MS; /* the colour grading: grading_source in state.cpp */ if (fprogs[k.fprog].hash == 0x1B837799E310AFCAull && m.tex[10] == TK_UNNORM) m.tex[10] |= TK_BOX | TK_MS; /* and the small picture of the normals */ for (int n = 0; n < 16; n++) if (m.tex[n] & TK_SAMPLES && !(m.tex[n] & (TK_MS | TK_MSD))) m.tex[n] |= n == 9 || n < 2 ? TK_MSD : n >= 10 && n <= 12 ? TK_MS : 0; if (memcmp(&m, &k, sizeof m)) { if (const PipeKey c = for_card(m); prepare(c)) count++; if (const PipeKey l = for_list(m); !on_disk.count(l)) { on_disk[l] = true; more.push_back(l); } } }
     if (count) kz_log("gpu: preparing %u pipelines from earlier runs%s", count, vk.depth24 == VK_FORMAT_D24_UNORM_S8_UINT ? "" : ", with 32-bit depth"); if (bad) kz_log("gpu: %u damaged entries in %s are left out", bad, path.c_str());
     if (!key_file) { kz_log("gpu: %s is in use by another game, this one only reads it", path.c_str()); return; }
     if (!known || bad || old) { _chsize_s(_fileno(key_file), 0); rewind(key_file); v = KEY_VERSION; fwrite(&v, 4, 1, key_file); for (auto& k : keys) key_write(k); fflush(key_file); } else fseek(key_file, 0, SEEK_END);
@@ -305,7 +314,8 @@ void framebuffers_drop(Image* i) {
 
 // ---- samplers and texture sets
 VkSampler sampler_get(const SamplerKey& k) {
-    static std::map<SamplerKey, VkSampler> all; VkSampler& s = all[k]; if (s) return s;
+    static std::map<SamplerKey, VkSampler> all; static_assert(sizeof(SamplerKey) == 16); u64 w2[2]; memcpy(w2, &k, 16); struct Front { u64 w[2]; VkSampler s = VK_NULL_HANDLE; }; static Front front[256]; Front& fr = front[(w2[0] * 0x9E3779B97F4A7C15ull ^ w2[1] * 0xE7037ED1A0B428DBull) >> 56];
+    if (fr.s && fr.w[0] == w2[0] && fr.w[1] == w2[1]) return fr.s; VkSampler& s = all[k]; struct Keep { Front& f; const u64* w; VkSampler& s; ~Keep() { f.w[0] = w[0]; f.w[1] = w[1]; f.s = s; } } keep{ fr, w2, s }; if (s) return s;
     static const VkSamplerAddressMode w[] = { VK_SAMPLER_ADDRESS_MODE_REPEAT, VK_SAMPLER_ADDRESS_MODE_REPEAT, VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER }; // RSX numbers 1..4
     static const VkBorderColor b[] = { VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK, VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK, VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE };
     VkSamplerCreateInfo ci{ VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO }; ci.magFilter = k.mag ? VK_FILTER_LINEAR : VK_FILTER_NEAREST; ci.minFilter = k.min ? VK_FILTER_LINEAR : VK_FILTER_NEAREST; ci.mipmapMode = k.mip == 2 ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
@@ -320,9 +330,10 @@ VkDescriptorSet texture_set(const TexBind* t, u32 mask) {
     static constexpr u32 PER_POOL = 4096; struct Entry { VkDescriptorSet set; u64 used; };
     static std::unordered_map<u64, Entry> sets; static std::vector<VkDescriptorSet> spare;
     u64 raw[49]; u32 n = 0; raw[n++] = mask; for (u32 m = mask; m; m &= m - 1) { u32 i = __builtin_ctz(m); raw[n++] = t[i].uid | (u64)t[i].layout << 32; raw[n++] = (u64)t[i].view; raw[n++] = (u64)t[i].sampler; }
-    u64 k = hash_bytes(raw, n * 8); auto it = sets.find(k); if (it != sets.end()) { it->second.used = cur->id; return it->second.set; }
+    u64 k = hash_bytes(raw, n * 8); struct Front { u64 k = 0; Entry* e = nullptr; }; static Front front[4096]; Front& fr = front[k >> 52]; if (fr.e && fr.k == k) { fr.e->used = cur->id; return fr.e->set; }
+    auto it = sets.find(k); fr.k = k; if (it != sets.end()) { fr.e = &it->second; it->second.used = cur->id; return it->second.set; } fr.e = nullptr;
     if (spare.empty()) { // recycle sets that have not been used for a while before growing
-        if (sets.size() >= PER_POOL) for (auto i = sets.begin(); i != sets.end();) if (i->second.used + 200 < cur->id && i->second.used <= batch_finished()) { spare.push_back(i->second.set); i = sets.erase(i); } else ++i;
+        if (sets.size() >= PER_POOL) for (auto& f : front) f = {}; if (sets.size() >= PER_POOL) for (auto i = sets.begin(); i != sets.end();) if (i->second.used + 200 < cur->id && i->second.used <= batch_finished()) { spare.push_back(i->second.set); i = sets.erase(i); } else ++i;
         if (spare.empty()) {
             VkDescriptorPoolSize ps{ VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, PER_POOL * 16 }; VkDescriptorPoolCreateInfo ci{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO }; ci.maxSets = PER_POOL; ci.poolSizeCount = 1; ci.pPoolSizes = &ps; VkDescriptorPool p; VKC(vkCreateDescriptorPool(vk.dev, &ci, nullptr, &p));
             std::vector<VkDescriptorSetLayout> l(PER_POOL, set_tex); spare.resize(PER_POOL); VkDescriptorSetAllocateInfo ai{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO }; ai.descriptorPool = p; ai.descriptorSetCount = PER_POOL; ai.pSetLayouts = l.data(); VKC(vkAllocateDescriptorSets(vk.dev, &ai, spare.data()));
@@ -335,7 +346,7 @@ VkDescriptorSet texture_set(const TexBind* t, u32 mask) {
     VkDescriptorSet s = spare.back(); spare.pop_back(); VkDescriptorImageInfo ii[16]; u32 c = 0;
     // Every binding is written, the unused ones with a view this set needs anyway: a recycled set must not keep views that were destroyed since.
     for (u32 any = __builtin_ctz(mask); c < 16; c++) { const TexBind& b = t[mask >> c & 1 ? c : any]; ii[c] = { b.sampler, b.view, b.layout }; }
-    vkUpdateDescriptorSetWithTemplate(vk.dev, s, all16, ii); sets[k] = { s, cur->id }; return s;
+    vkUpdateDescriptorSetWithTemplate(vk.dev, s, all16, ii); Entry& e = sets[k]; e = { s, cur->id }; fr.k = k; fr.e = &e; return s;
 }
 
 // ---- helper pipelines
@@ -343,7 +354,7 @@ VkDescriptorSet texture_set(const TexBind* t, u32 mask) {
 VkPipeline util_pipeline(Util u, const TargetKey& t, u32 masks, bool depth_write, u32 stencil_write) {
     struct K { TargetKey t; u32 u, masks, z, s; bool operator<(const K& o) const { return memcmp(this, &o, sizeof *this) < 0; } }; static std::map<K, VkPipeline> all;
     K k; memset(&k, 0, sizeof k); k.t = t; k.u = u; k.masks = masks; k.z = depth_write; k.s = stencil_write; VkPipeline& p = all[k]; if (p) return p;
-    static const std::pair<const u32*, size_t> src[U_COUNT] = { { ms_to_texel_frag, std::size(ms_to_texel_frag) }, { depth_to_texel_frag, std::size(depth_to_texel_frag) }, { ms_depth_to_texel_frag, std::size(ms_depth_to_texel_frag) }, { depth16_to_texel_frag, std::size(depth16_to_texel_frag) }, { ms_depth16_to_texel_frag, std::size(ms_depth16_to_texel_frag) }, { texel_to_ms_frag, std::size(texel_to_ms_frag) }, { texel_to_depth_frag, std::size(texel_to_depth_frag) }, { texel_to_stencil_frag, std::size(texel_to_stencil_frag) }, { texel_resize_frag, std::size(texel_resize_frag) }, { solid_frag, std::size(solid_frag) }, { solid4_frag, std::size(solid4_frag) }, { overlay_frag, std::size(overlay_frag) }, { one_to_texel_frag, std::size(one_to_texel_frag) }, { solid_frag, std::size(solid_frag) }, { plane_depth_frag, std::size(plane_depth_frag) }, { saturation_frag, std::size(saturation_frag) } };
+    static const std::pair<const u32*, size_t> src[U_COUNT] = { { ms_to_texel_frag, std::size(ms_to_texel_frag) }, { depth_to_texel_frag, std::size(depth_to_texel_frag) }, { ms_depth_to_texel_frag, std::size(ms_depth_to_texel_frag) }, { depth16_to_texel_frag, std::size(depth16_to_texel_frag) }, { ms_depth16_to_texel_frag, std::size(ms_depth16_to_texel_frag) }, { texel_to_ms_frag, std::size(texel_to_ms_frag) }, { texel_to_depth_frag, std::size(texel_to_depth_frag) }, { texel_to_stencil_frag, std::size(texel_to_stencil_frag) }, { texel_resize_frag, std::size(texel_resize_frag) }, { solid_frag, std::size(solid_frag) }, { solid4_frag, std::size(solid4_frag) }, { overlay_frag, std::size(overlay_frag) }, { one_to_texel_frag, std::size(one_to_texel_frag) }, { solid_frag, std::size(solid_frag) }, { plane_depth_frag, std::size(plane_depth_frag) }, { saturation_frag, std::size(saturation_frag) }, { hdr_frag, std::size(hdr_frag) } };
     static VkShaderModule vs = module_of(full_vert, std::size(full_vert)), slope = module_of(plane_vert, std::size(plane_vert)), fs[U_COUNT]; if (!fs[u]) fs[u] = module_of(src[u].first, src[u].second);
     Stages s; s.ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST; bool per_sample = t.samples > 1 && u >= U_TEXEL_TO_MS && u <= U_TEXEL_TO_STENCIL;
     if (per_sample && !vk.feat.sampleRateShading) kz_fatal(nullptr, "gpu: %s lacks sample rate shading, needed to load a multisampled surface", vk.props.deviceName);

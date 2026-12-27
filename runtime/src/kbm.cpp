@@ -5,6 +5,8 @@
 #include "hands.h"
 #include "hle.h"
 #include "pad.h"
+#include "pad_map.h"
+#include "stick_curve.h"
 #include "port_settings.h"
 #include "trophy.h"
 #include "trophy_rows.h"
@@ -82,7 +84,8 @@ static std::atomic<float> mouse_speed{ 10 }, aim_speed{ 100 }, vehicle_speed{ 10
 static u64 now_ms() { return GetTickCount64(); }
 static std::atomic<float> stick_zoom{ 1 }; // what the sights slow the controller's turning by
 struct Way { double x = 0, y = 0; }; static struct Stick { std::mutex lock; Way way, speed, want, full; s64 upto = 0, seen = 0; } stick; static constexpr double STICK_RISE = 2.3; // of the top speed, per second (stick_main)
-static double stick_goes(double& v, double want, double dt) { // over dt; the speed rises at a limited rate and falls at once
+static double stick_goes(double& v, double want, double dt) { // over dt; the speed rises at a limited rate and falls at once; with LINEAR and DYNAMIC it is there at once
+    if (pad_curve()) { v = want; return want * dt; }
     if (want * v < 0) v = 0; const double left = std::fabs(want) - std::fabs(v); if (left <= 0) { v = want; return v * dt; }
     const double up = std::min(left / STICK_RISE, dt), was = v, s = want > 0 ? 1 : -1; v = up < dt ? want : v + s * STICK_RISE * up; return was * up + s * STICK_RISE * up * up / 2 + want * (dt - up);
 }
@@ -94,7 +97,7 @@ static void stick_until(s64 now) { // the lock is held. No further than 50 ms af
 bool pad_mine(); /* two_copies.cpp */ static bool gyro_steers(bool& ride); static std::atomic<u64> gyro_time; static bool gyro_turns() { return now_ms() - gyro_time < 500; } // it turned a vehicle or its gun just now
 static void gyro_until(s64 ticks) { // the stick's lock is held
     static const double hz = [] { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return (double)f.QuadPart; }(); static double had_r, had_u; static s64 had_at; static bool was; static u64 said;
-    bool ride = false; const bool on = gyro_steers(ride) && pad_mine(); if (!on && !was) return; double r, u; if (!gyro_way(ticks / hz, r, u)) return; const double dr = r - had_r, du = u - had_u; const bool on_from = was && ticks - had_at < hz * .25; had_r = r; had_u = u; had_at = ticks; was = on; if (!on || !on_from) return; // what was turned before it steers does not count
+    gyro_world = gfx_now(GFX_GYRO_TYPE) != 0; bool ride = false; const bool on = gyro_steers(ride) && pad_mine(); if (!on && !was) return; double r, u; if (!gyro_way(ticks / hz, r, u)) return; const double dr = r - had_r, du = u - had_u; const bool on_from = was && ticks - had_at < hz * .25; had_r = r; had_u = u; had_at = ticks; was = on; if (!on || !on_from) return; // what was turned before it steers does not count
     const double k = gfx_now(GFX_GYRO_SENS) / 100. * (ride ? 1 / (.005 * vehicle_speed) : stick_zoom / (.005 * mouse_speed * aim_now)); if (ride) gyro_time = now_ms(); stick.way.x += dr * k; stick.way.y += (invert_y ? 1 : -1) * du * k; // INVERT belongs to the mouse and is undone by what the counts become
     if (static const bool log = getenv("KZ_GYRO_LOG") != nullptr; log && now_ms() - said > 100) { said = now_ms(); kz_log("gyro: right %.2f up %.2f, sights factor %.3f%s", r, u, stick_zoom.load(), ride ? ", vehicle" : ""); }
 }
@@ -103,6 +106,7 @@ static std::atomic<double> shot_x, shot_y;                             // where 
 static std::atomic<int> waiting{ -1 }, swallow{ 0 }; static void key_chosen(int k); // an options row waits for a key; the one it gets does nothing else
 static void key_event(int k, bool down) {
     if (static const bool log = getenv("KZ_RAW_TEST") != nullptr; log) kz_log("raw: key %03X %s", k, down ? "down" : "up");
+    if (pad_waiting() && down && k > 0 && k < KEY_COUNT && !held[k]) { pad_wait_cancel(); if (k < KEY_WHEEL_UP) swallow = k; return; } // a row of CONTROLLER waits for a button: a key means no
     if (k > 0 && k < KEY_COUNT && swallow == k) { if (!down) swallow = 0; return; } if (waiting >= 0 && down && k > 0 && k < KEY_COUNT && !held[k]) { if (k < KEY_WHEEL_UP) swallow = k; key_chosen(k); return; }
     if (k <= 0 || k >= KEY_COUNT) return; if (down) { if (!held[k].exchange(true) || k >= KEY_WHEEL_UP) { if (k == bound[A_FIRE]) { const Way w = hand(); shot_x = w.x; shot_y = w.y; } presses[k]++; } kbm_time = now_ms(); } else held[k] = false; if (k >= KEY_WHEEL_UP) held[k] = false;
 }
@@ -118,7 +122,7 @@ static bool mem_ok(u32 a) { return a >= 0x10000 && a < 0xE0000000 && !(a & 3); }
 static float ldf(u32 a) { u32 v = ld32(P(a)); float f; memcpy(&f, &v, 4); return f; }
 static void stf(u32 a, float f) { u32 v; memcpy(&v, &f, 4); st32(P(a), v); }
 static bool game_listens() { u32 top = ld32(P(MODES + 0x234)) - 4 + ld32(P(MODES + 0x230)) * 4; return mem_ok(top) && ld32(P(top)) == ld32(P(GAME)); } // the engine's own test: is the game, and not a menu, on top
-struct Joy { bool was_on = false, crouch_key = false; int want = -1, tries = 0; u64 again = 0; u64 push = 0; u32 at = 0; u64 used = 0; u32 st[A_COUNT]{}, fn[FN]{}, seen[KEY_COUNT]{}; s64 round = 0, side = 0; u64 wheel_since = 0; int wheel = 0; double mx = 0, my = 0, dx = 0, dy = 0, spin = 0; };
+struct Joy { bool was_on = false, crouch_key = false; int want = -1, tries = 0; u64 again = 0; u64 push = 0; u32 at = 0; u64 used = 0; u32 st[A_COUNT]{}, fn[FN]{}, seen[KEY_COUNT]{}; s64 round = 0, side = 0; u64 wheel_since = 0; int wheel = 0; bool pad_low = false; u32 pad_crouch = 0; /* CUSTOM CONTROLS, CROUCH: TOGGLE */ double mx = 0, my = 0, dx = 0, dy = 0, spin = 0; };
 static u32 wheel_seen[2]; static Joy joys[4]; static std::atomic<u64> last_tick;
 static Joy* joy(u32 at) { for (auto& j : joys) if (j.at == at) return &j; return nullptr; }
 static u32 step(u32 was, bool down) { // as in sub_80578
@@ -135,10 +139,30 @@ static bool cut_scene() { const u64 t = GetTickCount64(); return t - skip_asked_
 static bool soldier_down() { return GetTickCount64() - down_ms < 700; } // longer than the 300 ms above, so that neither getting up nor leaving the body looks like a cut scene for a moment
 bool kbm_cut_scene() { return cut_scene() && !soldier_down(); }
 
+// ---- CUSTOM CONTROLS (pad_map.h). The joystick object: +0 a state word for each of the 16 buttons, +40 how hard each is pressed, +64 the four axes, left x y, right x y. The profile: +60 zoom while held, +5A +5B look inverted up, sideways, +64 the button of each
+// function, +140 the axes for walking and looking, +160 +164 the sensitivity sideways and up. The game's own layouts change these; here they are only read.
+static u32 pad_profile() { const u32 pr = ld32(P(MODES + 0x240)); return mem_ok(pr) ? pr : 0; }
+static bool profile_swap(u32 pr) { return pr && ld32(P(pr + 0x148)) == 0; } // looking with the left stick
+static bool look_left() { const u32 pr = pad_profile(); return pad_custom() ? pad_swap() : profile_swap(pr); }
+bool pad_game_layout(PadLayout& l) {
+    const u32 pr = pad_profile(); if (!pr) return false; for (int f = 0; f < FN; f++) { const s32 b = (s32)ld32(P(pr + 0x64 + f * 4)); if (b < -1 || b >= 16) { kz_log("controller: the profile has %d for function %d", b, f); return false; } l.button[f] = (signed char)b; }
+    auto per_cent = [](float p) { return (int)std::lround((p > .5f ? p : .25f + p * .5f) * 200); }; const float x = ldf(pr + 0x160), y = ldf(pr + 0x164); if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return false;
+    l.swap = profile_swap(pr); l.invert_y = P(pr + 0x5A)[0] != 0; l.invert_x = P(pr + 0x5B)[0] != 0; l.aim_toggle = P(pr + 0x60)[0] == 0; l.sprint_toggle = true; l.crouch_toggle = false; // the engine's stick button starts and ends sprinting; crouching is held
+    l.look = l.aim = per_cent(x); l.vertical = std::clamp((int)std::lround(100. * per_cent(y) / per_cent(x)), 25, 200); l.vehicle = 100; return true;
+}
+static u32 pad_state(u32 at, u32 f) { if (f == 10 || f == 11) if (pad_crouch_toggle()) if (Joy* j = joy(at)) return j->pad_crouch; const int b = pad_button((int)f); return b < 0 ? 0 : ld32(P(at + b * 4)); }
+static bool pad_pressed(u32 at, u32 f) { return pad_custom() && !kbm_active() && pad_state(at, f) == 3; }
+static void pad_tick(Joy* j, u32 at, bool listens) { // after the engine has read the controller
+    if (!pad_custom()) { j->pad_low = false; j->pad_crouch = 0; return; }
+    if (listens && pad_swap() != profile_swap(pad_profile())) for (u32 a : { at + 0x64, at + 0x68 }) { const u32 v = ld32(P(a)); st32(P(a), ld32(P(a + 8))); st32(P(a + 8), v); } // the engine's functions for walking and looking read them by the profile's axes
+    if (!pad_crouch_toggle() || kbm_active()) j->pad_low = false; else if (listens) { const int b = pad_button(10); if (b >= 0 && ld32(P(at + b * 4)) == 3) j->pad_low = !j->pad_low; if (pad_state(at, 4) == 3 || pad_state(at, 5) == 3) j->pad_low = false; } // sprinting or jumping stands up
+    j->pad_crouch = step(j->pad_crouch & 3, j->pad_low && listens);
+}
+
 HOOK(000819E8) { // (joystick, port)
     const u32 at = (u32)ctx.r[3]; orig_000819E8(ctx, base);
     Joy* j = joy(at); if (!j) { j = &joys[0]; for (auto& k : joys) if (k.used < j->used) j = &k; *j = {}; j->at = at; for (int k = 0; k < KEY_COUNT; k++) j->seen[k] = presses[k]; const Way w = hand(); j->mx = w.x; j->my = w.y; }
-    const bool on = game_listens(); j->used = now_ms(); if (on) { last_tick = j->used; cheats_play(); }
+    const bool on = game_listens(); j->used = now_ms(); pad_tick(j, at, on); if (on) { last_tick = j->used; cheats_play(); }
     auto [x, y] = hand(); if (int k = bound[A_FIRE]; k && on && presses[k] != j->seen[k]) { x = shot_x; y = shot_y; } // a shot goes where the player aimed when pressing; the rest of the way counts for the next tick
     j->dx = on ? x - j->mx : 0; j->dy = on ? y - j->my : 0; j->mx = x; j->my = y; { const s64 c = circled, l = sided; j->spin = on ? (c - j->round) / 1000. + (l - j->side) * .0004 * mouse_speed : 0; j->round = c; j->side = l; } // radians
     bool down[A_COUNT]{};
@@ -163,12 +187,22 @@ HOOK(000819E8) { // (joystick, port)
     for (int f = 0; f < FN; f++) { bool d = (fn_act[f] == A_WHEEL ? bar : fn_act[f] >= 0 && down[fn_act[f]]) || (j->push >> f & 1 && !(j->fn[f] & 1)); j->fn[f] = step(j->fn[f], d); }
     j->push = 0;
 }
-#define ASK(a, test) HOOK(a) { const u32 at = (u32)ctx.r[3], f = (u32)ctx.r[4]; if (f == 12) skip_asked_ms = GetTickCount64(); else if (f == 0) fire_asked_ms = GetTickCount64(); orig_##a(ctx, base); if (Joy* j = f < FN ? joy(at) : nullptr) { const u32 s = j->fn[f]; test; } }
-ASK(00082248, if (s & 1) ctx.r[3] = 1)
-ASK(00082290, if (s == 3) ctx.r[3] = 1)
-ASK(000822F0, if (s == 2) ctx.r[3] = 1)
-ASK(00082350, if (s & 1) ctx.r[3] = 255)
-ASK(00082418, j->fn[f] = (s | 4) & ~3u)
+// With CUSTOM CONTROLS on, `mine` answers for the controller from the player's own table, with the engine's words for the buttons, so that everything else about them stays the engine's.
+#ifndef K2XPC_GUI // tests, KZ_PAD_CHECK=1: with the game's own layout copied, both tables have to say the same every time; the actions that are pressed go to the log
+static void ask_check(PPUContext& ctx, u8* base, u32 which, PPUFunc* engine, u32 f, u32 at) {
+    static const bool on = getenv("KZ_PAD_CHECK") != nullptr; if (!on) return; if (static u64 ever; f >= 20 && f < 46 && !(ever >> f & 1)) { ever |= 1ull << f; kz_log("asked: first about function %u", f); } static u64 asked, wrong, next; static u8 was[FN]; const u32 ours = (u32)ctx.r[3]; static const u32 sets_ignored = 0x82418; PadLayout g; static u64 looked; static bool same; if (now_ms() - looked > 200) { looked = now_ms(); same = pad_game_layout(g) && !pad_crouch_toggle(); for (int i = 0; i < FN && same; i++) same = g.button[i] == pad_button(i); }
+    if (which != sets_ignored) { const bool d = ours != 0; if (d && !was[f]) kz_log("asked: function %u is down", f); was[f] = d; if (same) { PPUContext c = ctx; c.r[3] = at; c.r[4] = f; engine(c, base); asked++; if ((u32)c.r[3] != ours && wrong++ < 20) kz_log("asked: %X function %u: the engine says %X, we %X", which, f, (u32)c.r[3], ours); } }
+    if (now_ms() > next) { next = now_ms() + 5000; kz_log("asked: %llu times, %llu wrong%s", asked, wrong, same ? "" : ", another layout"); }
+}
+#else
+#define ask_check(...) (void)0
+#endif
+#define ASK(a, test, mine) HOOK(a) { const u32 at = (u32)ctx.r[3], f = (u32)ctx.r[4]; if (f == 12) skip_asked_ms = GetTickCount64(); else if (f == 0) fire_asked_ms = GetTickCount64(); if (f < FN && pad_custom()) { [[maybe_unused]] const u32 p = pad_state(at, f); mine; ask_check(ctx, base, 0x##a, orig_##a, f, at); } else orig_##a(ctx, base); if (Joy* j = f < FN ? joy(at) : nullptr) { const u32 s = j->fn[f]; test; } }
+ASK(00082248, if (s & 1) ctx.r[3] = 1, ctx.r[3] = p & 1)
+ASK(00082290, if (s == 3) ctx.r[3] = 1, ctx.r[3] = p == 3)
+ASK(000822F0, if (s == 2) ctx.r[3] = 1, ctx.r[3] = p == 2)
+ASK(00082350, if (s & 1) ctx.r[3] = 255, const int b = pad_button((int)f); ctx.r[3] = b < 0 ? 0 : P(at + 0x40 + b)[0])
+ASK(00082418, j->fn[f] = (s | 4) & ~3u, if (const int b = pad_button((int)f); b >= 0) st32(P(at + b * 4), (ld32(P(at + b * 4)) | 4) & ~3u))
 
 HOOK(00081D00) { // movement: (joystick, float* right, float* forward, curve). Keys give the full value at once.
     const u32 at = (u32)ctx.r[3], px = (u32)ctx.r[4], py = (u32)ctx.r[5]; orig_00081D00(ctx, base); Joy* j = joy(at); if (!j) return;
@@ -191,7 +225,11 @@ static bool look_ok; static thread_local bool soldier_look;
 // two ticks: a turn reached the screen 70 to 80 ms after the stick moved (measured). Here a thread reads the stick 500 times a second and turns by it (hand) with the engine's own response
 // (response_to) and turning speeds, as mouse counts. The late turn of the mouse then shows it in the
 // next frame, and the engine is handed exactly that turn at its tick. As for the mouse, the engine's smoothing and its pull towards targets (+30C) are left out.
-static std::atomic<float> stick_vx{ 0 }, stick_vy{ 0 }, stick_up{ 0 }; static std::atomic<int> stick_sign_y{ 1 }; static std::atomic<u64> soldier_tick{ 0 }; static float weapon_zoom = 1; static u32 player_body; static std::atomic<u32> own_camera, camera_entity;
+static std::atomic<float> stick_vx{ 0 }, stick_vy{ 0 }; static std::atomic<int> stick_sign_y{ 1 }, stick_sign_x{ 1 }; static std::atomic<bool> stick_left{ false }; /* the left stick looks */ static std::atomic<u64> soldier_tick{ 0 }; static float weapon_zoom = 1; static u32 player_body; static std::atomic<u32> own_camera, camera_entity;
+static float profile_factor(float p);
+static void look_speed(float& vx, float& vy, float* ratio = nullptr) { // the soldier's turning speeds times what the sensitivity makes of them; ratio: CUSTOM CONTROLS against the game's own, for what the engine works out itself
+    const u32 pr = ld32(P(MODES + 0x240)); if (!mem_ok(pr)) return; const float x = profile_factor(ldf(pr + 0x160)), y = profile_factor(ldf(pr + 0x164)); vx *= x; vy *= y; if (ratio) { const bool aims = aim_sight != 0; ratio[0] = pad_look_factor(aims, false) / x; ratio[1] = pad_look_factor(aims, true) / y; }
+}
 static float profile_factor(float p) { return p > .5f ? p : .25f + p * .5f; } // what the sensitivity slider for the stick does to the soldier's turning
 // The game's logic, aiming included, runs 15 times a second, and frames show a blend of its last two states. For a stick that is fine; a mouse has to move the view in the very next frame.
 // So the camera of each frame gets what the blend lacks: all the mouse has turned until now, minus the part of it that is in the blend (measured: exact to 0.0003 degrees).
@@ -213,7 +251,10 @@ static void response_learn(PPUContext& ctx, u8* base, u32 joystick, u32 curves) 
     Response n; n.dead = dead; n.from[0] = of[0]; n.from[1] = of[1]; n.at = now_ms(); n.have = true; const bool angled = mapped(of[1]) && mapped(ld32(P(of[1] + 20)));
     for (int i = 0; i <= n.N; i++) { const float t = (float)i / n.N; n.length[i] = value(of[0], t); n.angle[i] = angled ? value(of[1], t * 90) : t * 90; } std::lock_guard g(response_lock); r = n;
 }
+static std::atomic<float> engine_dead{ .29f }; // where the game's own turning begins: at 13 % with HIGH PRECISION of its CONTROLS page (another curve, +10 of the curves), else at 29 %
+static float curve_dead() { return gfx_now(stick_left ? GFX_ZONE_LEFT : GFX_ZONE_RIGHT) ? .30f : engine_dead.load(); } // .30: where stick_zone.h puts the edge of the player's own dead zone
 static Way response_to(float x, float y) { // the stick's place, -1 to 1 each, to parts of the top speeds
+    if (const int curve = pad_curve()) { const Push p = stick_curve(curve, x, y, curve_dead()); return { p.x, p.y }; }
     const float length = std::min(std::sqrt(x * x + y * y), 1.f); std::lock_guard g(response_lock); const auto& r = response; if (!r.have || length <= r.dead) return {};
     auto look = [](const float* t, float at) { at = std::clamp(at, 0.f, 1.f) * Response::N; const int i = std::min((int)at, Response::N - 1); return t[i] + (t[i + 1] - t[i]) * (at - i); };
     const float a = look(r.angle, std::atan2(std::fabs(x), std::fabs(y)) / 1.5707963f) * .017453293f, v = look(r.length, length); return { x ? std::copysign(std::sin(a) * v, x) : 0, y ? std::copysign(std::cos(a) * v, y) : 0 };
@@ -222,14 +263,21 @@ bool pad_host_state(PadState& p); // input.cpp
 static std::atomic<u64> ride_tick; // when a vehicle or a mounted gun last asked for the turning
 static bool gyro_steers(bool& ride) { // with a controller in use; on foot in WHILE AIMING only through a weapon's sights, in vehicles and at mounted guns always: their guns are always aimed
     const int how = gfx_now(GFX_GYRO); if (!how || gfx_now(GFX_INPUT) != 0 || kbm_active() || movie_paused()) return false; const u64 t = now_ms(), s = soldier_tick, v = ride_tick; ride = v > s; return t - std::max(s, v) <= 250 && (ride || how == 2 || aim_sight); }
+struct NoRise { // LINEAR and DYNAMIC: the engine's limit on how fast the turning may rise (2EEEE0; the curve at +18 of the help's settings, which it does without when there is none) is left out for the length of a call. The pull towards targets, in the same help, stays
+    u32 at = 0, was = 0; explicit NoRise(u32 help) { if (!pad_curve() || kbm_active() || !mapped(help)) return; const u32 set = ld32(P(help + 8)); if (!mapped(set)) return; at = set + 0x18; was = ld32(P(at)); st32(P(at), 0); } ~NoRise() { if (at) st32(P(at), was); } NoRise(const NoRise&) = delete;
+};
 HOOK(00081F10) { // (joystick, float* right, float* up, curve)
-    const u32 at = (u32)ctx.r[3], px = (u32)ctx.r[4], py = (u32)ctx.r[5], self = (u32)ctx.r[31]; const u32 weapon = (u32)ctx.r[28], curves = (u32)ctx.r[6]; orig_00081F10(ctx, base); if (soldier_look && port_settings().direct_input) response_learn(ctx, base, at, curves); if (soldier_look && mem_ok(self)) aim_steady(ctx, base, weapon, self);
+    const u32 at = (u32)ctx.r[3], px = (u32)ctx.r[4], py = (u32)ctx.r[5], self = (u32)ctx.r[31]; const u32 weapon = (u32)ctx.r[28], curves = (u32)ctx.r[6]; orig_00081F10(ctx, base);
+    float ratio[2] = { 1, 1 }; if (pad_custom()) { // the player's own inversion and sensitivity, for the controller only: the mouse's counts come below
+        const u32 pr = pad_profile(); if (const int curve = pad_curve(); curve && pr) { const u32 cs = curves ? curves : ld32(P(at + 192)); engine_dead = mapped(pr + 23308) && ld8(P(pr + 23310)) & 2 && mapped(cs) && ld32(P(cs + 16)) && ld8(P(at + 188)) ? .1333f : .29f; stick_left = look_left(); const u32 ix = ld32(P(pr + 0x148)), iy = ld32(P(pr + 0x14C)); if (ix < 4 && iy < 4) { const Push p = stick_curve(curve, (ldf(at + 100 + ix * 4) * 127.5f - .5f) / 127, (ldf(at + 100 + iy * 4) * 127.5f + .5f) / 127, curve_dead()); /* the engine has the middle, 128, half a step off */ stf(px, P(pr + 0x5B)[0] ? -p.x : p.x); stf(py, P(pr + 0x5A)[0] ? -p.y : p.y); } } // for what the engine turns itself: vehicles, and all with INPUT DELAY: ORIGINAL
+        float x = 1, y = 1; if (soldier_look) look_speed(x, y, ratio); else ratio[0] = ratio[1] = pad_vehicle_factor(); const float turn_x = pr && (P(pr + 0x5B)[0] != 0) != pad_invert_x() ? -1.f : 1.f, turn_y = pr && (P(pr + 0x5A)[0] != 0) != pad_invert_y() ? -1.f : 1.f;
+        stf(px, ldf(px) * ratio[0] * turn_x); stf(py, ldf(py) * ratio[1] * turn_y); }
+    if (soldier_look && port_settings().direct_input) response_learn(ctx, base, at, curves); if (soldier_look && mem_ok(self)) aim_steady(ctx, base, weapon, self);
     if (soldier_look && port_settings().direct_input) { // the controller turns through the counts (stick_main); the engine's own reading of it would come twice
         u32 who = mem_ok(self) ? ld32(P(self + 0x10)) : 0, data = mem_ok(who) ? ld32(P(who + 0xC4)) : 0;
-        if (mem_ok(data)) { u32 pr = ld32(P(MODES + 0x240)); float vx = ldf(data + 0x2A8), vy = ldf(data + 0x88); if (mem_ok(pr)) { vx *= profile_factor(ldf(pr + 0x160)); vy *= profile_factor(ldf(pr + 0x164)); } stick_vx = vx; stick_vy = vy; soldier_tick = now_ms(); }
+        if (mem_ok(data)) { const u32 pr = pad_profile(); float vx = ldf(data + 0x2A8), vy = ldf(data + 0x88); look_speed(vx, vy); stick_vx = vx * ratio[0]; stick_vy = vy * ratio[1]; stick_left = look_left(); stick_sign_x = (pad_custom() ? pad_invert_x() : mem_ok(pr) && P(pr + 0x5B)[0]) ? -1 : 1; stick_sign_y = (pad_custom() ? pad_invert_y() : mem_ok(pr) && P(pr + 0x5A)[0]) ? -1 : 1; soldier_tick = now_ms(); }
         if (static const bool log = getenv("KZ_STICK_LOG") != nullptr; log) { const u32 pr = ld32(P(MODES + 0x240)), ix = ld32(P(pr + 0x148)), iy = ld32(P(pr + 0x14C)); const float x = ldf(at + 100 + ix * 4), y = ldf(at + 100 + iy * 4); if (x || y) { const Way w = response_to(x, y); PadState p; pad_host_state(p);
             kz_log("stick: axes %u %u, engine reads %.4f %.4f, pad %d %d, engine %.4f %.4f, ours %.4f %.4f", ix, iy, x, y, p.rx, p.ry, ldf(px), ldf(py), w.x, w.y); } } // tests: the engine's answer beside ours
-        const float ey = ldf(py), up = stick_up; if (std::fabs(ey) > 1e-3f && std::fabs(up) > .3f) stick_sign_y = (ey > 0) == (up > 0) ? 1 : -1; // the profile may invert the stick
         stf(px, 0); stf(py, 0);
     }
     Joy* j = joy(at); if (!j) return; if (soldier_look) late.took = true;
@@ -295,9 +343,9 @@ static void aim_steady_end() { for (auto& e : steadied) { if (e.at) for (int i =
 HOOK(00173E80) { // the soldier. +30C smooths the stick and bends it towards targets; a mouse needs neither.
     const u32 self = (u32)ctx.r[3], who = ld32(P(self + 0x10)); const bool direct = port_settings().direct_input, mouse = kbm_active() || direct; /* the counts steer, without the stick's smoothing: always for the mouse, for the controller when direct (stick_main) */ const u32 help = ld32(P(self + 0x30C)); if (mouse) st32(P(self + 0x30C), 0);
     if (give_item.exchange(0)) { PPU_FUNC(sub_00143630); static const u32 at = svc_alloc(64, 16); snprintf((char*)P(at), 64, "%s", give_name.c_str()); kz_log("test: giving %s", give_name.c_str()); PPUContext c = ctx; c.r[1] -= 0x200; c.r[3] = who; c.r[4] = at; c.f[1].d = 200; sub_00143630(c, base); }
-    if (who != player_body) crouch_latched = false; // another life or level
+    if (who != player_body) { crouch_latched = false; for (auto& j : joys) j.pad_low = false; } // another life or level
     player_body = cheats_body = who; if (mem_ok(who)) cheats_heal(who); if (mem_ok(who) && ld32(P(who + 0x5C4)) != 1) down_ms = GetTickCount64(); me_x = ldf(who + 0xB0); me_y = ldf(who + 0xB4); me_z = ldf(who + 0xB8); me_dir = atan2f(ldf(who + 0x90), ldf(who + 0x94)) * 57.29578f;
-    const double before = ldf(self + 0x78) * 57.29578; soldier_look = true; late.took = false; orig_00173E80(ctx, base); soldier_look = false; aim_steady_end(); if (mouse && !ld32(P(self + 0x30C))) st32(P(self + 0x30C), help);
+    const double before = ldf(self + 0x78) * 57.29578; soldier_look = true; late.took = false; { const NoRise rise(mouse ? 0 : help); orig_00173E80(ctx, base); } soldier_look = false; aim_steady_end(); if (mouse && !ld32(P(self + 0x30C))) st32(P(self + 0x30C), help);
     // What the engine scales looking with: the zoom of the sights, and injuries. The weapon is asked only in a tick in which the engine itself went the way that reads the look input (late.took),
     // because on that way it asks the weapon the same. In other states (seen once, minutes into a mission) the object it holds is not a weapon whose table can be called: it read 3F000000.
     look_ok = late.took;
@@ -396,12 +444,13 @@ HOOK(00685D70) { // anything that moves gets its matrix for this frame: +B0, fro
     if (static const bool log = getenv("KZ_CAM_LOG") != nullptr; log) kz_log("%llu body %08X alpha %.4f at %.4f %.4f %.4f yaw %.4f, eye %.4f %.4f %.4f turned %.3f %.3f", now_ms(), rep, ldf(rep + 0x68), blended.m[9], blended.m[10], blended.m[11], atan2f(blended.m[3], blended.m[4]) * 57.29578f, eye[0], eye[1], eye[2], yaw, pitch);
 }
 HOOK(00101CC0) { // a mounted gun: the same help at +104
-    const u32 self = (u32)ctx.r[3]; const bool mouse = kbm_active(); const u32 help = ld32(P(self + 0x104)); if (mouse) st32(P(self + 0x104), 0); orig_00101CC0(ctx, base); if (mouse && !ld32(P(self + 0x104))) st32(P(self + 0x104), help);
+    const u32 self = (u32)ctx.r[3]; const bool mouse = kbm_active(); const u32 help = ld32(P(self + 0x104)); if (mouse) st32(P(self + 0x104), 0); { const NoRise rise(help); orig_00101CC0(ctx, base); } if (mouse && !ld32(P(self + 0x104))) st32(P(self + 0x104), help);
 }
 HOOK(00174DD8) {
     const u32 self = (u32)ctx.r[3];
     if (Joy* j = player_joy()) {
         if (!toggle_sprint && j->st[A_SPRINT] == 2) P(self + 0x402)[0] = 0; // +402: sprinting, which the stick button toggles. A key is held.
+        if (pad_custom() && !pad_sprint_toggle() && !kbm_active() && pad_state(j->at, 4) == 2) P(self + 0x402)[0] = 0; // SPRINT: HOLD on a controller
         // +29C: the weapon in hand or about to be, data +70: its group {primary, secondary, grenades ..}. The soldier carries one of the first two each; a heavy weapon takes the primary's place.
         auto group = [&] { u32 w = ld32(P(self + 0x29C)); u32 d = mem_ok(w) ? ld32(P(w - 12 + 0xC4)) : 0; return mem_ok(d) ? (int)ld32(P(d + 0x70)) : -1; };
         for (int a : { A_PRIMARY, A_SIDEARM, A_HEAVY }) if (j->st[a] == 3) { j->want = a == A_SIDEARM; j->tries = 3; j->again = 0; }
@@ -419,7 +468,7 @@ static void wheel_zoom(PPUContext& ctx, u8* base, u32 self) {
 }
 HOOK(00176040) { // profile +60: zoom while held, else the button toggles it
     wheel_zoom(ctx, base, (u32)ctx.r[3]);
-    const u32 pr = ld32(P(MODES + 0x240)); if (!mem_ok(pr) || !kbm_active()) { orig_00176040(ctx, base); return; } u8 was = P(pr + 0x60)[0]; P(pr + 0x60)[0] = !toggle_aim; orig_00176040(ctx, base); P(pr + 0x60)[0] = was;
+    const u32 pr = ld32(P(MODES + 0x240)); if (!mem_ok(pr) || (!kbm_active() && !pad_custom())) { orig_00176040(ctx, base); return; } u8 was = P(pr + 0x60)[0]; P(pr + 0x60)[0] = kbm_active() ? !toggle_aim : !pad_aim_toggle(); orig_00176040(ctx, base); P(pr + 0x60)[0] = was;
 }
 // ---- things the console turns with the controller in the player's hands: valves and charges. Here the mouse goes round in circles, or left (anticlockwise) and right, or A and D are held.
 static double turning(Joy* j, double speed) { return j->spin + ((j->st[A_RIGHT] & 1) - (int)(j->st[A_LEFT] & 1)) * speed * ldf(DT); }
@@ -490,9 +539,16 @@ static void entry_drawn(PPUContext& ctx, u8* base) {
 float kbm_slider_width(int s) { return 190.f + s; } // in the page (port_menu.cpp): each of ours has its own, by which it is known again
 static std::atomic<bool> rows_changed;
 struct Slider { u32 row; float x, w, at; int own; }; static std::vector<Slider> sliders; PPU_FUNC(sub_0047E358);
+// The list draws the row before its first and the one after its last too: words are cut off at the panel's edge, the frame of a slider is not. The list moves with its rows, the panel around it stays.
+static bool slider_outside(u32 a) {
+    const float wide = ldf(a + 0xA0); if (!(wide > GFX_SLIDER_WIDTH - .5f && wide < GFX_SLIDER_WIDTH + GFX_SLIDERS) && !(wide > PAD_SLIDER_WIDTH - .5f && wide < PAD_SLIDER_WIDTH + PAD_SLIDERS)) return false; // the list of keys cuts by itself
+    u32 row = 0, list = 0; int deep = 0; for (u32 p = ld32(P(a + 0x78)); widget(p) && deep < 12; p = ld32(P(p + 0x78)), deep++) {
+        if (!row) { if (ld32(P(p)) == 0xFAA9E4) row = p; } else if (!list) { if (ld32(P(p)) == 0xFAA854) list = p; } else if (ldf(p + 0xA4) >= 100) return ldf(row + 0x9C) < ldf(p + 0x9C) - 1 || ldf(row + 0x9C) + ldf(row + 0xA4) > ldf(p + 0x9C) + ldf(p + 0xA4) + 1; } return false;
+}
+static PPUFunc* widget_picture_orig; static void widget_picture(PPUContext& ctx, u8* base) { const u32 a = (u32)ctx.r[3]; if (mem_ok(a) && ld32(P(a)) == 0xFAB7C8 && slider_outside(a)) return; widget_picture_orig(ctx, base); } // what every plain widget is drawn with
 static void slider_drawn(PPUContext& ctx, u8* base) { // +D0 least, +D4 most, +D8 now
     const u32 a = (u32)ctx.r[3]; sub_0047E358(ctx, base); if (ld32(P(a)) != 0xFAB7C8) return; if (entry_depth) seen_parts.push_back({ ldf(a + 0x98), ldf(a + 0x9C) + 6, ldf(a + 0x98) + ldf(a + 0xA0), ldf(a + 0x9C) + ldf(a + 0xA4) - 6 }); static u32 frame; if (frame != drawing_frame) { frame = drawing_frame; sliders.clear(); } u32 row = 0; int deep = 0; for (u32 p = ld32(P(a + 0x78)); widget(p) && !row && deep < 8; p = ld32(P(p + 0x78)), deep++) if (ld32(P(p)) == 0xFAA9E4) row = p;
-    const float lo = ldf(a + 0xD0), hi = ldf(a + 0xD4); if (row && hi > lo && sliders.size() < 50) { int own = -1; for (int s = 0; s < SLIDE_COUNT; s++) if (std::fabs(ldf(a + 0xA0) - kbm_slider_width(s)) < .3f) own = s; for (int k = 0; k < GFX_SLIDERS; k++) if (std::fabs(ldf(a + 0xA0) - GFX_SLIDER_WIDTH - k) < .3f) own = SLIDE_COUNT + k; sliders.push_back({ row, ldf(a + 0x98), ldf(a + 0xA0), (ldf(a + 0xD8) - lo) / (hi - lo), own }); }
+    const float lo = ldf(a + 0xD0), hi = ldf(a + 0xD4); if (row && hi > lo && sliders.size() < 50) { int own = -1; for (int s = 0; s < SLIDE_COUNT; s++) if (std::fabs(ldf(a + 0xA0) - kbm_slider_width(s)) < .3f) own = s; for (int k = 0; k < GFX_SLIDERS; k++) if (std::fabs(ldf(a + 0xA0) - GFX_SLIDER_WIDTH - k) < .3f) own = SLIDE_COUNT + k; for (int k = 0; k < PAD_SLIDERS; k++) if (std::fabs(ldf(a + 0xA0) - PAD_SLIDER_WIDTH - k) < .3f) own = SLIDE_COUNT + GFX_SLIDERS + k; sliders.push_back({ row, ldf(a + 0x98), ldf(a + 0xA0), (ldf(a + 0xD8) - lo) / (hi - lo), own }); }
 }
 struct LegendKey { int button; float x, y, w, h; }; static std::vector<LegendKey> legend;
 static void legend_drawn(PPUContext& ctx, u8* base) { // "[ENTER] SELECT": +B0, 21 times 28h {text, .., +C the widget that shows it}. The picture's name is in the text: ok, cancel ..
@@ -574,7 +630,7 @@ static void menu_cursor(PPUContext& ctx, u8* base) { // (provider, {float sticks
     static u32 chosen; static u64 chosen_at; for (auto& e : entries) if (!e.row && e.focus && e.selected && e.at != chosen) { chosen = e.at; chosen_at = t; }
     if (drag) { // a slider follows the cursor while the button is down, in the steps it has
         const Slider* sl = nullptr; for (auto& e : sliders) if (e.row == target) sl = &e; if (!held[KEY_MOUSE1] || !sl) { drag = false; drag_way = 0; return; }
-        if (sl->own >= 0) { static float was = -1; if (cursor_x != was) { was = cursor_x; if (sl->own >= SLIDE_COUNT) { const int r = gfx_slider_row(sl->own - SLIDE_COUNT); const float before = gfx_slider(r); gfx_slider(r, (cursor_x - sl->x) / sl->w); if (gfx_slider(r) != before) rows_changed = true; return; } const std::string before = kbm_slider_value(sl->own); kbm_slider(sl->own, (cursor_x - sl->x) / sl->w); if (kbm_slider_value(sl->own) != before) rows_changed = true; } return; } // one of ours goes straight to where the cursor is
+        if (sl->own >= 0) { static float was = -1; if (cursor_x != was) { was = cursor_x; if (sl->own >= SLIDE_COUNT + GFX_SLIDERS) { pad_slider(PR_LOOK + sl->own - SLIDE_COUNT - GFX_SLIDERS, (cursor_x - sl->x) / sl->w); return; } if (sl->own >= SLIDE_COUNT) { const int r = gfx_slider_row(sl->own - SLIDE_COUNT); const float before = gfx_slider(r); gfx_slider(r, (cursor_x - sl->x) / sl->w); if (gfx_slider(r) != before) rows_changed = true; return; } const std::string before = kbm_slider_value(sl->own); kbm_slider(sl->own, (cursor_x - sl->x) / sl->w); if (kbm_slider_value(sl->own) != before) rows_changed = true; } return; } // one of ours goes straight to where the cursor is
         static float from; float d = (cursor_x - sl->x) / sl->w - sl->at; if (cursor_x != from) { from = cursor_x; drag_way = 0; } int way = d > .015f ? 1 : d < -.015f ? -1 : 0; if (!way || (sl->at <= 0 && way < 0) || (sl->at >= 1 && way > 0) || way == -drag_way) return; drag_way = way; press(way > 0 ? B_RIGHT : B_LEFT); return; }
     { int b = 0; if (match_screen.tabs(b)) { follow = click = false; if (b) press(b); return; } } // on the way to the tab that was clicked
     if (steps) { steps--; press(button); if (!steps) wait = t + 80; return; } if (!follow || t < wait) return;
@@ -662,6 +718,11 @@ static u32 cap_table; static std::map<int, int> cap_of; // key -> index. -1 the 
 // 0 none, the game's own sheet (a PS4 controller).
 static int prompt_mode() { return kbm_active() ? 1 : pad_prompts(); }
 static std::mutex caps_lock; static u32 caps_version, caps_sheet; static int caps_mode = -1, caps_lang = -1; static bool caps_ok;
+static void grenade_tab(std::vector<rsx::KeyCap>& caps) { // CUSTOM CONTROLS: the tab on the grenades in the HUD shows one of the four shoulder buttons, in two sizes; all of them get the button that throws now
+    const int b = pad_button(8), kind = pad_prompts(); static const struct { int pad; const char* t; u32 color; } xbox[PB_COUNT] = { { 1, "Y", 0xF2C230 }, { 1, "B", 0xE5473A }, { 1, "A", 0x62C23E }, { 1, "X", 0x3A8DE8 }, { 3, "LT", 0xFFFFFF }, { 3, "RT", 0xFFFFFF }, { 2, "LB", 0xFFFFFF }, { 2, "RB", 0xFFFFFF }, { 5, "MENU", 0xFFFFFF }, { 5, "VIEW", 0xFFFFFF }, { 4, "LS", 0xFFFFFF }, { 4, "RS", 0xFFFFFF }, { 14, "", 0xFFFFFF }, { 15, "", 0xFFFFFF }, { 16, "", 0xFFFFFF }, { 17, "", 0xFFFFFF } };
+    static const char* const other[12] = { "", "", "", "", "L2", "R2", "L1", "R1", "START", "SELECT", "L3", "R3" };
+    for (auto [y, w] : { std::pair{ 259, 53 }, { 286, 53 }, { 313, 63 }, { 340, 63 }, { 367, 53 }, { 394, 53 }, { 421, 63 }, { 448, 63 } }) { rsx::KeyCap c; c.over = true; c.x = 949; c.y = y; c.w = w; c.h = 26; if (b >= 0) { c.pad = xbox[b].pad; c.text = xbox[b].t; c.color = xbox[b].color; if (kind != 2) { if (b >= 4 && b < 12) c.text = other[b]; else if (b < 4 && kind == 3) c.color = 0xDCDCDC; else if (b < 4) { static const u32 colors[4] = { 0x58C9A8, 0xE8626C, 0x86AEEA, 0xDC92C6 }; c.pad = 10 + b; c.text = ""; c.color = colors[b]; } } } else { c.pad = 2; c.text = "-"; } caps.push_back(c); }
+}
 static void xbox_caps(std::vector<rsx::KeyCap>& caps, bool deck) { // the places are those of the game's pictures on its 1024x512 sheet
     auto add = [&](int x, int y, int w, int h, int pad, const char* text, u32 color = 0xFFFFFF, bool dim = false) { rsx::KeyCap c; c.over = true; c.x = x; c.y = y; c.w = w; c.h = h; c.pad = pad; c.text = text; c.color = color; c.dim = dim; caps.push_back(c); };
     const char* const LB = deck ? "L1" : "LB", * const RB = deck ? "R1" : "RB", * const LT = deck ? "L2" : "LT", * const RT = deck ? "R2" : "RT"; const u32 grey = 0xDCDCDC; // the Deck's letters have no colours
@@ -671,25 +732,27 @@ static void xbox_caps(std::vector<rsx::KeyCap>& caps, bool deck) { // the places
     if (deck) { add(513, 411, 51, 28, 8, ""); add(513, 440, 51, 29, 9, ""); } else { add(513, 411, 51, 28, 5, "VIEW"); add(513, 440, 51, 29, 5, "MENU"); }                                                  // SELECT, START
     add(646, 243, 41, 27, 4, "L"); add(688, 243, 41, 27, 4, "R"); add(646, 271, 41, 40, 4, deck ? "L3" : "LS"); add(688, 271, 41, 40, 4, deck ? "R3" : "RS"); // the sticks, and pressing them
     const struct { int y, w; const char* t; } tab[] = { { 259, 53, LT }, { 286, 53, RT }, { 313, 63, RT }, { 340, 63, LT }, { 367, 53, LB }, { 394, 53, RB }, { 421, 63, RB }, { 448, 63, LB } };
-    for (auto& t : tab) add(949, t.y, t.w, 26, t.w > 53 ? 3 : 2, t.t);                                                   // the tab on the grenades in the HUD
+    if (pad_custom()) grenade_tab(caps); else for (auto& t : tab) add(949, t.y, t.w, 26, t.w > 53 ? 3 : 2, t.t);                                                   // the tab on the grenades in the HUD
     add(731, 168, 78, 54, 7, "L"); add(813, 168, 78, 54, 6, "L");                                                      // "turn the controller": the left stick with both shoulder buttons held (input.cpp)
 }
+static int sheet_mode() { const int m = prompt_mode(); return m || !pad_custom() ? m : 4; } // 4: the game's own PlayStation pictures, but for the tab on the grenades
 static void sheet_caps(u32 ea, int mode) { // caps_lock held
+    static u32 pad_version; static bool pad_was; if (pad_version != pad_map_version() || pad_was != pad_custom()) { pad_version = pad_map_version(); pad_was = pad_custom(); caps_version = 0; }
     if (!mode || (caps_version == bindings_version && caps_sheet == ea && caps_mode == mode && caps_lang == text_lang())) return; caps_lang = text_lang(); caps_version = bindings_version; caps_sheet = ea; caps_mode = mode; cap_of.clear();
         std::vector<rsx::KeyCap> caps; cap_of.clear(); auto add = [&](int k) { if (!k || cap_of.count(k)) return; cap_of[k] = (int)caps.size(); rsx::KeyCap c; if (k == -2) c.mouse = 6; else if (k == -3) c.mouse = 9; else if (k == KEY_MOUSE1 || k == KEY_MOUSE2 || k == KEY_MOUSE3) c.mouse = k - KEY_MOUSE1 + 1; else if (k == KEY_WHEEL_UP) c.mouse = 4; else if (k == KEY_WHEEL_DOWN) c.mouse = 5;
             else if (k == -1) { for (int a : { A_FORWARD, A_LEFT, A_BACK, A_RIGHT }) c.text += kbm_key_name(bound[a]) + (a == A_RIGHT ? "" : " "); } else c.text = kbm_key_name(k); caps.push_back(c); };
         auto over = [&](int x, int y, int w, int h, int mouse, int key) { rsx::KeyCap c; c.over = true; c.x = x; c.y = y; c.w = w; c.h = h; c.mouse = mouse; if (key >= KEY_MOUSE1 && key <= KEY_MOUSE3) c.mouse = key - KEY_MOUSE1 + 1; else if (!mouse) c.text = kbm_key_name(key); caps.push_back(c); };
         add(-1); add(-2); add(-3); for (auto& b : bound) add(b); add(KEY_MOUSE1); const size_t own = caps.size();
         // With an Xbox controller the key caps stay on the sheet, at the same places: a hint laid out for the keyboard shows them until it is gone, instead of nothing.
-        if (mode >= 2) { xbox_caps(caps, mode == 3); caps_ok = false; if (!rsx::icon_caps(ea, caps)) { kz_log("prompts: the Xbox buttons do not fit"); } return; }
+        if (mode >= 2) { if (mode == 4) grenade_tab(caps); else xbox_caps(caps, mode == 3); caps_ok = false; if (!rsx::icon_caps(ea, caps)) { kz_log("prompts: the Xbox buttons do not fit"); } return; }
         static const int labels[][4] = { { 950, 260, 51, 24 }, { 950, 287, 51, 24 }, { 950, 313, 61, 27 }, { 950, 340, 61, 27 }, { 950, 367, 51, 24 }, { 950, 394, 51, 24 }, { 950, 421, 61, 26 }, { 950, 448, 61, 26 } }; for (auto& l : labels) over(l[0], l[1], l[2], l[3], 0, bound[A_GRENADE]); // the tab on the grenades in the HUD
         over(731, 168, 78, 54, 8, 0); over(813, 168, 78, 54, 7, 0); // "turn the controller" clockwise and anticlockwise
         if (!cap_table) cap_table = svc_alloc(48 * 64, 16); caps_ok = own <= 64 && rsx::icon_caps(ea, caps); if (!caps_ok) kz_log("prompts: %zu key caps do not fit", caps.size());
         if (caps_ok) for (size_t i = 0; i < own; i++) { auto& c = caps[i]; u32 at = cap_table + (u32)i * 48; float u0 = c.x / 1024.f, v0 = c.y / 512.f, u1 = (c.x + c.w) / 1024.f, v1 = (c.y + c.h) / 512.f; const float uv[8] = { u0, v0, u1, v0, u1, v1, u0, v1 }; for (int n = 0; n < 8; n++) stf(at + n * 4, uv[n]); st32(P(at + 32), c.w); st32(P(at + 36), c.h); }
 }
 static u32 sheet_of(u32 group) { const u32 tex = mem_ok(group) ? ld32(P(group + 0x28)) : 0; if (!mem_ok(tex) || ld32(P(tex + 0x10)) != 1024 || ld32(P(tex + 0x14)) != 512 || (ld32(P(tex + 0x48)) & 3) != 1) return 0; return 0xC0000000 + ld32(P(tex + 0x44)); }
-static void prompt_sheet(u32 group) { if (const u32 ea = sheet_of(group)) { std::lock_guard g(caps_lock); sheet_caps(ea, prompt_mode()); } }
-static void prompts_poll() { const int m = prompt_mode(); if (m && (m != caps_mode || caps_lang != text_lang()) && caps_sheet) { std::lock_guard g(caps_lock); sheet_caps(caps_sheet, m); } rsx::icon_caps_show(m != 0); }
+static void prompt_sheet(u32 group) { if (const u32 ea = sheet_of(group)) { std::lock_guard g(caps_lock); sheet_caps(ea, sheet_mode()); } }
+static void prompts_poll() { static u32 pad_version; const u32 v = pad_map_version(); const int m = sheet_mode(); static u32 met; const u32 now = rsx::icon_sheet_seen(); const bool other = now != met; met = now; std::lock_guard g(caps_lock); const u32 ea = other ? now : caps_sheet; if (m && ea && (other || m != caps_mode || caps_lang != text_lang() || v != pad_version)) sheet_caps(ea, m); pad_version = v; rsx::icon_caps_show(m != 0); }
 static int cap_index(u32 group, int key) { // 48 bytes per cap in guest memory; -1 when the sheet is not the known one
     const u32 ea = sheet_of(group); if (!ea) return -1; std::lock_guard g(caps_lock); sheet_caps(ea, 1); auto it = cap_of.find(key); return caps_ok && caps_mode == 1 && it != cap_of.end() ? it->second : -1;
 }
@@ -699,7 +762,7 @@ static bool cap_answer(PPUContext& ctx, u32 group, int key, u32 pu, u32 ps) { //
 static bool zoom_wheel() { return bound[A_ZOOMIN] == KEY_WHEEL_UP && bound[A_ZOOMOUT] == KEY_WHEEL_DOWN; } // the sniper's zoom is on the wheel, as it is at first
 static const s8 button_act[16] = { A_SWITCH, A_USE, A_JUMP, A_RELOAD, A_CROUCH, A_GRENADE, A_MELEE, A_FIRE, A_PAUSE, A_OBJECTIVES, A_SPRINT, A_AIM, A_DIRECTION, A_KNIFE, A_LIGHT, A_C4 }; // texts that name a button itself: what it does on foot
 HOOK(00293950) { if (ctx.r[4] == 2) x_prompt_ms = GetTickCount64(); u32 g = (u32)ctx.r[3], b = (u32)ctx.r[4], pu = (u32)ctx.r[5], ps = (u32)ctx.r[6]; prompt_sheet(g); if (b < 16 && cap_answer(ctx, g, bound[button_act[b]], pu, ps)) return; orig_00293950(ctx, base); }                 // (sheet, button, corners**, size*)
-HOOK(002939D0) { u32 g = (u32)ctx.r[3], f = (u32)ctx.r[4], pu = (u32)ctx.r[5], ps = (u32)ctx.r[6]; prompt_sheet(g); if (f == 3 && cap_answer(ctx, g, zoom_wheel() ? -3 : bound[A_ZOOMIN].load(), pu, ps)) return; if (const int a = f < FN ? fn_act[f] == A_WHEEL ? A_SWITCH : fn_act[f] : -1; a >= 0 && cap_answer(ctx, g, bound[a], pu, ps)) return; orig_002939D0(ctx, base); } // the same by action; 3 ZoomModeSwitch: the sniper's zoom, on the wheel (wheel_zoom)
+HOOK(002939D0) { u32 g = (u32)ctx.r[3], f = (u32)ctx.r[4], pu = (u32)ctx.r[5], ps = (u32)ctx.r[6]; prompt_sheet(g); if (f == 3 && cap_answer(ctx, g, zoom_wheel() ? -3 : bound[A_ZOOMIN].load(), pu, ps)) return; if (const int a = f < FN ? fn_act[f] == A_WHEEL ? A_SWITCH : fn_act[f] : -1; a >= 0 && cap_answer(ctx, g, bound[a], pu, ps)) return; if (pad_custom() && f < FN) if (const int b = pad_button((int)f); b >= 0) { ctx.r[4] = b; orig_00293950(ctx, base); return; } /* CUSTOM CONTROLS: the picture of the button it is on now */ orig_002939D0(ctx, base); } // the same by action; 3 ZoomModeSwitch: the sniper's zoom, on the wheel (wheel_zoom)
 HOOK(00293A48) { u32 g = (u32)ctx.r[3], a = (u32)ctx.r[4], pu = (u32)ctx.r[5], ps = (u32)ctx.r[6]; prompt_sheet(g); if (a < 4 && cap_answer(ctx, g, a < 2 ? -1 : -2, pu, ps)) return; orig_00293A48(ctx, base); }                          // and by stick axis
 
 // In menus a button picture is a character of a symbol font inside the text, written <buttonimage name=ok>. With the keyboard in use the name of the key stands there instead.
@@ -794,6 +857,16 @@ static bool on_message(void* window, unsigned m, u64 w, s64 l, s64* result) {
 
 // ---- scripts for tests without a window. KZ_KBM="12:w~2,14:mouse1,15:look/400/0~1": keys held from a time on, the mouse moving by so many counts per second.
 // KZ_KBM_LIVE=file: the words in the file hold as long as they stand there ("w lshift look/100/0").
+#ifdef _WIN32
+static void cover_spots() { // tests: where the level lets the player lean on something (LeanAndPeekArea objects), into the log
+    static bool done; if (done) return; done = true; int n = 0;
+    for (u32 page = 0x10000; page < 0xE0000000; page += 0x1000) { MEMORY_BASIC_INFORMATION mi; if (!VirtualQuery(P(page), &mi, sizeof mi)) break; if (mi.State != MEM_COMMIT || mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) { page += (u32)((((u8*)mi.BaseAddress + mi.RegionSize - (u8*)P(page)) & ~0xFFFull) - 0x1000); continue; }
+        for (u32 a = page; a < page + 0x1000; a += 4) { const u32 v = ld32(P(a)), k = v - 0xF773BC < 12 ? 1 : v - 0xF7648C < 12 ? 2 : v - 0xF7784C < 12 ? 3 : 0; if (k && mem_ok(a + 0x100) && n++ < 400) kz_log("spot %08X class %d.%X at %.2f %.2f %.2f facing %.0f", a, k, v & 15, ldf(a + 0xB0), ldf(a + 0xB4), ldf(a + 0xB8), atan2f(ldf(a + 0x90), ldf(a + 0x94)) * 57.29578f); } }
+    kz_log("spots: %d", n);
+}
+#else
+static void cover_spots() {}
+#endif
 static void script_main() {
     struct Ev { double at, hold; int key; double dx, dy, round = 0, hz = 0; }; std::vector<Ev> ev; const char* s = getenv("KZ_KBM"), * live = getenv("KZ_KBM_LIVE"); if (s) kz_log("keyboard and mouse: script %s", s);
     static double to_x, to_y; static bool go, face; static std::string way; static size_t way_at; // "path/x/y/x/y..": one point after the other
@@ -803,7 +876,7 @@ static void script_main() {
     const u64 t0 = GetTickCount64(); bool was[KEY_COUNT]{}; double rx = 0, ry = 0, last = 0; std::vector<Ev> file;
     for (u64 n = 0;; n++) {
         Sleep(2); prompts_poll(); double t = (GetTickCount64() - t0) / 1000.0; bool now[KEY_COUNT]{}; double dt = t - last; last = t; auto use = [&](const Ev& e) { if (e.key) now[e.key] = true; rx += e.dx * dt; ry += e.dy * dt; if (e.hz) { static double a; a += dt * e.hz * 6.2831853; const double v = e.round * e.hz * 6.2831853 * dt; rx -= sin(a) * v; ry += cos(a) * v; } }; // "circle/RADIUS/HZ": clockwise, so many times per second
-        if (live && n % 5 == 0) { file.clear(); go = face = false; std::ifstream f(live); std::string w; while (f >> w) { Ev e{}; if (w == "quit") sysutil_request_exit(); else if (word(w, e)) file.push_back(e); } }
+        if (live && n % 5 == 0) { file.clear(); go = face = false; std::ifstream f(live); std::string w; while (f >> w) { Ev e{}; if (w == "quit") sysutil_request_exit(); else if (w == "spots") cover_spots(); else if (word(w, e)) file.push_back(e); } }
         if (live && n % 500 == 0) kz_log("me %.2f %.2f %.2f looking %.0f", me_x.load(), me_y.load(), me_z.load(), me_dir.load());
         for (auto& e : ev) if (t >= e.at && t < e.at + e.hold) use(e); for (auto& e : file) use(e);
         if (face) { double x = to_x - me_x, y = to_y - me_y, d = atan2(x, y) * 57.29578 - me_dir; while (d > 180) d -= 360; while (d < -180) d += 360; rx += std::min(std::max(d * 4, -300.), 300.) * 10 / mouse_speed * dt * 20 / 2; if (go && fabs(d) < 20 && x * x + y * y > .3) now[bound[A_FORWARD]] = true; }
@@ -819,7 +892,7 @@ static void stick_main() {
     for (;;) {
         Sleep(2);
         if (!port_settings().direct_input || now_ms() - soldier_tick > 250 || movie_paused()) { still(); continue; }
-        PadState p; pad_host_state(p); const float sx = (p.rx - 128) / 127.f, up = (128 - p.ry) / 127.f; stick_up = up; const float deg = .005f * mouse_speed * aim_now; const Way want = response_to(sx, up);
+        PadState p; pad_host_state(p); if (stick_left) { p.rx = p.lx; p.ry = p.ly; } const float sx = (p.rx - 128) / 127.f, up = (128 - p.ry) / 127.f; const float deg = .005f * mouse_speed * aim_now; const Way want = response_to(sx, up);
         // While the mouse and the keyboard were used last, a controller lying by does not steer: a stick resting off its middle by more than
         // the dead zone but less than what counts as using the controller (37 %, input.cpp) turned the view by itself and pulled against
         // the mouse. A button, or a stick pushed further, makes the controller the one in use again (kbm_pad_used).
@@ -829,7 +902,7 @@ static void stick_main() {
         }
         // The game lets the stick's speed rise at a limited rate, aimed and from the hip alike (aimed it also turns slower by the sights' factor): at full deflection about 0.4 s to the top speed,
         // a small push gets there at once; letting go stops at once (measured with INPUT DELAY ORIGINAL in Corinth Sands, tools/bench/adsrate.py, AIM=0 from the hip). The same here, without the delay.
-        const float zoom = stick_zoom; wants(want, { zoom * stick_vx / deg, (invert_y ? 1 : -1) * stick_sign_y * zoom * stick_vy / deg }); // the inverse of what HOOK(00081F10) does with counts
+        const float zoom = stick_zoom; wants(want, { stick_sign_x * zoom * stick_vx / deg, (invert_y ? 1 : -1) * stick_sign_y * zoom * stick_vy / deg }); // the inverse of what HOOK(00081F10) does with counts
     }
 }
 // ---- aim assist: none with the mouse, unless AIM ASSIST is on (then as below for a controller, except +30C and +104: those would smooth the mouse as well). Besides the pull and the slowing of the view near a target (+30C of the soldier, +104 of a mounted gun, above) the engine bends the shots: where the player's controls work out the point
@@ -861,17 +934,17 @@ template <int N> static void aim_vehicle(PPUContext& ctx, u8* base) { // its gun
     const u32 who = ld32(P((u32)ctx.r[3] + 0x10)); const bool ok = mapped(who); aim_with(ctx, base, N, { ok ? ld32(P(who + 0x254)) : 0, ok ? ld32(P(who + 0x258)) : 0 }, 280);
 }
 static void tank_camera(PPUContext& ctx, u8* base) { // its help (+1A0) also smooths the turning, which stays. In its settings (+8) +14 leads to the slowing near targets, +1C to the pull: without them the engine looks for none
-    const u32 self = (u32)ctx.r[3], help = ld32(P(self + 0x1A0)), set = mapped(help) ? ld32(P(help + 8)) : 0; if (!aim_free() || !mapped(set)) { aim_orig[5](ctx, base); return; }
+    const u32 self = (u32)ctx.r[3], help = ld32(P(self + 0x1A0)), set = mapped(help) ? ld32(P(help + 8)) : 0; const NoRise rise(help); if (!aim_free() || !mapped(set)) { aim_orig[5](ctx, base); return; }
     const u32 slow = ld32(P(set + 0x14)), pull = ld32(P(set + 0x1C)); st32(P(set + 0x14), 0); st32(P(set + 0x1C), 0); aim_orig[5](ctx, base); st32(P(set + 0x14), slow); st32(P(set + 0x1C), pull);
 }
 void kbm_init() {
     std::thread(stick_main).detach();
     steam_hid_start();
     auto hook = [](u32 a, PPUFunc* f) { kz_func_table[(a - kz_text_begin) / 4] = f; }; // functions the engine only calls through pointers
-    hook(0x4776E8, entry_drawn); hook(0x49FD48, legend_drawn); hook(0x47E358, slider_drawn); hook(0x478BD8, label_drawn); hook(0x47BA48, image_drawn); hook(0x127368, valve_controller); hook(0xB12268, menu_buttons); spawn_map_orig = kz_func_table[(0x2DFAF8 - kz_text_begin) / 4]; hook(0x2DFAF8, spawn_map_drawn);
+    hook(0x4776E8, entry_drawn); hook(0x49FD48, legend_drawn); hook(0x47E358, slider_drawn); widget_picture_orig = kz_func_table[(0x474578 - kz_text_begin) / 4]; hook(0x474578, widget_picture); hook(0x478BD8, label_drawn); hook(0x47BA48, image_drawn); hook(0x127368, valve_controller); hook(0xB12268, menu_buttons); spawn_map_orig = kz_func_table[(0x2DFAF8 - kz_text_begin) / 4]; hook(0x2DFAF8, spawn_map_drawn);
     { int n = 0; for (auto [a, f] : { std::pair<u32, PPUFunc*>{ 0x1774E0, aim_soldier }, { 0x1017E0, aim_mounted }, { 0x14DC88, aim_vehicle<2> }, { 0x1502C8, aim_vehicle<3> }, { 0x22C7E8, aim_vehicle<4> }, { 0xBF250, tank_camera } }) { aim_orig[n++] = kz_func_table[(a - kz_text_begin) / 4]; hook(a, f); }
       const u32 a = 0x19AB7C; if (!kz_func_table[(a - kz_text_begin) / 4] && !kz_func_table[(a + 4 - kz_text_begin) / 4]) { hook(a, no_shape); hook(a + 4, no_time); aim_none = svc_alloc(16, 16); st32(P(aim_none), a); st32(P(aim_none + 8), a + 4); } } // inside a function, where none begins
-    controls_load();
+    controls_load(); pad_map_load();
 #ifdef _WIN32
     rsx::kz_window_message = on_message;
 #else
