@@ -279,6 +279,15 @@ struct Fp : spvb::Builder {
         auto byte = [&](u32 shift) { Id b = op(spv::OpConvertUToF, t_f32, { op(spv::OpBitwiseAnd, t_u32, { op(spv::OpShiftRightLogical, t_u32, { n, this->u(shift) }), this->u(255) }) }); return exact(ext(GLSLstd450Fma, t_f32, { b, f(1.f / 255.f), exact(mul(b, f((float)(1 / 255. - 1.f / 255.f)))) })); }; // b / 255 as a texture unit rounds it
         out[0] = byte(16); out[1] = byte(8); out[2] = byte(0); out[3] = f(0); // the fourth is the stencil: programs that use it get the converted image
     }
+    // The linear filter of a texture unit on the samples as texels, from the multisampled image: place and weights in 256ths of a texel, as the units have them.
+    void ms_linear(u32 t, Id p0, Id p1, Id out[4]) {
+        cap(spv::CapabilityImageQuery); Id iv2 = uniq(spv::OpTypeVector, { t_i32, 2 }), img_t = uniq(spv::OpTypeImage, { t_f32, (u32)spv::Dim2D, 0, 0, 1, 1, spv::ImageFormatUnknown }), im = op(spv::OpImage, img_t, { sampler(t) }), size = op(spv::OpImageQuerySize, iv2, { im }), at[2][2], part[2];
+        for (int c = 0; c < 2; c++) { Id have = extract(t_i32, size, c); if (!c) have = op(spv::OpIMul, t_i32, { have, i_(2) });
+            Id q = op(spv::OpConvertFToS, t_i32, { ext(GLSLstd450Floor, t_f32, { add(mul(c ? p1 : p0, mul(op(spv::OpConvertSToF, t_f32, { have }), f(256.f))), f(-127.5f)) }) }), first = op(spv::OpShiftRightArithmetic, t_i32, { q, i_(8) }), last = op(spv::OpISub, t_i32, { have, i_(1) });
+            part[c] = mul(op(spv::OpConvertSToF, t_f32, { op(spv::OpBitwiseAnd, t_i32, { q, i_(255) }) }), f(1.f / 256.f)); for (int k = 0; k < 2; k++) at[c][k] = ext(GLSLstd450SClamp, t_i32, { k ? op(spv::OpIAdd, t_i32, { first, i_(1) }) : first, i_(0), last }); }
+        Id v[2][2]; for (int y = 0; y < 2; y++) for (int x = 0; x < 2; x++) v[y][x] = op(spv::OpImageFetch, v_f[4], { im, op(spv::OpCompositeConstruct, iv2, { op(spv::OpShiftRightArithmetic, t_i32, { at[0][x], i_(1) }), at[1][y] }), spv::ImageOperandsSampleMask, op(spv::OpISub, t_i32, { i_(1), op(spv::OpBitwiseAnd, t_i32, { at[0][x], i_(1) }) }) });
+        auto mix = [&](Id a, Id b, Id k) { return ext(GLSLstd450FMix, t_f32, { a, b, k }); }; for (int c = 0; c < 4; c++) { Id e[2][2]; for (int k = 0; k < 4; k++) e[k >> 1][k & 1] = extract(t_f32, v[k >> 1][k & 1], c); out[c] = mix(mix(e[0][0], e[0][1], part[0]), mix(e[1][0], e[1][1], part[0]), part[1]); }
+    }
     template <class S> void sample(const Inst& i, u32 quad, S& src, Id out[4]) { // src(k, c): component c of operand k
         u32 t = i.tex(), kind = opt.tex[t] & 7, n = kind == TK_1D ? 1 : kind == TK_3D || kind == TK_CUBE ? 3 : 2; Id p[3]{};
         Id w = i.op == TXP ? recip(src(0, 3)) : 0;
@@ -290,6 +299,7 @@ struct Fp : spvb::Builder {
         }
         if (opt.tex[t] & TK_SAMPLES && kind != TK_QUINCUNX) return samples(t, p[0], p[1], out);
         if (kind == TK_QUINCUNX) return quincunx(t, p[0], p[1], out);
+        if (kind == TK_2D && opt.tex[t] & TK_BOX) return ms_linear(t, p[0], p[1], out);
         Id co = n == 1 ? p[0] : n == 2 ? vec({ p[0], p[1] }) : vec({ p[0], p[1], p[2] }), v;
         if (kind == TK_SHADOW) {
             Id ref = src(0, 2); if (w) ref = mul(ref, w);

@@ -12,6 +12,7 @@
 #include <condition_variable>
 #include <algorithm>
 #include <map>
+#include <array>
 #include <vector>
 #include "gcm.h"
 #pragma comment(lib, "synchronization.lib")
@@ -58,13 +59,27 @@ SpuThread* spu_new(const char* name) {
 void spu_delete(SpuThread* t) { VirtualFree(t->ls - 0x10000, 0, MEM_RELEASE); delete t; }
 // Lines that SPUs sleep on. A DMA transfer into one wakes the sleeper; without this only conditional stores would.
 alignas(64) static std::atomic<u32> sleep_on[16];
+static const bool dma_stats = getenv("KZ_DMASTATS"); u8* spu_direct;
 void spu_reset(SpuThread& t) {
-    spu_context_init(t.c, t.ls, &t); t.c.mem = g_mem; t.c.sleep_on = (u32*)sleep_on;
+    spu_context_init(t.c, t.ls, &t); t.c.mem = spu_direct = dma_stats ? nullptr : g_mem; t.c.sleep_on = (u32*)sleep_on;
     t.res_ea = 0; t.atomic_ready = false; t.spin_count = 0;
     t.stalled = t.stall_notify = 0; t.held.clear();
     t.ev_status = t.ev_mask = 0; t.dec_base = kz_timebase(); t.out_full = false; t.in_mbox.clear();
 }
 static const bool hooks = [] { res_wake = wake_line; res_yield = [] { SwitchToThread(); }; return true; }();
+
+// ---- KZ_JOBCHECK=N: every Nth job runs twice, the second time from a tape of all it got from outside, with junk in the places that "loads" leaves out. What it puts out must be the same.
+struct Tape { std::vector<u8> d; size_t at = 0; bool replay = false, lost = false; u32 other = 0; std::string say; };
+// in: data goes to the program (and comes from the tape in the second run). True: the second run, nothing else is to be done
+static bool on_tape(SpuThread& t, u32 kind, u32 a, u32 b, void* data, u32 n, bool in) {
+    Tape& p = *t.tape; const u32 head[4] = { kind, a, b, n }; char line[160];
+    if (!p.replay) { p.d.insert(p.d.end(), (const u8*)head, (const u8*)head + 16); p.d.insert(p.d.end(), (const u8*)data, (const u8*)data + n); return false; }
+    if (p.lost) return !in; if (p.at + 16 + n > p.d.size() || memcmp(&p.d[p.at], head, 16)) {
+        u32 h[4] = {}; if (p.at + 16 <= p.d.size()) memcpy(h, &p.d[p.at], 16); p.lost = true; snprintf(line, sizeof line, " does %u %X %X %X instead of %u %X %X %X;", kind, a, b, n, h[0], h[1], h[2], h[3]); p.say += line; return !in; }
+    u8* x = &p.d[p.at + 16]; p.at += 16 + n;
+    if (in) memcpy(data, x, n); else if (memcmp(data, x, n)) { u32 i = 0; while (((u8*)data)[i] == x[i]) i++; i &= ~3u; if (!p.other++) { snprintf(line, sizeof line, " writes other data (%u) to %X from %X at +%X of %X: %08X, not %08X;", kind, b, a, i, n, _byteswap_ulong(*(u32*)((u8*)data + i)), _byteswap_ulong(*(u32*)(x + i))); p.say += line; } }
+    return true;
+}
 
 // ---- lines
 static __forceinline void copy128(void* d, const void* s) {
@@ -127,7 +142,7 @@ static void line_sleep(SpuThread& t, std::atomic<u32>& w, u32 want, u32 ms) { //
     s.store(0, std::memory_order_release);
 }
 static void getllar(SpuThread& t, u32 lsa, u32 ea) {
-    ea &= ~127u;
+    ea &= ~127u; if (t.tape && t.tape->replay && on_tape(t, 1, lsa, ea, t.ls + (lsa & 0x3FF80), 128, true)) { t.atomic_status = 4; t.atomic_ready = true; return; }
     t.res_ver = line_read(ea, t.res_data); t.res_ea = ea;
     copy128(t.ls + (lsa & 0x3FF80), t.res_data);
     // A program polling a line nobody touches: slow down, then sleep in short steps until the line changes.
@@ -137,19 +152,20 @@ static void getllar(SpuThread& t, u32 lsa, u32 ea) {
             if ((v & kResWaiters) || w.compare_exchange_strong(v, v | kResWaiters)) line_sleep(t, w, v | kResWaiters, 1);
         } }
     } else { t.spin_ea = ea; t.spin_ver = t.res_ver; t.spin_count = 0; }
-    t.atomic_status = 4; t.atomic_ready = true;
+    t.atomic_status = 4; t.atomic_ready = true; if (t.tape && !t.tape->replay) on_tape(t, 1, lsa, ea, t.ls + (lsa & 0x3FF80), 128, true);
 }
 static void putllc(SpuThread& t, u32 lsa, u32 ea) {
-    ea &= ~127u; bool ok = false;
+    ea &= ~127u; bool ok = false; if (t.tape && on_tape(t, 2, lsa, ea, t.ls + (lsa & 0x3FF80), 128, false)) { t.atomic_status = 0; t.atomic_ready = true; on_tape(t, 3, 0, 0, &t.atomic_status, 4, true); return; }
     if (t.res_ea == ea && ea) {
         auto& w = res_word(ea); u32 v = t.res_ver;
         if (res_lock_if(w, v)) { ok = line_store(ea, t.res_data, t.ls + (lsa & 0x3FF80)); res_unlock(w, v, ok); }
     }
     t.res_ea = 0; t.spin_count = 0; t.atomic_status = ok ? 0 : 1; t.atomic_ready = true;
+    if (t.tape) on_tape(t, 3, 0, 0, &t.atomic_status, 4, true);
     if (ok && ea == t.watch_line && t.line_stored) { t.wrote = t.ls + (lsa & 0x3FF80); t.line_stored(t, ea); t.wrote = nullptr; }
 }
 static void putlluc(SpuThread& t, u32 lsa, u32 ea) {
-    ea &= ~127u; auto& w = res_word(ea); u32 v = res_lock(w);
+    ea &= ~127u; if (t.tape && on_tape(t, 4, lsa, ea, t.ls + (lsa & 0x3FF80), 128, false)) { t.atomic_status = 2; t.atomic_ready = true; return; } auto& w = res_word(ea); u32 v = res_lock(w);
     copy128(g_mem + ea, t.ls + (lsa & 0x3FF80)); res_unlock(w, v, true);
     if (t.res_ea == ea) t.res_ea = 0;
     t.atomic_status = 2; t.atomic_ready = true;
@@ -158,12 +174,94 @@ static void putlluc(SpuThread& t, u32 lsa, u32 ea) {
 
 // ---- DMA
 thread_local std::string* dbg_dma;
+// KZ_DMASTATS=1: every 600 flips, what is copied per frame: program, direction, size, and whether it comes out of the game's executable (programs and their constants)
+static void dma_places(u32 lsa, u32 ea, u32 size) { // KZ_DMASTATS=2: the job manager's large ones
+    static std::mutex m; static std::map<std::pair<u32, u32>, std::pair<u64, u32>> all; static u64 from = gcm_flips(); std::lock_guard g(m); auto& e = all[{ ea, lsa }]; e.first++; e.second = size;
+    if (const u64 f = gcm_flips(); f >= from + 600) { std::vector<std::pair<u64, std::pair<u32, u32>>> v; for (auto& [k, x] : all) v.push_back({ x.first * x.second, k }); std::sort(v.rbegin(), v.rend()); std::string t; char b[96];
+        for (size_t i = 0; i < v.size() && i < 700; i++) { auto& x = all[v[i].second]; snprintf(b, sizeof b, " %X>%X+%X*%.1f", v[i].second.first, v[i].second.second, x.second, (double)x.first / (f - from)); t += b; } kz_log("DMA places %zu:%s", all.size(), t.c_str());
+        all.clear(); from = f; }
+}
+static void dma_count(const char* who, bool put, u32 ea, u32 size) {
+    static std::mutex m; static std::map<std::string, std::pair<u64, u64>> all; static u64 from = gcm_flips(); std::lock_guard g(m);
+    auto& e = all[std::string(who) + (put ? " put " : " get ") + (size <= 128 ? "128" : size <= 1024 ? "1K" : size <= 4096 ? "4K" : "16K") + (ea < 0x2000000 ? " exe" : "")]; e.first++; e.second += size;
+    if (const u64 f = gcm_flips(); f >= from + 600) { std::vector<std::pair<u64, std::string>> v; u64 sum = 0, n = 0; for (auto& [k, x] : all) { char b[96]; snprintf(b, sizeof b, " %s: %.0fx %.0f KB;", k.c_str(), (double)x.first / (f - from), x.second / 1024. / (f - from)); v.push_back({ x.second, b }); sum += x.second; n += x.first; }
+        std::sort(v.rbegin(), v.rend()); std::string t; for (size_t i = 0; i < v.size() && i < 40; i++) t += v[i].second; kz_log("DMA per frame: %.0f transfers, %.1f MB:%s", (double)n / (f - from), sum / 1048576. / (f - from), t.c_str()); all.clear(); from = f; }
+}
+// ---- loads. Before each job the job manager brings its whole program and all its inputs into the local store, several hundred times a frame: 100 MB, half of all that is copied. But the instructions
+// are not run from there, the memory behind the program's end is loaded with whatever follows it in the executable, and the light probe job reads some 2 of its 211 KB. docs/NATIVE.md
+struct CodeSpans { const char* name; std::vector<std::pair<u32, u32>> at; };
+static const CodeSpans code_spans[] = {
+#include "spu_code_spans.inc"                              // tools/analysis/spucode.py: local store addresses of nothing but instructions
+};
+// Work buffers the programs fill before they read them, and what their start code clears (the end of wws01 and wws02). The variables between them are read before they are set, so those are loaded,
+// and so is the 16 KB buffer of wws02 (20200): it puts out records with three bytes it never sets.
+static const CodeSpans work_buffers[] = { { "wws01", { { 0x8980, 0x18980 }, { 0x1B980, 0x28880 } } }, { "wws02", { { 0x10180, 0x20180 }, { 0x27800, 0x27A00 } } } };
+typedef std::vector<std::pair<u32, u32>> Unread;           // offsets in the image
+static const Unread& unread(const SpuProgram& p) {
+    static const std::map<const SpuProgram*, Unread> all = [] { std::map<const SpuProgram*, Unread> m; for (u32 i = 0; i < kSpuProgramCount; i++) { const SpuProgram& p = *kSpuPrograms[i]; Unread& u = m[&p]; if (strncmp(p.name, "wws", 3)) continue;
+        for (auto& c : code_spans) if (!strcmp(c.name, p.name)) for (auto [a, b] : c.at) u.push_back({ a - p.link_base, b - p.link_base }); for (auto& c : work_buffers) if (!strcmp(c.name, p.name)) for (auto [a, b] : c.at) u.push_back({ a - p.link_base, b - p.link_base }); std::sort(u.begin(), u.end()); } return m; }();
+    return all.at(&p);
+}
+const bool spu_jobs_checked = getenv("KZ_JOBCHECK");
+static const SpuProgram* image_at(u32 ea) { // is this the beginning of a program?
+    struct Seen { u32 ea; u8 id[16]; const SpuProgram* p; }; static thread_local Seen seen[64]; Seen& s = seen[(ea >> 7 ^ ea >> 13) & 63]; if (s.ea != ea || memcmp(s.id, g_mem + ea, 16)) { s.ea = ea; memcpy(s.id, g_mem + ea, 16); s.p = spu_find_program(s.id); } return s.p;
+}
+static void copy_image(SpuThread& t, u32 lsa, u32 ea, u32 size) {
+    u32 at = ea - t.image_ea; const u32 end = at + size; const auto copy = [&](u32 to) { if (to <= at) return; memcpy(t.ls + t.image_ls + at, g_mem + t.image_ea + at, to - at); if (dma_stats) dma_count("images", false, t.image_ea, to - at); };
+    if (!spu_jobs_checked) for (auto [a, b] : unread(*t.image)) { if (b <= at) continue; if (a >= end) break; copy(a); at = std::min(b, end); } copy(end);
+}
+static void settle(SpuThread& t, u32 k) { auto& l = t.later[k]; if (dma_stats) dma_count("settled", false, l.ea, l.size); memcpy(t.ls + l.ls, g_mem + l.ea, l.size); l = t.later[--t.later_n]; }
+void spu_settle(SpuThread& t) { while (t.later_n) settle(t, t.later_n - 1); }
+// True: done
+static bool load(SpuThread& t, bool put, u32 lsa, u32 ea, u32 size) {
+    for (u32 k = t.later_n; k--;) if (auto& l = t.later[k]; lsa < l.ls + l.size && l.ls < lsa + size) { if (!put && lsa <= l.ls && lsa + size >= l.ls + l.size) l = t.later[--t.later_n]; else settle(t, k); }
+    if (!t.loads || put || size < 256) return false;
+    if (!(t.image && ea - t.image_ea < t.image->mem_size && ea - t.image_ea == lsa - t.image_ls)) { t.image = image_at(ea); t.image_ea = ea; t.image_ls = lsa; }
+    if (t.image) { copy_image(t, lsa, ea, size); return true; }
+    if (t.loads < 2 || lsa < 0x4000 || size <= 4096) return false;
+    if (t.later_n) if (auto& l = t.later[t.later_n - 1]; l.ls + l.size == lsa && l.ea + l.size == ea) { l.size += size; return true; }
+    if (t.later_n == 16) return false; t.later[t.later_n++] = { lsa, ea, size }; return true;
+}
+u32 spu_job_check(SpuThread& t, const SpuProgram& p, u32 base, u32 target, u32 ret) {
+    static const u32 every = std::max(1, atoi(getenv("KZ_JOBCHECK"))); static thread_local u32 count; if (t.tape || !t.held.empty() || ++count % every) { if (!(spu_probes_in_place && !strcmp(p.name, "wws05"))) spu_settle(t); return spu_run(t.c, p, base, target, ret); }
+    struct Half { SpuContext c; u8 ls[kSpuLsSize]; u32 a[8]; bool b[2]; u64 dec; }; static thread_local Half* h0 = (Half*)_mm_malloc(sizeof(Half), 64), * h1 = (Half*)_mm_malloc(sizeof(Half), 64);
+    const auto keep = [&](Half& h) { h.c = t.c; memcpy(h.ls, t.ls, kSpuLsSize); const u32 a[8] = { t.res_ea, t.res_ver, t.atomic_status, t.stalled, t.stall_notify, t.ev_status, t.ev_mask, t.out_mbox }; memcpy(h.a, a, 32); h.b[0] = t.atomic_ready; h.b[1] = t.out_full; h.dec = t.dec_base; };
+    const auto back = [&](const Half& h) { t.c = h.c; memcpy(t.ls, h.ls, kSpuLsSize); t.res_ea = h.a[0]; t.res_ver = h.a[1]; t.atomic_status = h.a[2]; t.stalled = h.a[3]; t.stall_notify = h.a[4]; t.ev_status = h.a[5]; t.ev_mask = h.a[6]; t.out_mbox = h.a[7]; t.atomic_ready = h.b[0]; t.out_full = h.b[1]; t.dec_base = h.dec; };
+    SpuThread::Later later[16]; const u32 n = t.later_n; memcpy(later, t.later, sizeof later); spu_settle(t); t.c.mem = nullptr; const int loads = t.loads; t.loads = 0; keep(*h0); Tape tape; t.tape = &tape; const u32 r = spu_run(t.c, p, base, target, ret); keep(*h1);
+    static thread_local u32 seed = 0x9E3779B9u * (count + 1); u32 kind = 0; const auto junk = [&](u32 from, u32 size) { static const u32 fixed[4] = { 0xFFFFFFFF, 0, 0x7FC00000, 0x01010101 }; for (u32 i = 0; i < size; i += 4) { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; *(u32*)(t.ls + from + i) = kind < 4 ? fixed[kind] : seed; } };
+    const bool grid = n && spu_probes_in_place && !strcmp(p.name, "wws05");
+    const auto again = [&](const Unread& where, bool inputs) { // what is other this time
+        back(*h0); kind = (seed >> 7) % 8; tape.at = 0; tape.replay = true; tape.lost = false; tape.other = 0; tape.say.clear(); for (auto [a, b] : where) junk(base + a, b - a & ~3u);
+        if (inputs) { for (u32 k = 0; k < n; k++) junk(later[k].ls, later[k].size); memcpy(t.later, later, sizeof later); t.later_n = n; }
+        t.tape = &tape; const u32 r2 = spu_run(t.c, p, base, target, ret); t.tape = nullptr; t.later_n = 0;
+        if (r != r2) tape.say += " returns to another place;"; if (!tape.lost && tape.at != tape.d.size()) tape.say += " ends early;"; bool regs = false; for (u32 k = 80; k < 128; k++) regs |= memcmp(&t.c.r[k], &h1->c.r[k], 16) != 0; if (regs) tape.say += " other registers;";
+        const u32 sp = spu_word0(h0->c.r[1]) & kSpuLsMask; u32 other = 0; char q[140]; // the memory it leaves, less its image, inputs that were not loaded and the part below its stack
+        for (u32 a = 0xA00; a < kSpuLsSize; a += 16) {
+            if (a - base < p.mem_size || (a < sp && a > sp - 0x3000) || !memcmp(t.ls + a, h1->ls + a, 16)) continue; bool in = false; if (inputs) for (u32 k = 0; k < n; k++) in |= a - later[k].ls < later[k].size; if (in || other++ > 7) continue;
+            const u32* x = (const u32*)(t.ls + a), * y = (const u32*)(h1->ls + a); snprintf(q, sizeof q, " [%X: %08X %08X %08X %08X, not %08X %08X %08X %08X]", a, _byteswap_ulong(x[0]), _byteswap_ulong(x[1]), _byteswap_ulong(x[2]), _byteswap_ulong(x[3]), _byteswap_ulong(y[0]), _byteswap_ulong(y[1]), _byteswap_ulong(y[2]), _byteswap_ulong(y[3])); tape.say += q;
+        }
+        if (other) { snprintf(q, sizeof q, " leaves %u other quadwords (stack at %X)", other, sp); tape.say += q; } return !tape.say.empty();
+    };
+    u32 bytes = 0; for (auto [a, b] : unread(p)) bytes += b - a; if (grid) for (u32 k = 0; k < n; k++) bytes += later[k].size; again(unread(p), grid); const std::string say = tape.say;
+    static std::mutex m; static std::map<std::string, std::array<u64, 4>> all; static u64 runs; std::lock_guard g(m); auto& e = all[p.name]; e[0]++; e[1] += !say.empty(); e[2] += bytes; e[3] += tape.d.size(); runs++;
+    if (!say.empty() && (e[1] < 4 || !(e[1] & (e[1] - 1)))) { // which bytes make the difference?
+        Unread left(unread(p)), found; for (u32 k = 0; k < left.size() && found.size() < 24; k++) { if (!again({ left[k] }, false)) continue; auto [a, b] = left[k]; if (b - a <= 16) { found.push_back({ a, b }); continue; } const u32 h = a + (b - a + 16) / 32 * 16; left.push_back({ a, std::min(h, b) }); if (h < b) left.push_back({ h, b }); }
+        std::string f; char q[40]; for (auto [a, b] : found) { snprintf(q, sizeof q, " %X", base + a); f += q; } kz_log("job check %s at %X: with junk in %u KB it%s; because of%s", p.name, base, bytes >> 10, say.c_str(), f.c_str());
+    }
+    back(*h1); t.loads = loads; t.c.mem = spu_direct;
+    if (runs >= 1024 && !(runs & (runs - 1))) { std::string s; char b[100]; for (auto& [k, x] : all) { snprintf(b, sizeof b, " %s %llu (%llu differ, %llu KB junk each)", k.c_str(), (unsigned long long)x[0], (unsigned long long)x[1], (unsigned long long)(x[2] / x[0] >> 10)); s += b; } kz_log("job check: %llu jobs run twice:%s", (unsigned long long)runs, s.c_str()); }
+    return r;
+}
+bool spu_on_tape(SpuThread& t, u32& v, bool known) { return t.tape && (known ? !t.tape->replay : t.tape->replay) && on_tape(t, 9, 0, 0, &v, 4, true); }
 static void transfer(SpuThread& t, bool put, u32 lsa, u32 ea, u32 size) {
-    if (!size) return; if (dbg_dma) { char b[64]; snprintf(b, sizeof b, " %s %X %08X %X;", put ? "P" : "G", lsa, ea, size); *dbg_dma += b; }
+    if (!size) return; if (dma_stats) { static const bool places = *getenv("KZ_DMASTATS") == '2'; if (places && !put && size > 1024 && !strncmp(t.name, "policy", 6)) dma_places(lsa, ea, size); } if (dbg_dma) { char b[64]; snprintf(b, sizeof b, " %s %X %08X %X;", put ? "P" : "G", lsa, ea, size); *dbg_dma += b; }
     lsa &= kSpuLsMask;
     if (size > 0x4000 || (size < 16 ? (size & (size - 1)) || ((lsa ^ ea) & 15) || (ea & (size - 1)) : ((size | lsa | ea) & 15)))
         spu_die(t, "invalid DMA: %s lsa %X ea %08X size %X", put ? "PUT" : "GET", lsa, ea, size);
     u8* g = g_mem + ea; u8* l = t.ls + lsa; u8* d = put ? g : l; const u8* s = put ? l : g;
+    if (t.tape) { if (u32 room = kSpuLsSize - lsa; size > room) { transfer(t, put, lsa, ea, room); transfer(t, put, 0, ea + room, size - room); return; } if (put) { if (on_tape(t, 5, lsa, ea, l, size, false)) return; } else if (t.tape->replay) { if (on_tape(t, 6, lsa, ea, l, size, true)) return; } else { memcpy(l, g, size); on_tape(t, 6, lsa, ea, l, size, true); return; } }
+    else if ((t.loads | t.later_n) && lsa + size <= kSpuLsSize && load(t, put, lsa, ea, size)) return;
+    if (dma_stats) dma_count(t.name, put, ea, size);
     if (put && size <= 16) { switch (size) { case 1: *(volatile u8*)d = *(volatile u8*)s; break; case 2: *(volatile u16*)d = *(volatile u16*)s; break; case 4: *(volatile u32*)d = *(volatile u32*)s; break; case 8: *(volatile u64*)d = *(volatile u64*)s; break; default: _mm_store_si128((__m128i*)d, _mm_load_si128((const __m128i*)s)); } return lines_written(ea, size); }
     switch (size) { // single copy atomic, as on the console
     case 1: *(volatile u8*)d = *(volatile u8*)s; return;
@@ -234,11 +332,16 @@ static void poll_events(SpuThread& t) {
     if ((t.ev_mask & SPU_EV_DEC) && (s64)(kz_timebase() - t.dec_base) > 0) t.ev_status |= SPU_EV_DEC;
 }
 // Reservation loss is the only event a program can sleep for: everything else is raised by the program itself or by time.
+#ifdef _WIN32
+static constexpr u32 AWAKE_LOOKS = 256;         // about 50 us
+#else
+static constexpr u32 AWAKE_LOOKS = 40;          // some 7 us: a wake-up costs little there, and the processor's power is the graphics chip's too (0.5 ms a frame on a Steam Deck)
+#endif
 static u32 wait_event(SpuThread& t) {
     for (u32 n = 0;; n++) {
         poll_events(t);
         if (u32 e = t.ev_status & t.ev_mask) return e;
-        if (n < 256) { for (int i = 0; i < 8; i++) _mm_pause(); continue; }   // about 50 us
+        if (n < AWAKE_LOOKS) { for (int i = 0; i < 8; i++) _mm_pause(); continue; }
         if (!t.res_ea) {
             if (!(t.ev_mask & SPU_EV_DEC)) spu_die(t, "waits for events %X but holds no reservation", t.ev_mask);
             SwitchToThread(); continue;
@@ -262,8 +365,13 @@ static void interrupt_mbox(SpuThread& t, u32 v) {
 }
 
 // ---- channels
+static u32 read_channel(SpuThread& t, u32 ch);
 uint32_t kz::spu_rdch(SpuContext& c, uint32_t ch) {
-    SpuThread& t = spu_of(c);
+    SpuThread& t = spu_of(c); if (!t.tape || (ch != 0 && ch != 8 && ch != 29)) return read_channel(t, ch);
+    u32 v = 0; if (t.tape->replay && on_tape(t, 7, ch, 0, &v, 4, true)) return v; v = read_channel(t, ch); if (!t.tape->replay) on_tape(t, 7, ch, 0, &v, 4, true); return v;
+}
+static u32 read_channel(SpuThread& t, u32 ch) {
+    SpuContext& c = t.c;
     switch (ch) {
     case 0: return wait_event(t);
     case 8: return (u32)(t.dec_base - kz_timebase());
@@ -290,7 +398,7 @@ void kz::spu_wrch(SpuContext& c, uint32_t ch, uint32_t v) {
     case 23: if (v > 2) spu_die(t, "tag update request %X", v); t.c.tag_update = v; t.c.tag_requested = true; return;
     case 26: if (!(t.stalled >> (v & 31) & 1)) spu_die(t, "acknowledges a stall on tag %u, which is not stalled", v); resume(t, v & 31); return;
     case 28: if (t.out_full) spu_die(t, "outbound mailbox overrun"); t.out_mbox = v; t.out_full = true; return;
-    case 30: interrupt_mbox(t, v); return;
+    case 30: if (t.tape && on_tape(t, 8, 0, 0, &v, 4, false)) { t.out_full = false; return; } interrupt_mbox(t, v); return;
     case 69: return; // performance monitor bookmark (elf08): has no effect on the program
     }
     spu_die(t, "write of %08X to channel %u is not supported", v, ch);
@@ -298,7 +406,7 @@ void kz::spu_wrch(SpuContext& c, uint32_t ch, uint32_t v) {
 uint32_t kz::spu_rchcnt(SpuContext& c, uint32_t ch) {
     SpuThread& t = spu_of(c);
     switch (ch) {
-    case 0: poll_events(t); return (t.ev_status & t.ev_mask) != 0;
+    case 0: if (t.tape) spu_die(t, "KZ_JOBCHECK does not know the count of channel 0"); poll_events(t); return (t.ev_status & t.ev_mask) != 0;
     case 21: return 16;
     case 22: case 23: return 1;
     case 24: return t.c.tag_requested && (t.c.tag_update == 0 || !t.c.tag_mask || (t.c.tag_update == 2 ? !(t.c.tag_mask & t.stalled) : (t.c.tag_mask & ~t.stalled) != 0));

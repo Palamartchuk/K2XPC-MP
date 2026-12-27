@@ -86,7 +86,7 @@ struct PassBegin { VkRenderPass rp; VkFramebuffer fb; u32 w, h; u32 target, dept
 // Something laid over the frame when it is presented (trophies.cpp). page: x, y and the clip are in the menus' picture of 1280x720, which stands in the middle; otherwise it hangs top right, below the
 // FPS counter, x pixels further to the right. w, h: pixels, one to one from sx, sy of the image; fade 0 .. 1 (gone)
 struct Over { VkDescriptorSet set; bool page; float x, y, w, h, cx0, cy0, cx1, cy1; s32 sx, sy; float fade; };
-struct Present { std::vector<Over> over; Image* src = nullptr; VkRect2D rect{}; bool filter = true; Image* overlay = nullptr; VkDescriptorSet overlay_set = VK_NULL_HANDLE; VkPipeline overlay_pipe = VK_NULL_HANDLE; float colours = 1; VkDescriptorSet colours_set = VK_NULL_HANDLE; VkPipeline colours_pipe = VK_NULL_HANDLE; }; // overlay: the FPS counter (counter.cpp), top right. colours: not 1: SATURATION, src is drawn and not copied (saturation.cpp)
+struct Present { std::vector<Over> over; Image* src = nullptr; VkRect2D rect{}; bool filter = true; Image* overlay = nullptr; VkDescriptorSet overlay_set = VK_NULL_HANDLE; VkPipeline overlay_pipe = VK_NULL_HANDLE; float colours = 1; VkDescriptorSet colours_set = VK_NULL_HANDLE; VkPipeline colours_pipe = VK_NULL_HANDLE; bool hdr = false, scene = false; float white = 0, peak = 0; VkPipeline hdr_pipe = VK_NULL_HANDLE; }; // overlay: the FPS counter (counter.cpp), top right. colours: not 1: SATURATION, src is drawn and not copied (saturation.cpp). hdr: hdr.cpp; scene: src shows the game's scene, and its alpha says how far the HUD covers it; white, peak: nits
 
 // A copy out of the game's memory into upload memory that has been put off: the recorder does it before it records the batch, so that the queue thread, which everything waits for, does
 // not have to. The game may use that memory again once a label behind the draw says so, so chores_settle() comes before every label.
@@ -94,7 +94,7 @@ struct Chore { void (*run)(const Chore&); u8* dst; const u8* src; u32 n; u32 a =
 struct Cmd { enum Type : u8 { DRAW, PASS, END, FN, QUERY, QUERY_END } type; u32 index; };
 using Fn = std::function<void(VkCommandBuffer)>;
 
-struct Upload { VkImage i; VkImageAspectFlags aspect; VkImageLayout from, to; bool waits; std::vector<VkBufferImageCopy> regions; }; // waits: an earlier batch may still read the image
+struct Upload { VkImage i; VkImageAspectFlags aspect; VkImageLayout from, to; bool waits; std::vector<VkBufferImageCopy> regions; VkBufferImageCopy one{}; }; // one: instead of regions, if those are empty. // waits: an earlier batch may still read the image
 struct Batch {
     u64 id = 0; VkCommandPool pool = VK_NULL_HANDLE; VkCommandBuffer pre_cb, cb; VkFence fence = VK_NULL_HANDLE; std::atomic<bool> submitted{ false };
     std::vector<Cmd> cmds; std::vector<DrawCmd> draws; std::vector<PassBegin> passes; std::vector<Fn> fns, pre; std::vector<Upload> uploads; bool pre_waits = false; /* pre overwrites vertices that an earlier batch may still read */
@@ -116,6 +116,7 @@ void batch_wait(u64 id);                                               // return
 void batch_poll();                                                     // runs done lists of finished batches without waiting
 bool batch_busy();                                                     // anything submitted and not finished?
 u64 batch_finished();                                                  // id of the last finished batch
+bool short_ways();                                                       // KZ_SHORT_WAYS=0: the graphics card's work as it was before 25 December 2026 (docs/NATIVE.md); 2: by turns of two seconds, for measurements
 extern const bool marks_on;                                             // KZ_GPU_PASSES
 inline void cmd_fn(Fn f, const char* what = __builtin_FUNCTION(), u32 line = __builtin_LINE()) { cur->cmds.push_back({ Cmd::FN, (u32)cur->fns.size() }); cur->fns.push_back(std::move(f)); if (marks_on) { cur->fn_names.resize(cur->fns.size()); cur->fn_names.back() = { what, line }; } }
 void image_release(Image* i);                                          // destroyed when the GPU no longer needs it
@@ -134,6 +135,7 @@ RingPtr vring_alloc(u32 size, u32 phase);                              // off is
 
 // Layout transitions, with a full dependency on earlier writes. Must be called outside a render pass.
 void image_use(Image* i, VkImageLayout to, bool will_write);
+void pre_upload(Image* i, const VkBufferImageCopy& region);
 void pre_upload(Image* i, std::vector<VkBufferImageCopy> regions);     // ring -> image, before the batch's draws; the image must be new to this batch
 extern VkDescriptorSetLayout set_state, set_tex, set_capture; extern VkPipelineLayout pipe_layout;
 extern VkDescriptorSet state_set;

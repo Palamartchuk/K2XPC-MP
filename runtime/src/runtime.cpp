@@ -223,7 +223,7 @@ void sleep_us(u64 us) {
     }
 #ifndef _WIN32
     else if (us > 5) nap(us);
-    else if (t - polling_since > hz / 100000) nap(15); // the main thread asks some thousand times a frame, 1 us apart, whether jobs are done; the first 10 us awake, then with short sleeps
+    else if (t - polling_since > hz / 100000) nap(40); // the main thread asks some thousand times a frame, 1 us apart, whether jobs are done; the first 10 us awake, then with short sleeps (15 us: 6,500 calls a second and 0.3 ms more a frame)
 #endif
     else for (const u64 end = t + us * hz / 1000000; now() < end;) { if (us > 20) SwitchToThread(); for (int i = 0; i < 8; i++) _mm_pause(); }
     last = now();
@@ -232,8 +232,11 @@ void sleep_us(u64 us) {
 // The engine's pause between two looks at something it waits for (sys_timer_usleep). Where the main thread waits for all jobs of a frame (1.29: sub_62720) it looks once per
 // millisecond, which costs nothing at 30 fps; here it looks at the same counters all the time and goes on when all are zero.
 extern std::atomic<u64> main_loop_start; // sampler.cpp
+// KZ_LOAD_LOG=1: how long each stop for loading was
+static const bool load_log = getenv("KZ_LOAD_LOG") != nullptr; static thread_local struct { u64 from = 0, last = 0; u32 lr = 0; } load_stop;
 void game_sleep(PPUContext& ctx) {
     const u64 us = ctx.r[3];
+    if (load_log && load_stop.from && gcm_time_ns() - load_stop.last > 12000000) { kz_log("load wait: %.0f ms (%X)", (load_stop.last - load_stop.from) / 1e6, load_stop.lr); load_stop.from = 0; }
     if ((u32)ctx.lr == 0x627CC && us <= 1000 && short_poll()) {
         const u32 n = ld32(g_mem + 0x11F1460), table = ld32(g_mem + 0x11F1464); if (n && n <= 64 && table) {
             for (const u64 t0 = gcm_time_ns(); gcm_time_ns() - t0 < us * 1000;) { bool busy = false; for (u32 i = 0; i < n && !busy; i++) busy = ld32(g_mem + ld32(g_mem + table + i * 4) + 16) != 0; if (!busy) { main_loop_start = gcm_time_ns(); return; }
@@ -242,8 +245,21 @@ void game_sleep(PPUContext& ctx) {
 #endif
                 if (static const bool tl = getenv("KZ_TIMELINE"); tl) { static u32 last; u32 m = 0; for (u32 i = 0; i < n; i++) if (ld32(g_mem + ld32(g_mem + table + i * 4) + 16)) m |= 1u << i; if (m != last) timeline("busy queues", last = m, ld32(g_mem + table + 4 * __builtin_ctz(m | 1u << 31))); } for (int i = 0; i < 24; i++) _mm_pause(); }
             return; } }
+    // The thread that loads the parts of a level (6682E8) looks for work every 60 ms, says that it is done only after another 60 ms, and looks every 10 ms whether the frames that still showed the old part are over. While
+    // the game stands still for it, it looks as often as the game does, and else every 10 ms: what is loaded in time stops nothing.
+    static std::mutex load_lock; static std::condition_variable load_asked; static u64 load_asks = 0, load_frames = 0; // under the lock; the second one: when it last waited for frames
+    if (us == 60000 || us == 10000) if (static thread_local const bool loads = tl_thread && tl_thread->name == "Asset Streaming Thread"; loads) {
+        std::unique_lock l(load_lock); const u64 seen = load_asks; const bool frames = us == 10000; if (frames) load_frames = gcm_time_ns();
+        // It counts how often it looks for the frames, and gives up (it stops the game) after 500 times, 5 s: there it only looks early when a frame has come.
+        const auto count = [] { return ld32(g_mem + ld32(g_mem + 0xED1340) + 968); }; const u32 had = frames ? count() : 0; load_asked.wait_for(l, std::chrono::milliseconds(10), [&] { return load_asks != seen && (!frames || count() != had); }); return; }
     // "Is it loaded yet?" (667E38, 667EC8, 668C30): the engine looks ten times a second while the game stands still, when a new part of a level is due or a checkpoint comes. Looking again after 1 ms ends that stop as soon as the data is there.
-    if (us == 100000) { static const u32 poll = [] { const char* e = getenv("KZ_LOAD_POLL"); return e ? (u32)atoi(e) : 1000u; }(); sleep_us(poll); return; }
+    if (us == 100000) { static const u32 poll = [] { const char* e = getenv("KZ_LOAD_POLL"); return e ? (u32)atoi(e) : 1000u; }(); if (poll < 5000) {
+            bool frames; const u64 now = gcm_time_ns(); { std::lock_guard l(load_lock); load_asks++; frames = now - load_frames < 20000000; } load_asked.notify_one();
+            // It waits for four frames, and the loading screen (2E6F98) draws one every 33 ms: it keeps the time of the last one here. For these four it may draw as often as the game does at 120 frames a second, each when the one before has been shown.
+            if (static u64 drawn = 0, shown = ~0ull; frames && now - drawn >= 8000000 && gcm_flips() != shown) { drawn = now; shown = gcm_flips(); stf32(g_mem + 0xF09D58, -1e6f); }
+        }
+        if (load_log) { if (!load_stop.from) { load_stop.from = gcm_time_ns(); load_stop.lr = (u32)ctx.lr; } sleep_us(poll); load_stop.last = gcm_time_ns(); return; }
+        sleep_us(poll); return; }
     sleep_us(us);
 }
 

@@ -35,6 +35,9 @@ void thread_critical() {}
 int pad_prompts() { return 0; }
 u64 gcm_flips() { return 0; }
 void display_window(void*) {}
+#ifndef _WIN32
+void display_frame_done(double) {} // the tests have no screen to follow
+#endif
 
 #include <atomic>
 std::atomic<int> shot_live{ 0 }; // port_settings.cpp

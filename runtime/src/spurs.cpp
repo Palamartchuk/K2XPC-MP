@@ -41,6 +41,13 @@ void kick(Inst& in, u32 n, u32 groups) {
         if (k >= s) WakeByAddressAll(&b.epoch); else while (k--) WakeByAddressSingle(&b.epoch);
     }
 }
+// How many more SPUs a workload can use, now that its ready count is this. All that slept used to be woken for each job that was added, some 400 times a frame in a fight; one of them found it and the others went
+// back to sleep, and both waking and falling asleep cost the processor more than many a job. cont is read without the lock: whoever is about to leave looks again afterwards, and the bell has rung in any case.
+static bool few_wakes() { static const int way = [] { const char* e = getenv("KZ_KICK"); return e ? atoi(e) : 1; }(); return way == 1 || (way == 2 && !(gcm_time_ns() / 2000000000 & 1)); } // 0: all of them; 2: by turns, for measurements
+static u32 hands_wanted(Inst& in, u32 i, u32 ready) {
+    auto& w = in.w[i]; if (w.ts || !few_wakes()) return in.nspus; for (u32 s = 0; s < in.nspus; s++) if (!w.prio[s]) return in.nspus; // not every SPU may take it: the right one has to hear of it
+    const u32 want = ready ? ready + w.idle_request : 0, have = std::atomic_ref<u32>(w.cont).load(std::memory_order_relaxed); return want > have ? std::min(want - have, in.nspus) : 0;
+}
 static void finish_shutdown(Inst& in, u32 wid) { // lock held
     auto& w = in.w[wid]; if (w.state != ST_SHUTTING_DOWN || w.cont) return;
     w.state = ST_REMOVABLE; st8(P(in.ea + S_STATE + wid), ST_REMOVABLE);
@@ -54,7 +61,7 @@ static void shut_down(Inst& in, u32 wid) { // lock held
 // An SPU program changed the first line of CellSpurs: a ready count, a signal, or a message to the system service.
 static void spurs_line_stored(SpuThread& t, u32 ea) {
     Inst& in = *((Worker*)t.owner)->in; u8* g = P(ea); u32 more = 0, who = 0;
-    for (u32 i = 0; i < WKL_MAX; i++) if (g[S_READY + i] > t.res_data[S_READY + i]) more = in.nspus, who |= 1u << in.w[i].group;
+    for (u32 i = 0; i < WKL_MAX; i++) if (const u32 now = g[S_READY + i]; now > t.res_data[S_READY + i]) more += hands_wanted(in, i, now), who |= 1u << in.w[i].group;
     if (int from = ((Worker*)t.owner)->wid; t.wrote && from >= 0) for (u32 i = 0; i < WKL_MAX; i++) // what this program itself changed: it has added a job to another list
         if (t.wrote[S_READY + i] > t.res_data[S_READY + i] && (int)i != from) {
             if (in.w[from].ts) { const u64 key = (u64)i << 32 | (u32)ld64(t.ls + LS_TASKSET + T_INFO + 16); for (auto& f : in.feeders) { u64 v = f.load(std::memory_order_relaxed); if (v == key || (!v && f.compare_exchange_strong(v, key)) || v == key) break; } }
@@ -66,7 +73,7 @@ static void spurs_line_stored(SpuThread& t, u32 ea) {
         line_update(ea, [](u8* l) { l[S_MESSAGE] = 0; return true; });
         std::lock_guard l(in.m); for (u32 i = 0; i < WKL_MAX; i++) if (P(ea + S_STATE)[i] == ST_SHUTTING_DOWN) shut_down(in, i);
     }
-    if (more) kick(in, more, who);
+    if (who) kick(in, more, who);
 }
 
 // ---- choosing work. All of it under the instance lock.
@@ -114,6 +121,7 @@ static u32 poll_workload(Worker& me) {
 
 // ---- programs
 static const bool trace = [] { const char* e = getenv("KZ_SPU_LOG"); return e && *e == '1'; }(); // logs every job and task
+static const bool plain_loads = [] { const char* e = getenv("KZ_LOADS"); return e && *e == '0'; }(); // see "loads" in spu.cpp
 static void kernel_area(SpuThread& s, Worker& me, u32 wid) {
     Inst& in = *me.in; Workload& w = in.w[wid];
     st64(s.ls + LS_SPURS, in.ea); ls_w32(s, LS_SPURS + 8, me.num); ls_w32(s, LS_SPURS + 12, KERNEL_TAG);
@@ -155,21 +163,25 @@ static u32 policy_ext(SpuThread& s, u32 target) {
     if (target == KERNEL_EXIT) return kSpuExit;
     if (target == KERNEL_SELECT) {
         if (spu_word0(c.r[3]) != 1) spu_die(s, "SPURS kernel select with argument %X", spu_word0(c.r[3]));
-        c.r[3] = spu_pref(poll_workload(me)); return ret;
+        { u32 to = 0; extern bool spu_on_tape(SpuThread&, u32&, bool); if (!spu_on_tape(s, to, false)) { to = poll_workload(me); spu_on_tape(s, to, true); } c.r[3] = spu_pref(to); } return ret;
     }
-    if (target - LS_POLICY < pm.mem_size) return spu_run(c, pm, LS_POLICY, target, ret); // a job uses the job API
+    if (target - LS_POLICY < pm.mem_size) { // a job uses the job API
+        u8* const mem = c.mem; const int loads = s.loads; if (!plain_loads) { s.loads = 1; c.mem = nullptr; } const u32 r = spu_run(c, pm, LS_POLICY, target, ret); s.loads = loads; c.mem = mem; return r;
+    }
     // A job. The job manager keeps the module's address at 0x1320.
     u32 base = ls32(s, 0x1320) & kSpuLsMask;
     if (!(me.job && me.job_base == base && !memcmp(s.ls + base, me.job->guid, 16))) { me.job = base >= LS_IMAGE && !(base & 15) ? spu_find_program(s.ls + base) : nullptr; me.job_base = base; }
     const u64 t0 = jobs_on ? gcm_time_ns() : 0;
     if (!me.job || target - base >= me.job->mem_size) if (auto* g = find_plugin(s, me, target)) {
-        auto* p = g->p; const char* caller = s.name; s.name = p->name; u32 r = spu_run(c, *p, g->base, target, ret); s.name = caller; return r;
+        spu_settle(s); auto* p = g->p; const char* caller = s.name; s.name = p->name; u32 r = spu_run(c, *p, g->base, target, ret); s.name = caller; return r;
     }
     if (!me.job || target - base >= me.job->mem_size) spu_die(s, "branch to %05X, which belongs to no known module (job module at %05X)", target, base);
     s.name = me.job->name; me.in->jobs++; if (trace) kz_log("SPU %08X.%u workload %d: job %s", me.in->ea, me.index, me.wid, s.name);
      static const u32 dbg_post = getenv("KZ_DBG_POST") ? atoi(getenv("KZ_DBG_POST")) : 0; extern thread_local std::string* dbg_dma; std::string dbg_text; const bool dbg = dbg_post && gcm_flips() >= dbg_post && gcm_flips() < dbg_post + 3 && me.job->name[0] == 'w' && atoi(me.job->name + 3) >= 6 && atoi(me.job->name + 3) <= 22;
      if (dbg) { char b[64]; snprintf(b, sizeof b, "POST flip %u spu %u %s r3 %X:", gcm_flips(), me.index, me.job->name, spu_word0(c.r[3])); dbg_text = b; const u32 cx = spu_word0(c.r[3]) & kSpuLsMask; for (u32 i = 0; i < 0x40; i += 4) { snprintf(b, sizeof b, " %08X", ls32(s, cx + i)); dbg_text += b; } const u32 u = ls32(s, cx + 0x20) & kSpuLsMask; dbg_text += " USER"; for (u32 i = 0; i < 0x100; i += 4) { snprintf(b, sizeof b, " %08X", ls32(s, u + i)); dbg_text += b; } dbg_text += " DMA"; c.mem = nullptr; dbg_dma = &dbg_text; }
-     const SpuProgram* ran = me.job; u32 r = spu_run(c, *me.job, base, target, ret); if (dbg) { dbg_dma = nullptr; c.mem = g_mem; static FILE* const f = fopen("build/runs/post.txt", "w"); dbg_text += "\n"; fwrite(dbg_text.data(), 1, dbg_text.size(), f); fflush(f); } s.name = pm.name; if (jobs_on) { u64 n = gcm_time_ns() - t0; if (job_stats) job_count(ran->name, n); timeline(ran->name, me.index | GetCurrentProcessorNumber() << 16, (u32)n); } return r;
+     const SpuProgram* ran = me.job; static const SpuProgram* probes = [] { for (u32 i = 0; i < kSpuProgramCount; i++) if (!strcmp(kSpuPrograms[i]->name, "wws05")) return kSpuPrograms[i]; return (const SpuProgram*)nullptr; }();
+     if (s.later_n && !spu_jobs_checked && !(spu_probes_in_place && ran == probes)) spu_settle(s); const int loads = s.loads; if (loads) c.mem = spu_direct; s.loads = 0; // what the job itself loads it wants at once
+     u32 r = spu_jobs_checked && loads ? spu_job_check(s, *me.job, base, target, ret) : spu_run(c, *me.job, base, target, ret); s.loads = loads; if (loads) c.mem = nullptr; if (dbg) { dbg_dma = nullptr; c.mem = g_mem; static FILE* const f = fopen("build/runs/post.txt", "w"); dbg_text += "\n"; fwrite(dbg_text.data(), 1, dbg_text.size(), f); fflush(f); } s.name = pm.name; if (jobs_on) { u64 n = gcm_time_ns() - t0; if (job_stats) job_count(ran->name, n); timeline(ran->name, me.index | GetCurrentProcessorNumber() << 16, (u32)n); } return r;
 }
 static void run_policy(Worker& me, u32 wid) {
     SpuThread& s = *me.spu; Workload& w = me.in->w[wid];
@@ -177,8 +189,10 @@ static void run_policy(Worker& me, u32 wid) {
     memcpy(s.ls + LS_POLICY, P(w.module), w.size);
     me.policy = spu_find_program(s.ls + LS_POLICY); if (!me.policy) kz_fatal(nullptr, "SPURS policy module at %08X was not recompiled", w.module);
     spu_reset(s); kernel_area(s, me, wid); s.name = me.policy->name; s.ext = policy_ext; s.stop = nullptr; s.event = port_event; me.job = nullptr;
+    s.later_n = 0; s.image = nullptr; static const bool turns = [] { const char* e = getenv("KZ_LOADS"); return e && *e == '2'; }(); // KZ_LOADS=0: load everything; 2: every other two seconds, to compare the frame times (tools/bench/turns.py)
+    s.loads = plain_loads || (turns && gcm_time_ns() / 2000000000 % 2) || strcmp(me.policy->name, "policy0") ? 0 : spu_probes_in_place ? 2 : 1; if (s.loads) s.c.mem = nullptr;
     s.c.r[0] = spu_pref(KERNEL_EXIT); s.c.r[3] = spu_pref(0x100); s.c.r[4] = pref64(w.arg);
-    spu_run(s.c, *me.policy, LS_POLICY, me.policy->entry, KERNEL_EXIT);
+    spu_run(s.c, *me.policy, LS_POLICY, me.policy->entry, KERNEL_EXIT); s.later_n = 0; s.loads = 0;
     if (!s.held.empty()) spu_die(s, "the policy module left with stalled DMA lists");
 }
 
@@ -466,7 +480,7 @@ HLE(cellSpursReadyCountStore) { // (spurs, id, value)
         static FILE* const f = fopen("build/runs/postlists.txt", "w"); const u32 d = (u32)w.arg; for (int k = 0; k < 4; k++) { const u32 n = ld32(P(d + 0x20 + 4 * k)), arr = ld32(P(d + 0x30 + 4 * k)), said = ld16(P(d + 0x40 + 16 * k)); fprintf(f, "flip %u lr %X thread kind %d entries %u at %08X announced %u, value %u\n", gcm_flips(), (u32)ctx.lr, k, n, arr, said, v);
           if (k == (int)ld8(P(d + 0x10 + 4)) || said) for (u32 q = 0; q < n && q < 64; q++) { const u64 e = ld64(P(arr + q * 8)); if (e) fprintf(f, "   entry %u: %016llX\n", q, e); } }
         fprintf(f, "  stack:"); for (u32 sp = (u32)ctx.r[1], q = 0; q < 12 && sp; q++) { sp = (u32)ld64(P(sp)); if (!sp) break; fprintf(f, " %X", (u32)ld64(P(sp + 16))); } fprintf(f, "\n"); fprintf(f, "  data:"); for (u32 q = 0; q < 0x80; q += 4) fprintf(f, " %08X", ld32(P(d + q))); fprintf(f, "\n"); fflush(f); (void)seen; } }
-    line_update(in->ea, [&](u8* g) { g[S_READY + i] = (u8)v; return true; }); if (v) kick(*in, in->nspus, 1u << in->w[i].group); RET(OK);
+    line_update(in->ea, [&](u8* g) { g[S_READY + i] = (u8)v; return true; }); if (v) kick(*in, hands_wanted(*in, i, v), 1u << in->w[i].group); RET(OK);
 }
 HLE(cellSpursRequestIdleSpu) { INST(in, A(0)); if (A32(2) > 7) RET(POLICY_E | E_INVAL); WKL(in, A32(1)); w.idle_request = A32(2); lock.unlock(); kick(*in, in->nspus); RET(OK); } // (spurs, id, count)
 HLE(cellSpursSetPriorities) { // (spurs, id, priorities[8])

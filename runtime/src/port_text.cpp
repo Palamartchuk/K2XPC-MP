@@ -26,7 +26,7 @@ static const char* const table[] = {
     "MOUSE AND KEYBOARD|SOURIS ET CLAVIER|MOUSE E TASTIERA|MAUS UND TASTATUR|RATÓN Y TECLADO|MUIS EN TOETSENBORD|RATO E TECLADO|MUS OG TASTATUR|HIIRI JA NÄPPÄIMISTÖ|MUS OG TASTATUR|MYSZ I KLAWIATURA|MUS OCH TANGENTBORD|МЫШЬ И КЛАВИАТУРА|マウスとキーボード|마우스 및 키보드|滑鼠與鍵盤",
     "Change the controls|Modifier les commandes|Modifica i controlli|Steuerung ändern.|Cambiar los controles|De besturing aanpassen|Alterar os controlos|Skift styring|Muuta ohjauskomentoja|Endre kontrollene|Zmień sterowanie|Ändra kontrollerna|Изменить управление|操作設定の変更|컨트롤 설정 변경|變更操作方式。",
     "CONTROLLER|MANETTE|CONTROLLER|CONTROLLER|MANDO|CONTROLLER|COMANDO|CONTROLLER|OHJAIN|HÅNDKONTROLL|KONTROLER|HANDKONTROLL|КОНТРОЛЛЕР|コントローラ|컨트롤러|遊戲手把",
-    "Vibration, input delay, gyro and dead zones|Vibrations, délai, gyroscope et zones mortes|Vibrazione, ritardo, giroscopio e zone morte|Vibration, Verzögerung, Gyro und Totzonen ändern.|Vibración, retardo, giroscopio y zonas muertas|Trillen, vertraging, gyro en dode zones|Vibração, atraso, giroscópio e zonas mortas|Vibration, forsinkelse, gyro og dødzoner|Värinä, viive, gyro ja kuolleet alueet|Vibrasjon, forsinkelse, gyro og dødsoner|Wibracje, opóźnienie, żyroskop i martwe strefy|Vibration, fördröjning, gyro och dödzoner|Вибрация, задержка, гироскоп и мёртвые зоны|振動、入力の遅延、ジャイロ、デッドゾーン|진동, 입력 지연, 자이로, 데드존|震動、輸入延遲、陀螺儀與死區。",
+    "Buttons, sensitivity, presets, vibration and gyro|Boutons, sensibilité, préréglages, vibrations et gyroscope|Pulsanti, sensibilità, preimpostazioni, vibrazione e giroscopio|Tasten, Empfindlichkeit, Voreinstellungen, Vibration und Gyro.|Botones, sensibilidad, ajustes guardados, vibración y giroscopio|Knoppen, gevoeligheid, voorinstellingen, trillen en gyro|Botões, sensibilidade, predefinições, vibração e giroscópio|Knapper, følsomhed, forindstillinger, vibration og gyro|Painikkeet, herkkyys, esiasetukset, värinä ja gyro|Knapper, følsomhet, forhåndsvalg, vibrasjon og gyro|Przyciski, czułość, zestawy, wibracje i żyroskop|Knappar, känslighet, förinställningar, vibration och gyro|Кнопки, чувствительность, наборы, вибрация и гироскоп|ボタン、感度、プリセット、振動、ジャイロ|버튼, 감도, 프리셋, 진동, 자이로|按鈕、靈敏度、預設組、震動與陀螺儀。",
     "LANGUAGE|LANGUE|LINGUA|SPRACHE|IDIOMA|TAAL|IDIOMA|SPROG|KIELI|SPRÅK|JĘZYK|SPRÅK|ЯЗЫК|言語|언어|語言",
     "Change the language of the game|Modifier la langue du jeu|Modifica la lingua del gioco|Sprache des Spiels ändern.|Cambiar el idioma del juego|De taal van het spel aanpassen|Alterar o idioma do jogo|Skift spillets sprog|Muuta pelin kieltä|Endre språket i spillet|Zmień język gry|Ändra spelets språk|Изменить язык игры|ゲームの言語の変更|게임 언어 변경|變更遊戲的語言。",
     "BACK|RETOUR|INDIETRO|ZURÜCK|ATRÁS|TERUG|VOLTAR|TILBAGE|TAKAISIN|TILBAKE|WSTECZ|TILLBAKA|НАЗАД|戻る|뒤로|返回",
@@ -38,6 +38,10 @@ static const char* const table[] = {
     // ---- DISPLAY, GRAPHICS, CONTROLLER: 280 of the page's units for the name, about 180 for the value
     "DISPLAY MODE|MODE D'AFFICHAGE|MODALITÀ SCHERMO|ANZEIGEMODUS|MODO DE PANTALLA|WEERGAVEMODUS|MODO DE ECRÃ|SKÆRMTILSTAND|NÄYTTÖTILA|SKJERMMODUS|TRYB EKRANU|SKÄRMLÄGE|РЕЖИМ ЭКРАНА|画面モード|화면 모드|顯示模式",
     "SATURATION|SATURATION|SATURAZIONE|FARBSÄTTIGUNG|SATURACIÓN|VERZADIGING|SATURAÇÃO|FARVEMÆTNING|VÄRIKYLLÄISYYS|FARGEMETNING|NASYCENIE|FÄRGMÄTTNAD|НАСЫЩЕННОСТЬ|彩度|채도|飽和度",
+    "HDR|HDR|HDR|HDR|HDR|HDR|HDR|HDR|HDR|HDR|HDR|HDR|HDR|HDR|HDR|HDR",
+    "HDR BRIGHTNESS|LUMINOSITÉ HDR|LUMINOSITÀ HDR|HDR-HELLIGKEIT|BRILLO HDR|HDR-HELDERHEID|BRILHO HDR|HDR-LYSSTYRKE|HDR-KIRKKAUS|HDR-LYSSTYRKE|JASNOŚĆ HDR|HDR-LJUSSTYRKA|ЯРКОСТЬ HDR|HDRの明るさ|HDR 밝기|HDR亮度",
+    "HDR HIGHLIGHTS|HAUTES LUMIÈRES HDR|ALTE LUCI HDR|HDR-SPITZLICHTER|LUCES ALTAS HDR|HDR-HOOGLICHTEN|REALCES HDR|HDR-HØJLYS|HDR-HUIPPUVALOT|HDR-HØYLYS|ŚWIATŁA HDR|HDR-HÖGDAGRAR|БЛИКИ HDR|HDRハイライト|HDR 하이라이트|HDR高光",
+    "NOT AVAILABLE|NON DISPONIBLE|NON DISPONIBILE|NICHT VERFÜGBAR|NO DISPONIBLE|NIET BESCHIKBAAR|INDISPONÍVEL|IKKE TILGÆNGELIG|EI KÄYTETTÄVISSÄ|IKKE TILGJENGELIG|NIEDOSTĘPNE|EJ TILLGÄNGLIGT|НЕДОСТУПНО|使用不可|사용 불가|無法使用",
     "RESOLUTION|RÉSOLUTION|RISOLUZIONE|AUFLÖSUNG|RESOLUCIÓN|RESOLUTIE|RESOLUÇÃO|OPLØSNING|TARKKUUS|OPPLØSNING|ROZDZIELCZOŚĆ|UPPLÖSNING|РАЗРЕШЕНИЕ|解像度|해상도|解析度",
     "MSAA|MSAA|MSAA|MSAA|MSAA|MSAA|MSAA|MSAA|MSAA|MSAA|MSAA|MSAA|MSAA|MSAA|MSAA|MSAA",
     "SHADOW QUALITY|QUALITÉ DES OMBRES|QUALITÀ OMBRE|SCHATTENQUALITÄT|CALIDAD DE SOMBRAS|SCHADUWKWALITEIT|QUALIDADE SOMBRAS|SKYGGEKVALITET|VARJOJEN LAATU|SKYGGEKVALITET|JAKOŚĆ CIENI|SKUGGKVALITET|КАЧЕСТВО ТЕНЕЙ|影の品質|그림자 품질|陰影品質",
@@ -114,7 +118,12 @@ static const char* const table[] = {
     "MIN|MIN|MIN|MIN|MIN|MIN|MIN|MIN|MIN|MIN|MIN|MIN|МИН|分|분|分",
     "SEC|S|SEC|SEK|S|SEC|S|SEK|S|SEK|SEK|SEK|СЕК|秒|초|秒",
     "Change the rules of the match|Changer les règles de la partie|Cambia le regole della partita|Regeln des Spiels ändern|Cambia las reglas de la partida|Wijzig de regels van de match|Altera as regras da partida|Skift kampens regler|Muuta ottelun sääntöjä|Endre kampens regler|Zmień zasady meczu|Ändra matchens regler|Измените правила матча|試合のルールを変更|경기 규칙을 변경합니다|變更比賽規則",
+    "BADGES|BADGES|DISTINTIVI|ABZEICHEN|INSIGNIAS|BADGES|INSÍGNIAS|EMBLEMER|MERKIT|MERKER|ODZNAKI|MÄRKEN|ЗНАЧКИ|バッジ|배지|徽章",
+    "Choose the badges of the match|Choisir les badges de la partie|Scegli i distintivi della partita|Abzeichen des Spiels wählen|Elige las insignias de la partida|Kies de badges van de match|Escolhe as insígnias da partida|Vælg kampens emblemer|Valitse ottelun merkit|Velg kampens merker|Wybierz odznaki meczu|Välj matchens märken|Выберите значки матча|試合で使うバッジを選択|경기에 쓸 배지를 선택합니다|選擇比賽的徽章",
     "Choose the weapons of the match|Choisir les armes de la partie|Scegli le armi della partita|Waffen des Spiels wählen|Elige las armas de la partida|Kies de wapens van de match|Escolhe as armas da partida|Vælg kampens våben|Valitse ottelun aseet|Velg kampens våpen|Wybierz bronie meczu|Välj matchens vapen|Выберите оружие матча|試合で使う武器を選択|경기에 쓸 무기를 선택합니다|選擇比賽的武器",
+    "GYRO TYPE|TYPE DE GYROSCOPE|TIPO DI GIROSCOPIO|GYRO-TYP|TIPO DE GIROSCOPIO|TYPE GYRO|TIPO DE GIROSCÓPIO|GYROTYPE|GYRON TYYPPI|GYROTYPE|TYP ŻYROSKOPU|GYROTYP|ТИП ГИРОСКОПА|ジャイロの種類|자이로 유형|陀螺儀類型",
+    "PLAYER SPACE|ESPACE JOUEUR|SPAZIO GIOCATORE|SPIELERBEZOGEN|ESPACIO JUGADOR|T.O.V. SPELER|ESPAÇO JOGADOR|SPILLERRELATIV|PELAAJAN MUKAAN|SPILLERRELATIV|WZGLĘDEM GRACZA|SPELARRELATIV|ОТНОС. ИГРОКА|プレイヤー空間|플레이어 공간|玩家空間",
+    "WORLD SPACE|ESPACE MONDE|SPAZIO MONDO|WELTBEZOGEN|ESPACIO MUNDO|T.O.V. WERELD|ESPAÇO MUNDO|VERDENSRELATIV|MAAILMAN MUKAAN|VERDENSRELATIV|WZGLĘDEM ŚWIATA|VÄRLDSRELATIV|ОТНОС. МИРА|ワールド空間|월드 공간|世界空間",
     "GYRO SENSITIVITY|SENSIBILITÉ GYROSCOPE|SENSIBILITÀ GIROSCOPIO|EMPFINDLICHKEIT GYRO|SENSIBILIDAD GIROSCOPIO|GEVOELIGHEID GYRO|SENSIBILIDADE GIROSCÓPIO|FØLSOMHED GYRO|GYRON HERKKYYS|GYROFØLSOMHET|CZUŁOŚĆ ŻYROSKOPU|GYROTS KÄNSLIGHET|ЧУВСТВИТ-ТЬ ГИРОСКОПА|ジャイロ感度|자이로 감도|陀螺儀靈敏度",
     "LEFT STICK DEADZONE|ZONE MORTE STICK GAUCHE|ZONA MORTA LEVA SIN.|TOTZONE LINKER STICK|ZONA MUERTA STICK IZQ.|DODE ZONE LINKERSTICK|ZONA MORTA ANALÓG. ESQ.|DØDZONE VENSTRE STIK|KUOLLUT ALUE, VASEN|DØDSONE VENSTRE STIKKE|MARTWA STREFA: LEWA|DÖDZON VÄNSTER SPAK|МЁРТВАЯ ЗОНА ЛЕВ. СТИКА|左スティックのデッドゾーン|왼쪽 스틱 데드존|左搖桿死區",
     "RIGHT STICK DEADZONE|ZONE MORTE STICK DROIT|ZONA MORTA LEVA DES.|TOTZONE RECHTER STICK|ZONA MUERTA STICK DER.|DODE ZONE RECHTERSTICK|ZONA MORTA ANALÓG. DIR.|DØDZONE HØJRE STIK|KUOLLUT ALUE, OIKEA|DØDSONE HØYRE STIKKE|MARTWA STREFA: PRAWA|DÖDZON HÖGER SPAK|МЁРТВАЯ ЗОНА ПРАВ. СТИКА|右スティックのデッドゾーン|오른쪽 스틱 데드존|右搖桿死區",
@@ -181,6 +190,48 @@ static const char* const table[] = {
     "TURRET LEFT|TOURELLE À GAUCHE|TORRETTA A SINISTRA|TURM LINKS|TORRETA IZQUIERDA|KOEPEL LINKS|TORRE À ESQUERDA|TÅRN TIL VENSTRE|TORNI VASEMMALLE|TÅRN TIL VENSTRE|WIEŻA W LEWO|TORN VÄNSTER|БАШНЯ ВЛЕВО|砲塔を左へ|포탑 왼쪽|砲塔向左",
     "TURRET RIGHT|TOURELLE À DROITE|TORRETTA A DESTRA|TURM RECHTS|TORRETA DERECHA|KOEPEL RECHTS|TORRE À DIREITA|TÅRN TIL HØJRE|TORNI OIKEALLE|TÅRN TIL HØYRE|WIEŻA W PRAWO|TORN HÖGER|БАШНЯ ВПРАВО|砲塔を右へ|포탑 오른쪽|砲塔向右",
     "LEAVE VEHICLE|QUITTER LE VÉHICULE|ESCI DAL VEICOLO|AUSSTEIGEN|SALIR DEL VEHÍCULO|UITSTAPPEN|SAIR DO VEÍCULO|FORLAD KØRETØJ|POISTU AJONEUVOSTA|FORLAT KJØRETØY|OPUŚĆ POJAZD|LÄMNA FORDONET|ПОКИНУТЬ ТЕХНИКУ|乗り物から降りる|차량에서 내리기|離開載具",
+    // ---- CUSTOM CONTROLS (CONTROLLER)
+    "CUSTOM CONTROLS|COMMANDES PERSONNALISÉES|CONTROLLI PERSONALIZZATI|EIGENE STEUERUNG|CONTROLES PROPIOS|EIGEN BESTURING|CONTROLOS PRÓPRIOS|EGEN STYRING|OMA OHJAUS|EGNE KONTROLLER|WŁASNE STEROWANIE|EGNA KONTROLLER|СВОЁ УПРАВЛЕНИЕ|カスタム操作|사용자 지정 조작|自訂操作",
+    "PRESET|PRÉRÉGLAGE|PREIMPOSTAZIONE|VOREINSTELLUNG|AJUSTE GUARDADO|VOORINSTELLING|PREDEFINIÇÃO|FORINDSTILLING|ESIASETUS|FORHÅNDSVALG|ZESTAW|FÖRINSTÄLLNING|НАБОР|プリセット|프리셋|預設組",
+    "LOAD PRESET|CHARGER LE PRÉRÉGLAGE|CARICA PREIMPOSTAZIONE|VOREINSTELLUNG LADEN|CARGAR AJUSTE|VOORINSTELLING LADEN|CARREGAR PREDEFINIÇÃO|INDLÆS FORINDSTILLING|LATAA ESIASETUS|LAST FORHÅNDSVALG|WCZYTAJ ZESTAW|LADDA FÖRINSTÄLLNING|ЗАГРУЗИТЬ НАБОР|プリセットを読み込む|프리셋 불러오기|載入預設組",
+    "SAVE PRESET|ENREGISTRER LE PRÉRÉGLAGE|SALVA PREIMPOSTAZIONE|VOREINSTELLUNG SPEICHERN|GUARDAR AJUSTE|VOORINSTELLING OPSLAAN|GUARDAR PREDEFINIÇÃO|GEM FORINDSTILLING|TALLENNA ESIASETUS|LAGRE FORHÅNDSVALG|ZAPISZ ZESTAW|SPARA FÖRINSTÄLLNING|СОХРАНИТЬ НАБОР|プリセットを保存|프리셋 저장|儲存預設組",
+    "EMPTY|VIDE|VUOTO|LEER|VACÍO|LEEG|VAZIO|TOM|TYHJÄ|TOM|PUSTY|TOM|ПУСТО|空|비어 있음|空",
+    "SAVED|ENREGISTRÉ|SALVATO|GESPEICHERT|GUARDADO|OPGESLAGEN|GUARDADO|GEMT|TALLENNETTU|LAGRET|ZAPISANO|SPARAD|СОХРАНЕНО|保存しました|저장됨|已儲存",
+    "LOADED|CHARGÉ|CARICATO|GELADEN|CARGADO|GELADEN|CARREGADO|INDLÆST|LADATTU|LASTET|WCZYTANO|LADDAD|ЗАГРУЖЕНО|読み込みました|불러옴|已載入",
+    "ACTIONS PER BUTTON|ACTIONS PAR TOUCHE|AZIONI PER TASTO|AKTIONEN PRO TASTE|ACCIONES POR BOTÓN|ACTIES PER KNOP|AÇÕES POR BOTÃO|HANDLINGER PR. KNAP|TOIMINTOJA/PAINIKE|HANDLINGER PER KNAPP|AKCJE NA PRZYCISK|HANDLINGAR PER KNAPP|ДЕЙСТВИЙ НА КНОПКУ|ボタンごとの操作数|버튼당 동작 수|每個按鈕的動作",
+    "ONE|UNE|UNA|EINE|UNA|ÉÉN|UMA|ÉN|YKSI|ÉN|JEDNA|EN|ОДНО|1つ|하나|一個",
+    "SEVERAL|PLUSIEURS|DIVERSE|MEHRERE|VARIAS|MEERDERE|VÁRIAS|FLERE|USEITA|FLERE|KILKA|FLERA|НЕСКОЛЬКО|複数|여러 개|多個",
+    "STICK ACCELERATION|ACCÉLÉRATION DU STICK|ACCELERAZIONE LEVETTA|STICK-BESCHLEUNIGUNG|ACELERACIÓN DEL STICK|STICKVERSNELLING|ACELERAÇÃO DO STICK|STICKACCELERATION|SAUVAN KIIHDYTYS|STIKKEAKSELERASJON|PRZYSPIESZENIE GAŁKI|SPAKACCELERATION|УСКОРЕНИЕ СТИКА|スティック加速|스틱 가속|搖桿加速",
+    "LINEAR|LINÉAIRE|LINEARE|LINEAR|LINEAL|LINEAIR|LINEAR|LINEÆR|LINEAARINEN|LINEÆR|LINIOWE|LINJÄR|ЛИНЕЙНОЕ|リニア|선형|線性",
+    "DYNAMIC|DYNAMIQUE|DINAMICA|DYNAMISCH|DINÁMICA|DYNAMISCH|DINÂMICA|DYNAMISK|DYNAAMINEN|DYNAMISK|DYNAMICZNE|DYNAMISK|ДИНАМИЧНОЕ|ダイナミック|동적|動態",
+    "REPLACE?|REMPLACER ?|SOSTITUIRE?|ERSETZEN?|¿REEMPLAZAR?|VERVANGEN?|SUBSTITUIR?|ERSTAT?|KORVATAANKO?|ERSTATTE?|ZASTĄPIĆ?|ERSÄTTA?|ЗАМЕНИТЬ?|上書き？|교체?|取代？",
+    "MODERN|MODERNE|MODERNA|MODERN|MODERNO|MODERN|MODERNO|MODERNE|NYKYAIKAINEN|MODERNE|NOWOCZESNY|MODERN|СОВРЕМЕННЫЙ|モダン|모던|現代",
+    "LOOK SENSITIVITY|SENSIBILITÉ DE LA VUE|SENSIBILITÀ VISUALE|EMPFINDLICHKEIT BLICK|SENSIBILIDAD DE LA VISTA|GEVOELIGHEID KIJKEN|SENSIBILIDADE DA VISTA|FØLSOMHED BLIK|KATSEEN HERKKYYS|BLIKKFØLSOMHET|CZUŁOŚĆ WIDOKU|KÄNSLIGHET BLICK|ЧУВСТВИТ-ТЬ ОБЗОРА|視点感度|시점 감도|視角靈敏度",
+    "VERTICAL SENSITIVITY|SENSIBILITÉ VERTICALE|SENSIBILITÀ VERTICALE|EMPFINDLICHKEIT VERTIKAL|SENSIBILIDAD VERTICAL|GEVOELIGHEID VERTICAAL|SENSIBILIDADE VERTICAL|LODRET FØLSOMHED|PYSTYHERKKYYS|LODDRETT FØLSOMHET|CZUŁOŚĆ W PIONIE|KÄNSLIGHET I HÖJDLED|ВЕРТИКАЛЬНАЯ ЧУВСТВ.|垂直感度|수직 감도|垂直靈敏度",
+    "INVERT LOOK X|INVERSER LA VUE X|INVERTI VISUALE X|BLICK X UMKEHREN|INVERTIR VISTA X|KIJKEN X OMDRAAIEN|INVERTER VISTA X|VEND BLIK X|KÄÄNNÄ KATSE X|SNU BLIKK X|ODWRÓĆ WIDOK X|INVERTERA BLICK X|ИНВЕРСИЯ ОБЗОРА X|視点X反転|시점 X 반전|反轉視角X",
+    "INVERT LOOK Y|INVERSER LA VUE Y|INVERTI VISUALE Y|BLICK Y UMKEHREN|INVERTIR VISTA Y|KIJKEN Y OMDRAAIEN|INVERTER VISTA Y|VEND BLIK Y|KÄÄNNÄ KATSE Y|SNU BLIKK Y|ODWRÓĆ WIDOK Y|INVERTERA BLICK Y|ИНВЕРСИЯ ОБЗОРА Y|視点Y反転|시점 Y 반전|反轉視角Y",
+    "SWAP STICKS|ÉCHANGER LES JOYSTICKS|SCAMBIA LEVETTE|STICKS TAUSCHEN|INTERCAMBIAR JOYSTICKS|STICKS OMWISSELEN|TROCAR MANÍPULOS|BYT OM PÅ PINDENE|VAIHDA SAUVAT|BYTT OM STIKKENE|ZAMIEŃ DRĄŻKI|BYT PLATS PÅ SPAKARNA|ПОМЕНЯТЬ СТИКИ|スティック入れ替え|스틱 바꾸기|對調搖桿",
+    "COPY THE GAME'S CONTROLS|COPIER CEUX DU JEU|COPIA QUELLI DEL GIOCO|VOM SPIEL ÜBERNEHMEN|COPIAR LOS DEL JUEGO|OVERNEMEN VAN HET SPEL|COPIAR OS DO JOGO|KOPIER SPILLETS STYRING|KOPIOI PELIN OHJAUS|KOPIER SPILLETS KONTROLLER|KOPIUJ STEROWANIE GRY|KOPIERA SPELETS KONTROLLER|СКОПИРОВАТЬ ИЗ ИГРЫ|ゲームの操作をコピー|게임 조작 복사|複製遊戲的操作",
+    "PRESS A BUTTON|APPUYEZ SUR UN BOUTON|PREMI UN PULSANTE|KNOPF DRÜCKEN|PULSA UN BOTÓN|DRUK OP EEN KNOP|PREME UM BOTÃO|TRYK PÅ EN KNAP|PAINA PAINIKETTA|TRYKK PÅ EN KNAPP|NACIŚNIJ PRZYCISK|TRYCK PÅ EN KNAPP|НАЖМИТЕ КНОПКУ|ボタンを押す|버튼을 누르세요|請按按鈕",
+    "TRIANGLE|TRIANGLE|TRIANGOLO|DREIECK|TRIÁNGULO|DRIEHOEK|TRIÂNGULO|TREKANT|KOLMIO|TREKANT|TRÓJKĄT|TRIANGEL|ТРЕУГОЛЬНИК|トライアングル|세모|三角",
+    "CIRCLE|ROND|CERCHIO|KREIS|CÍRCULO|RONDJE|CÍRCULO|CIRKEL|YMPYRÄ|SIRKEL|KÓŁKO|CIRKEL|КРУГ|サークル|동그라미|圓圈",
+    "CROSS|CROIX|CROCE|KREUZ|EQUIS|KRUISJE|CRUZ|KRYDS|RISTI|KRYSS|KRZYŻYK|KRYSS|КРЕСТ|クロス|엑스|交叉",
+    "SQUARE|CARRÉ|QUADRATO|QUADRAT|CUADRADO|VIERKANT|QUADRADO|FIRKANT|NELIÖ|FIRKANT|KWADRAT|FYRKANT|КВАДРАТ|スクエア|네모|方塊",
+    "NEXT WEAPON|ARME SUIVANTE|ARMA SUCCESSIVA|NÄCHSTE WAFFE|ARMA SIGUIENTE|VOLGENDE WAPEN|ARMA SEGUINTE|NÆSTE VÅBEN|SEURAAVA ASE|NESTE VÅPEN|NASTĘPNA BROŃ|NÄSTA VAPEN|СЛЕДУЮЩЕЕ ОРУЖИЕ|次の武器|다음 무기|下一把武器",
+    "WEAPON WHEEL|ROUE D'ARMES|RUOTA ARMI|WAFFENRAD|RUEDA DE ARMAS|WAPENWIEL|RODA DE ARMAS|VÅBENHJUL|ASEPYÖRÄ|VÅPENHJUL|KOŁO BRONI|VAPENHJUL|КОЛЕСО ОРУЖИЯ|武器ホイール|무기 휠|武器輪盤",
+    "DETONATE|FAIRE EXPLOSER|DETONA|ZÜNDEN|DETONAR|ONTSTEKEN|DETONAR|DETONÉR|RÄJÄYTÄ|DETONER|DETONUJ|DETONERA|ВЗОРВАТЬ|起爆|폭파|引爆",
+    "SNIPER ZOOM|ZOOM DE LA LUNETTE|ZOOM MIRINO|ZIELFERNROHR-ZOOM|ZOOM DE LA MIRA|VIZIERZOOM|ZOOM DA MIRA|SIGTEKIKKERT: ZOOM|TARKKUUSKIVÄÄRIN ZOOM|KIKKERTSIKTE: ZOOM|ZBLIŻENIE LUNETY|KIKARSIKTE: ZOOM|ЗУМ ОПТИКИ|スコープ倍率|조준경 배율|狙擊鏡縮放",
+    "TURRET FIRE|TOURELLE : TIRER|TORRETTA: FUOCO|GESCHÜTZ: FEUERN|TORRETA: DISPARAR|GESCHUT: SCHIETEN|TORRE: DISPARAR|KANONTÅRN: AFFYR|TYKKITORNI: AMMU|KANONTÅRN: AVFYR|DZIAŁKO: STRZAŁ|KANONTORN: AVFYRA|ТУРЕЛЬ: ОГОНЬ|砲台：射撃|포대: 발사|砲塔：射擊",
+    "TURRET SECONDARY FIRE|TOURELLE : TIR SECONDAIRE|TORRETTA: FUOCO SEC.|GESCHÜTZ: SEKUNDÄRFEUER|TORRETA: DISPARO SEC.|GESCHUT: TWEEDE VUUR|TORRE: TIRO SEC.|KANONTÅRN: SEKUNDÆR ILD|TYKKITORNI: TOISSIJ. TULI|KANONTÅRN: SEKUNDÆR ILD|DZIAŁKO: STRZAŁ DODATK.|KANONTORN: SEKUNDÄR ELD|ТУРЕЛЬ: ДОП. ОГОНЬ|砲台：サブ射撃|포대: 보조 발사|砲塔：次要射擊",
+    "TURRET ZOOM|TOURELLE : AGRANDIR|TORRETTA: ZOOM|GESCHÜTZ: ZOOMEN|TORRETA: ZOOM|GESCHUT: ZOOMEN|TORRE: ZOOM|KANONTÅRN: ZOOM|TYKKITORNI: LÄHENNÄ|KANONTÅRN: ZOOM|DZIAŁKO: ZBLIŻENIE|KANONTORN: ZOOMA|ТУРЕЛЬ: ЗУМ|砲台：ズーム|포대: 줌|砲塔：縮放",
+    "TANK FIRE|CHAR : TIRER|CARRO: FUOCO|PANZER: FEUERN|TANQUE: DISPARAR|TANK: SCHIETEN|TANQUE: DISPARAR|KAMPVOGN: AFFYR|PANSSARI: AMMU|STRIDSVOGN: AVFYR|CZOŁG: STRZAŁ|STRIDSVAGN: AVFYRA|ТАНК: ОГОНЬ|戦車：射撃|전차: 발사|戰車：射擊",
+    "TANK SECONDARY FIRE|CHAR : TIR SECONDAIRE|CARRO: FUOCO SEC.|PANZER: SEKUNDÄRFEUER|TANQUE: DISPARO SEC.|TANK: TWEEDE VUUR|TANQUE: TIRO SEC.|KAMPVOGN: SEKUNDÆR ILD|PANSSARI: TOISSIJ. TULI|STRIDSVOGN: SEKUNDÆR ILD|CZOŁG: STRZAŁ DODATK.|STRIDSVAGN: SEKUNDÄR ELD|ТАНК: ДОП. ОГОНЬ|戦車：サブ射撃|전차: 보조 발사|戰車：次要射擊",
+    "TANK ZOOM|CHAR : AGRANDIR|CARRO: ZOOM|PANZER: ZOOMEN|TANQUE: ZOOM|TANK: ZOOMEN|TANQUE: ZOOM|KAMPVOGN: ZOOM|PANSSARI: LÄHENNÄ|STRIDSVOGN: ZOOM|CZOŁG: ZBLIŻENIE|STRIDSVAGN: ZOOMA|ТАНК: ЗУМ|戦車：ズーム|전차: 줌|戰車：縮放",
+    "TANK LOOK BACK|CHAR : REGARDER DERRIÈRE|CARRO: GUARDA INDIETRO|PANZER: ZURÜCKBLICKEN|TANQUE: MIRAR ATRÁS|TANK: ACHTERUIT KIJKEN|TANQUE: OLHAR PARA TRÁS|KAMPVOGN: SE BAGUD|PANSSARI: KATSO TAAKSE|STRIDSVOGN: SE BAKOVER|CZOŁG: SPÓJRZ W TYŁ|STRIDSVAGN: SE BAKÅT|ТАНК: ВЗГЛЯД НАЗАД|戦車：後方を見る|전차: 뒤 보기|戰車：向後看",
+    "EXO FIRE|EXO : TIRER|EXO: FUOCO|EXO: FEUERN|EXO: DISPARAR|EXO: SCHIETEN|EXO: DISPARAR|EXO: AFFYR|EXO: AMMU|EXO: AVFYR|EXO: STRZAŁ|EXO: AVFYRA|ЭКЗО: ОГОНЬ|EXO：射撃|EXO: 발사|EXO：射擊",
+    "EXO SECONDARY FIRE|EXO : TIR SECONDAIRE|EXO: FUOCO SEC.|EXO: SEKUNDÄRFEUER|EXO: DISPARO SEC.|EXO: TWEEDE VUUR|EXO: TIRO SEC.|EXO: SEKUNDÆR ILD|EXO: TOISSIJ. TULI|EXO: SEKUNDÆR ILD|EXO: STRZAŁ DODATK.|EXO: SEKUNDÄR ELD|ЭКЗО: ДОП. ОГОНЬ|EXO：サブ射撃|EXO: 보조 발사|EXO：次要射擊",
+    "EXO ZOOM|EXO : AGRANDIR|EXO: ZOOM|EXO: ZOOMEN|EXO: ZOOM|EXO: ZOOMEN|EXO: ZOOM|EXO: ZOOM|EXO: LÄHENNÄ|EXO: ZOOM|EXO: ZBLIŻENIE|EXO: ZOOMA|ЭКЗО: ЗУМ|EXO：ズーム|EXO: 줌|EXO：縮放",
+    "EXO JUMP|SAUT EXO|SALTO EXO|EXO-SPRUNG|SALTO EXO|EXO-SPRONG|SALTO EXO|EXO-HOP|EXO-HYPPY|EXO-HOPP|SKOK EXO|EXO-HOPP|ПРЫЖОК ЭКЗО|EXOジャンプ|EXO 점프|EXO跳躍",
     // ---- keys. What most keyboards write in English (ENTER, ESC, CTRL, SHIFT ..) stays.
     "SPACE|ESPACE|SPAZIO|LEERTASTE|ESPACIO|SPATIE|ESPAÇO|MELLEMRUM|VÄLILYÖNTI|MELLOMROM|SPACJA|BLANKSTEG|ПРОБЕЛ|スペース|스페이스|空白鍵",
     "MOUSE|SOURIS|MOUSE|MAUS|RATÓN|MUIS|RATO|MUS|HIIRI|MUS|MYSZ|MUS|МЫШЬ|マウス|마우스|滑鼠",
@@ -220,9 +271,10 @@ static const std::map<std::string, std::vector<std::string>>& texts() {
 static std::atomic<int> now{ LANG_EN };
 int text_lang() { return now; }
 static const struct { const char* code, * folder; } names[LANG_COUNT] = { { "en", "English" }, { "fr", "French" }, { "it", "Italian" }, { "de", "German" }, { "es", "Spanish" }, { "nl", "Dutch" }, { "pt", "Portuguese" }, { "da", "Danish" }, { "fi", "Finnish" }, { "no", "Norwegian" }, { "pl", "Polish" }, { "sv", "Swedish" }, { "ru", "Russian" }, { "ja", "Japanese" }, { "ko", "Korean" }, { "zh-hk", "Chinese_Traditional" } };
-void text_lang_set(int l) { if (l >= 0 && l < LANG_COUNT && now.exchange(l) != l) kz_log("language: %s", names[l].folder); }
+static int forced() { static const int f = [] { const char* e = getenv("KZ_TEXT_LANG"); return e ? atoi(e) : -1; }(); return f; } // tests: KZ_TEXT_LANG=0..15, the port's texts in that language in the game of another
+void text_lang_set(int l) { if (forced() >= 0) l = forced(); if (l >= 0 && l < LANG_COUNT && now.exchange(l) != l) kz_log("language: %s", names[l].folder); }
 int text_lang_from(const std::string& s) { // LocalCachePS3/Lumps/German/CachedJspMainMenu.core, Interface/SVO/SVML/de/kin/menu/mainmenu.jsp
-    size_t to = std::string::npos, from = std::string::npos;
+    if (forced() >= 0) return forced(); size_t to = std::string::npos, from = std::string::npos;
     for (const char* before : { "/lumps/", "/svml/" }) for (size_t i = 0; i + strlen(before) < s.size(); i++) if (!_strnicmp(s.c_str() + i, before, strlen(before))) { from = i + strlen(before); to = s.find('/', from); }
     if (to == std::string::npos) return LANG_EN; const std::string part = s.substr(from, to - from);
     for (int l = 0; l < LANG_COUNT; l++) if (!_stricmp(part.c_str(), names[l].code) || !_stricmp(part.c_str(), names[l].folder)) return l; return LANG_EN; // "en-gb", "zh-cn": unfinished copies the game does not offer

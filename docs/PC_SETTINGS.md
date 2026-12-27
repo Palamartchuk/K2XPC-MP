@@ -21,6 +21,7 @@ Scripts talk to the port through `ceTrace`, which does nothing in the retail gam
 The controls page (INPUT.md) uses `PORTK5` (row 5 pressed), `PORTV5` (its value as text), `PORTC` (did a value change), `PORTS0.2` and `PORTs` (mouse sensitivity), `PORTW0.2` and `PORTw` (vehicle sensitivity, the second slider; the action rows are numbered after both). Its rows come from `kbm_row_label`.
 
 **The controller page** (CONTROLLER) is another list of the same kind, `listPortPad`, with the rows from `GFX_PAD` on (VIBRATION, INPUT DELAY). DISPLAY has the rows before `GFX_QUALITY`, GRAPHICS those from there to `GFX_PAD`; `GD` sends
+Below the dead zones it has CUSTOM CONTROLS and its rows (remapping, sliders, presets): INPUT.md, last section.
 their numbers counted over all lists. The pause menu's OPTIONS had places for six entries (`item0` to `item5`, tags 10 to 15); ours add a seventh, `item6`. An entry without a place stops the page's script.
 
 ## SHADOW QUALITY and LEVEL OF DETAIL
@@ -28,6 +29,10 @@ their numbers counted over all lists. The pause menu's OPTIONS had places for si
 **LEVEL OF DETAIL** (`lod`): 50 to 300 % on a slider, 100 % is the console's. The distances at which scenery changes to a simpler version, or ends, are that much longer or shorter (`detail_view` in `spurs.cpp`). Soldiers do not go by it: at 1 %
 in a test all of them were still drawn. The slider is the game's own (`_SliderMedium`), `GFX_SLIDER_WIDTH` in `kbm.h` tells the mouse which one it is; left and right move it by a step and stop at the ends. `PORTl`: where it stands.
 Tests: `KZ_SET_LIVE=FILE` (not in the package's exe) applies lines like `lod 50` put into FILE at once and saves nothing; `tools/bench/options.py` measures several settings in one run with it.
+
+## HDR (25 December 2026)
+
+Three rows on DISPLAY after SATURATION: `GFX_HDR`, `GFX_HDR_WHITE`, `GFX_HDR_PEAK` (`hdr`, `hdr_white`, `hdr_peak` in port_settings.txt; 0: AUTO). HDR.md. The list is as high as its rows, but at most 13, what the panel holds; then it scrolls.
 
 ## SATURATION (24 December 2026)
 On DISPLAY, below FPS COUNTER (`saturation`): 0 to 200 % on a slider in steps of 5; 100 % (ORIGINAL) is the game's own picture and the default. It works at once on everything the game shows, menus, films and loading screens too; the FPS counter and trophy pop-ups are drawn on top, unchanged.
@@ -82,7 +87,11 @@ For tests: `KZ_CHEAT_LOG=1` writes health, magazines and grenades twice a second
 - **16 bots**: the engine stops at 16 fighters in all (2DAAB8), so with the player only 15 joined. skirmish.cpp replaces 2DB4C0 and 2DB590 through the function table (no rebuild of the game code) and leaves the player out of that count, only when 16 bots are wanted. 17 fighters: one side has one more.
 - Checked: with 1 bot the match settings are byte for byte those of the game's own page; all 16 languages; matches of all five game types; a match to its end, the vote, the next map; on the Deck 60 fps. The six maps of the map packs with 16 bots: a minute of each match, all bots in, spawning, capturing and killing (24 December 2026). Not checked: a match longer than 7 minutes.
 - **Until the player chooses** everything is as on the game's own page, with 1 bot.
-- Tests: `tools/bench/skirrules.py`; `KZ_LUA_LOG=1`, `KZ_SKIRMISH_PLAIN=1`.
+- **The rules did nothing in 1.1.0** (GitHub issue 114, fixed 26 December 2026): the match got WEAPONS and BADGE COMBINATIONS, but the engine asks 7D678 ("is this the offline match with bots?", kind of network 5) in 22 places and then takes nothing as locked by rank **and nothing as taken out by the match**.
+  Its functions call each other directly, so skirmish.cpp stands around them where tables lead (no rebuild of the game code): the character page's IsWeaponDisabled, IsAbilityDisabled, IsBadgeDisabled, IsBadgeCombosDisabled, and a bot entering the field (A3118 with +152 and +268 at 1), run with another kind of network for the length of the call. The player's own choice is gone over before he enters, since the engine would lock weapons by rank as well; his profile keeps what he chose.
+- **BADGES** (the online page's ALLOWED BADGES): the six badges, ON or OFF, `badge_1` .. `badge_6` in skirmish.txt (1 medic, 2 engineer, 3 tactician, 4 assault, 5 saboteur, 6 scout). A soldier without a badge can always be chosen, as online. A bot whose badge is out gets one that is left, in turn.
+- A badge has its own weapons: with only the shotgun left, engineers have it and all others the StA-18 pistol, which always stays.
+- Tests: `tools/bench/skirrules.py`; `KZ_LUA_LOG=1`, `KZ_SKIRMISH_PLAIN=1`, `KZ_SKIRMISH_PAGE_FREE=1` (the page allows everything, the spawn has to sort it out). The log says what each fighter enters with.
 
 ## Trophies
 TROPHIES is an entry of its own in the main menu, below PC SETTINGS. Its switch is a row like the others (`trophies` in port_settings.txt, 1 at first), only on that page: `gfx_list` leaves it out of the pause menu. See SERVICES.md.
@@ -107,6 +116,10 @@ monitor the window is on (`QueryDisplayConfig`, exact: 59.94 is 60000/1001), loo
   is variable: 6.8 to 20.8 ms between blanks with the game closed. The log says which (`display: ...`).
 - Otherwise a timer without drift, 59.94 Hz for 30 and 60, 119.88 Hz for 120, the mode's refresh for MONITOR. It waits on a high-resolution timer until 0.6 ms before the blank and spins
   only the rest (before: the last 1.6 ms; the thread now uses 0.14 instead of 0.50 Gcycles/s at 120).
+- **Linux** (25 December 2026, linux/src/display_sync.cpp): the kernel says when the screen last began a refresh (`DRM_IOCTL_WAIT_VBLANK`, asked for none further; no special rights, whatever compositor runs). The timer keeps to a whole
+  number of refreshes and changes by at most 0.15 ms a frame. The compositor takes the newest finished picture some milliseconds before a refresh; the times at which the GPU finishes frames
+  (`VK_EXT_calibrated_timestamps`) are watched and the blanks shifted until that moment lies in the widest gap between them. 30 and 45 also follow a screen that fits only them and not twice as much (30 on 90 Hz): then one blank a frame.
+  A variable refresh, a rate that does not fit (60 on 160 Hz), several screens none of which matches, or a driver that does not tell: the timer. `KZ_PRETEND_HZ=90` (tests): a screen of that refresh, negative: a variable one. Tools: build/linux/hold.sh, hold.py, shortrun.sh.
 - `KZ_DISPLAY_SYNC=0` keeps to the timer; `KZ_DISPLAY_SYNC=1` follows the main monitor also without a window (measurements; runs with `KZ_NO_WINDOW` keep to the timer otherwise).
   `KZ_PRESENT_LOG=1` logs the time of every flip, present and followed blank (`build/runs/pace.py RUN` counts the refreshes between flips).
 

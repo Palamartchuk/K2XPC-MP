@@ -75,6 +75,7 @@ struct Surface {
 };
 struct SurfaceDesc { u32 ea, pitch, w, h; u8 ax, ay, bpp, zfmt; bool swizzled; VkFormat fmt; bool map = false; };
 Surface* surface_get(const SurfaceDesc& d);                            // finds or creates; contents are not prepared
+Surface* surface_replaced(Surface* s);
 void surface_prepare(Surface* s, bool overwrite);                      // before drawing to it: load what the guest has, unless everything is about to be overwritten
 void surface_written(Surface* s, const VkRect2D* area = nullptr, bool stencil_only = false, u32 channels = 15); // after a command that draws to it; area: the pixels it can have changed, all if none is given
 Image* surface_ordered(Surface* s, Image* i, bool stencil);            // the copy i of the depth s, its bytes in the order of remap AA93; i itself unless vk.depth_ordered. Ready to sample

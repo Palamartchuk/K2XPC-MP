@@ -76,7 +76,10 @@ Canvas& Ui::page() {
             const float r = 11 + 74 * g + 10 * low, gr = 12 + 46 * g + 11 * low, b = 13 + 14 * g + 12 * low; p[0] = (uint8_t)std::clamp(b + n, 0.f, 255.f); p[1] = (uint8_t)std::clamp(gr + n, 0.f, 255.f); p[2] = (uint8_t)std::clamp(r + n, 0.f, 255.f); p[3] = 255; } }
     memcpy(c->px.data(), back.data(), back.size()); spots.clear(); links.clear(); return *c;
 }
-void Ui::show() { changed = false; SDL_Surface* s = SDL_GetWindowSurface(w); if (!s) return; if (SDL_Surface* m = SDL_CreateSurfaceFrom(c->w, c->h, SDL_PIXELFORMAT_XRGB8888, c->px.data(), c->w * 4)) { SDL_BlitSurface(m, nullptr, s, nullptr); SDL_DestroySurface(m); } SDL_UpdateWindowSurface(w); if (const char* e = getenv("KZ_UI_OUT")) if (FILE* f = fopen(e, "wb")) { fwrite(&c->w, 4, 1, f); fwrite(&c->h, 4, 1, f); fwrite(c->px.data(), 1, c->px.size(), f); fclose(f); } } // tests
+// The page is drawn by the processor. SDL would show it with OpenGL, and on X11 the program ends where that does not work, so there it goes without; Wayland has no other way in SDL.
+void Ui::show() {
+    static const bool plain = [] { const char* d = SDL_GetCurrentVideoDriver(); return d && !strcmp(d, "x11") && SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0"); }(); (void)plain;
+    changed = false; SDL_Surface* s = SDL_GetWindowSurface(w); if (!s) { static bool told; if (!told) { told = true; kz_log("window: no picture: %s", SDL_GetError()); } return; } if (SDL_Surface* m = SDL_CreateSurfaceFrom(c->w, c->h, SDL_PIXELFORMAT_XRGB8888, c->px.data(), c->w * 4)) { SDL_BlitSurface(m, nullptr, s, nullptr); SDL_DestroySurface(m); } SDL_UpdateWindowSurface(w); if (const char* e = getenv("KZ_UI_OUT")) if (FILE* f = fopen(e, "wb")) { fwrite(&c->w, 4, 1, f); fwrite(&c->h, 4, 1, f); fwrite(c->px.data(), 1, c->px.size(), f); fclose(f); } } // tests
 void Ui::text(Face f, float size, float x, float y, const std::wstring& s, uint32_t rgb, float a) { c->text(f, size * k, ox + x * k, oy + y * k, s, rgb, a); }
 float Ui::wide(Face f, float size, const std::wstring& s) { return text_measure(f, size * k, s).w / k; }
 void Ui::box(float x0, float y0, float x1, float y1, uint32_t rgb, float a) { c->box(ox + x0 * k, oy + y0 * k, ox + x1 * k, oy + y1 * k, rgb, a); }

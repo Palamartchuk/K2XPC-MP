@@ -1,0 +1,3 @@
+# nat.sh SECONDS PATTERN [ENV=VALUE ..]: builds the test program, plays the bridge fight for so long and shows the lines of the log with PATTERN
+. ./env.sh >/dev/null 2>&1; cmake --build build/svc --target kz2 > build/runs/nat_build.txt 2>&1 || { grep -E "error|undefined" build/runs/nat_build.txt | sort -u | head -20; exit 1; }
+S=$1; P=$2; shift 2; . tools/bench/begin.sh nat ${MS:-4 0} "$@"; timeout 45 python tools/bench/fight.py nat $S > build/runs/nat_fight.txt; grep -E "fps|FATAL|exited|ended" build/runs/nat_fight.txt | head -4; grep -aE "$P|FATAL" build/runs/nat/log.txt | cut -c1-${W:-420} | tail -${N:-12}

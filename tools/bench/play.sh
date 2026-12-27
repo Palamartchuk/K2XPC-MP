@@ -1,0 +1,3 @@
+# play.sh SECONDS [ENV=VALUE ..] -- MISSION:SECTION ..: plays several missions at the same time (three at most) and says how they went
+S=$1; shift; V=(); while [ "$1" != "--" ]; do V+=("$1"); shift; done; shift
+for m in "$@"; do ( n=play${m/:/_}; . tools/bench/begin.sh $n ${m/:/ } "${V[@]}"; timeout 90 python tools/bench/fight.py $n $S > build/runs/$n.txt; echo "$n: $(grep -E 'fps' build/runs/$n.txt | head -1) $(grep -aE 'FATAL|SPU [0-9A-F]+.*(die|halt)' build/runs/$n/log.txt | head -2 | cut -c1-300)"; grep -aq "guest process exit, status 0" build/runs/$n/log.txt && echo "  $n ended by itself, status 0" || tail -n 2 build/runs/$n/log.txt | cut -c1-200 ) & done; wait

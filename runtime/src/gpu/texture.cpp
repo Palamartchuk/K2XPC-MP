@@ -160,7 +160,36 @@ static void upload(const TexDesc& d, const Format& f, Entry& e) {
     if (!e.image) { ImageDesc i{ f.vk == VK_FORMAT_D24_UNORM_S8_UINT ? vk.depth24 : f.vk, d.w, d.h, d.d, levels, faces, 1, d.cube != 0, f.srgb != VK_FORMAT_UNDEFINED, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | (VkImageUsageFlags)(f.depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : 0) }; e.image = image_create(i); }
     pre_upload(e.image, std::move(rg)); stat_texture_uploads++; stat_texture_bytes += total * faces;
 }
+// ---- the smallest textures, by what is in them
+// The engine writes its light probes, 8x8 texels for each object it draws, to new addresses in every frame: 370 a frame in a fight. Two of three hold the same as another one of this frame or the last
+// (Salamun Bridge, 25 December 2026). So the smallest textures are looked up by their contents and not by their address: equal ones share an image, and with it the descriptor sets that name it.
+static constexpr u32 SMALL = 1024;                                     // bytes; no page is ever protected for these (see texture_get)
+struct Shelf { std::vector<Image*> free; std::deque<std::pair<u64, Image*>> made; u64 tried = 0; }; // the images of one shape; made: in the order of their uploads
+static std::map<std::array<u32, 5>, Shelf> shelves; static std::unordered_map<u64, Image*> by_content; static u64 stat_small_shared;
+static Image* small_get(const TexDesc& d, const Format& f, u32 bytes) {
+    struct Recent { TexDesc d; Image* image = nullptr; u32 tick = 0, epoch = 0, gen = 0; }; static Recent recent[2048]; const u32 ep = watch_epoch.load(std::memory_order_acquire);
+    Recent& r = recent[(d.ea >> 7) * 0x9E3779B1u >> 21]; if (r.image && r.tick == guest_tick && r.epoch == ep && r.gen == r.image->gen && r.d == d && !rsx_capturing()) { r.image->last_batch = cur->id; return r.image; }
+    // The texels are taken once, and both the sum and the picture are made of this copy: the engine may be writing there.
+    guest_read(d.ea, bytes); alignas(32) u8 own[SMALL + 64]; memcpy(own, guest(d.ea), bytes); struct { TexDesc d; u32 zero = 0; u64 sum; } key; static_assert(sizeof key == 32); key.d = d; key.d.ea = 0; key.sum = hash_bytes(own, bytes); const u64 h = hash_bytes(&key, sizeof key);
+    stat_texture_hashes++; struct Front { u64 h = 0; Image* i = nullptr; u32 gen = 0; }; static Front front[2048]; Front& fr = front[h >> 53]; if (fr.i && fr.h == h && fr.gen == fr.i->gen) { stat_small_shared++; Image* i = fr.i; i->last_batch = cur->id; r.d = d; r.image = i; r.tick = guest_tick; r.epoch = ep; r.gen = i->gen; return i; }
+    Image*& i = by_content[h];
+    if (i) stat_small_shared++; else {
+        const u32 w = d.w, hh = d.h, size = ((w + f.block_dim - 1) / f.block_dim) * ((hh + f.block_dim - 1) / f.block_dim) * d.d * f.block_bytes; ring_room(size + 96, 0); // may begin a new batch
+        const std::array<u32, 5> shape_{ (u32)f.vk, (u32)w << 16 | hh, d.d, 1, 0 }; static std::array<u32, 5> last_shape; static Shelf* last; if (!last || last_shape != shape_) { last = &shelves[shape_]; last_shape = shape_; } Shelf& s = *last;
+        if (s.free.empty() && s.tried != cur->id) { // those that have not been drawn with for longest give up theirs, once a batch at most
+            s.tried = cur->id; u32 got = 0; for (size_t n = std::min<size_t>(s.made.size(), 1024); n-- && got < 256;) { const auto m = s.made.front(); s.made.pop_front(); if (m.second->last_batch + 100 > cur->id) { s.made.push_back(m); continue; } by_content.erase(m.first); m.second->gen++; s.free.push_back(m.second); got++; }
+        }
+        if (!s.free.empty()) { i = s.free.back(); s.free.pop_back(); } else { i = image_create({ f.vk, w, hh, d.d, 1, 1, 1, false, f.srgb != VK_FORMAT_UNDEFINED, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT }); stat_created++; }
+        s.made.push_back({ h, i }); RingPtr p = ring_alloc(size, 16); texels_from_guest(p.p, own, d, f, w, hh, d.d);
+        VkBufferImageCopy c{}; c.bufferOffset = p.off; c.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }; c.imageExtent = { w, hh, d.d }; pre_upload(i, c); stat_texture_uploads++; stat_texture_bytes += size;
+    }
+    fr = { h, i, i->gen }; i->last_batch = cur->id; r.d = d; r.image = i; r.tick = guest_tick; r.epoch = ep; r.gen = i->gen; return i;
+}
 Image* texture_get(const TexDesc& d) {
+    if (d.levels == 1 && !d.cube && d.w * d.h * d.d <= 2048) { // KZ_SMALL_SHARED=0: by address, as all others
+        static const bool shared = [] { const char* e = getenv("KZ_SMALL_SHARED"); return !e || *e != '0'; }(); static const bool turns = [] { const char* e = getenv("KZ_SMALL_SHARED"); return e && *e == '2'; }(); // 2: on and off by turns (tools/bench/turns.py)
+        const Format& f = *format_of(d.fmt); if (shared && !f.depth && (!turns || gcm_time_ns() / 2000000000 % 2 == 0)) if (const u32 n = tex_size(d); n <= SMALL) return small_get(d, f, n);
+    }
     Entry& e = cache[d]; e.used = cur->id; u32 ep = watch_epoch.load(std::memory_order_acquire);
     if (e.image && e.epoch == ep && (!e.hot || e.tick == guest_tick)) return e.image;
     const Format& f = *format_of(d.fmt); if (!e.bytes) { e.bytes = tex_size(d); cache_bytes += e.bytes; if ((u64)d.ea + e.bytes > 1ull << 32) kz_fatal(nullptr, "gpu: texture at %08X, %ux%u format %02X, runs out of memory", d.ea, d.w, d.h, d.fmt); }
