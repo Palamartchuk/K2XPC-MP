@@ -214,7 +214,6 @@ static const struct { const char* en, * pt; } table[] = {
     { "This server is older than your K2XPC-MP: its host has to update.", "Este servidor é mais antigo que o seu K2XPC-MP: quem hospeda precisa atualizar." },
     { "PLAY starts the game. WARZONE begins at the server chosen here, or where people are playing if it is off. JOIN GAME shows the matches of all servers.", "JOGAR abre o jogo. ZONA DE GUERRA (WARZONE) começa no servidor escolhido aqui, ou onde tem gente jogando se ele estiver desligado. JOIN GAME mostra as partidas de todos os servidores." },
     { "PLAY starts the game. WARZONE begins where people are playing, and JOIN GAME shows the matches of all servers.", "JOGAR abre o jogo. ZONA DE GUERRA (WARZONE) começa onde tem gente jogando, e JOIN GAME mostra as partidas de todos os servidores." },
-    { "A public server: the game goes there by itself when you choose one of its matches. JOIN makes it one of yours.", "Um servidor público: o jogo vai para lá sozinho quando você escolhe uma partida dele. ENTRAR coloca ele entre os seus." },
     { "Invitation files on this PC:", "Arquivos de convite neste PC:" },
     { "without a name", "sem nome" },
     { "everybody", "todos" },
@@ -385,6 +384,15 @@ static const struct { const char* en, * pt; } table[] = {
     { "You got another name there not long ago. That is possible once in 30 days.", "Você mudou de nome lá há pouco tempo. Só dá para mudar uma vez a cada 30 dias." },
     { "official ranks", "patentes oficiais" },
     { "own ranks", "patentes próprias" },
+    { "HIDE", "OCULTAR" },
+    { "SHOW", "MOSTRAR" },
+    { "main server", "servidor principal" },
+    { "hidden", "oculto" },
+    { "1 match", "1 partida" },
+    { "{#1} matches", "{#1} partidas" },
+    { "{#1} ms", "{#1} ms" },
+    { "A public server: the game goes there by itself when you choose one of its matches. JOIN makes it one of yours, HIDE leaves it out.", "Um servidor público: o jogo vai para lá sozinho quando você escolhe uma partida dele. ENTRAR coloca ele entre os seus, OCULTAR deixa ele de fora." },
+    { "You left this server out: the game does not show its matches and does not go there. SHOW takes it back.", "Você deixou este servidor de fora: o jogo não mostra as partidas dele e não vai para lá. MOSTRAR traz ele de volta." },
 };
 static std::wstring wide(const char* s) { std::wstring w((size_t)MultiByteToWideChar(CP_UTF8, 0, s, -1, nullptr, 0), 0); MultiByteToWideChar(CP_UTF8, 0, s, -1, w.data(), (int)w.size()); w.pop_back(); return w; }
 struct Part { std::wstring text; int hole = 0; bool number = false; }; // hole: which one follows the text; 0: none

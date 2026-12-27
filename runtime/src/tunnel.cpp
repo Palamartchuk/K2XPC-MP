@@ -22,8 +22,10 @@
 #include "tunnel.h"
 #include "net_settings.h"
 #include "player_key.h"
+#include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <deque>
 #include <fstream>
 #include <map>
 #include <memory>
@@ -78,7 +80,7 @@ bool TunnelWindow::take(u64 n) { // the last 1024 numbers
 // ---- TLS by Windows, 1.3 (1.2 where Windows 10 has no 1.3), only the key's hash counts
 namespace {
 struct Tls {
-    SOCKET s = INVALID_SOCKET; CredHandle cred{}; CtxtHandle ctx{}; bool have_cred = false, have_ctx = false; SecPkgContext_StreamSizes sizes{}; std::string raw, name; ULONGLONG until = 0;
+    SOCKET s = INVALID_SOCKET; CredHandle cred{}; CtxtHandle ctx{}; bool have_cred = false, have_ctx = false; SecPkgContext_StreamSizes sizes{}; std::string raw, name; ULONGLONG until = 0; int took = -1; // took: milliseconds until the port answered
     ~Tls() { if (have_ctx) DeleteSecurityContext(&ctx); if (have_cred) FreeCredentialsHandle(&cred); if (s != INVALID_SOCKET) closesocket(s); }
     bool ready(bool write) const { const ULONGLONG now = GetTickCount64(); if (now >= until) return false; const long ms = (long)(until - now); timeval t{ ms / 1000, ms % 1000 * 1000 }; fd_set f, bad; FD_ZERO(&f); FD_SET(s, &f); bad = f;
         return select(0, write ? nullptr : &f, write ? &f : nullptr, &bad, &t) > 0 && FD_ISSET(s, &f); }
@@ -88,8 +90,8 @@ struct Tls {
         name = host; addrinfo hint{}, *all = nullptr; hint.ai_family = AF_UNSPEC; hint.ai_socktype = SOCK_STREAM; if (getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hint, &all)) return false;
         for (addrinfo* a = all; a; a = a->ai_next) {
             s = socket(a->ai_family, a->ai_socktype, a->ai_protocol); if (s == INVALID_SOCKET) continue; u_long nb = 1; ioctlsocket(s, FIONBIO, &nb);
-            const ULONGLONG end = until; until = std::min(end, GetTickCount64() + 7000); const bool ok = !connect(s, a->ai_addr, (int)a->ai_addrlen) || (WSAGetLastError() == WSAEWOULDBLOCK && ready(true)); until = end;
-            if (ok) break; closesocket(s); s = INVALID_SOCKET; }
+            LARGE_INTEGER hz, from, now; QueryPerformanceFrequency(&hz); QueryPerformanceCounter(&from); const ULONGLONG end = until; until = std::min(end, GetTickCount64() + 7000); const bool ok = !connect(s, a->ai_addr, (int)a->ai_addrlen) || (WSAGetLastError() == WSAEWOULDBLOCK && ready(true)); until = end;
+            if (ok) { QueryPerformanceCounter(&now); took = std::max(1, (int)((now.QuadPart - from.QuadPart + hz.QuadPart / 2000) * 1000 / hz.QuadPart)); break; } closesocket(s); s = INVALID_SOCKET; }
         freeaddrinfo(all); if (s != INVALID_SOCKET) nodelay(s); return s != INVALID_SOCKET; }
     // One step of the handshake with what is in raw; what is to be sent goes to out. Also for the messages TLS 1.3 sends later (tickets, new keys)
     SECURITY_STATUS step(std::string& out) {
@@ -135,7 +137,7 @@ struct Session { std::string id; Key out, in; std::atomic<u64> number{ 1 }; Tunn
 struct Tunnel {
     std::string host, hash; u16 port = 0; std::mutex lock; std::string wrong; bool told = false;
     std::map<u16, SOCKET> relays; std::set<u16> flows; std::shared_ptr<Session> session; std::vector<std::string> waiting; SOCKET net = INVALID_SOCKET; bool started = false; // datagrams: a socket on this PC for each port of the server; the game's own ports
-    TunnelEar ear;
+    TunnelEar ear; std::deque<int> took; // milliseconds its port took to answer, the last four times
     std::string key, server; // who plays, and the server's id: what the proof is made of
     bool enter(Tls& t, u8 kind, u16 to, const std::string& more); bool player(std::string& k, std::string& id); void say(const std::string& w); void control(); void incoming(SOCKET s); void outgoing(SOCKET s, u16 to); void send_out(const std::string& plain); void begin();
 };
@@ -145,6 +147,7 @@ Tunnel* tunnel_to(const std::string& address, const std::string& text, std::stri
     static const bool ok = [] { WSADATA w; return !WSAStartup(MAKEWORD(2, 2), &w); }(); if (!ok) { wrong = "Windows sockets do not start."; return nullptr; }
     std::lock_guard g(all_lock); Tunnel*& t = all[address + ' ' + hash + ':' + std::to_string(port)]; if (!t) { t = new Tunnel; t->host = address; t->hash = hash; t->port = port; } wrong.clear(); return t; }
 bool tunnel_interrupted(Tunnel* t) { return t->ear.interrupted(GetTickCount64()); }
+int tunnel_delay(const std::string& address, const std::string& text) { std::string none; Tunnel* t = tunnel_to(address, text, none); if (!t) return -1; std::lock_guard g(t->lock); return t->took.empty() ? -1 : *std::min_element(t->took.begin(), t->took.end()); }
 std::string tunnel_error(Tunnel* t) { std::lock_guard g(t->lock); return t->wrong; }
 Tunnel* tunnel_from(u16 local, u16& port) { std::lock_guard g(all_lock); const auto i = locals.find(local); if (i == locals.end()) return nullptr; port = i->second.port; return i->second.t; }
 void Tunnel::say(const std::string& w) { std::lock_guard g(lock); if (w != wrong || !told) kz_log("tunnel: %s:%u: %s", host.c_str(), port, w.empty() ? "connected" : w.c_str()); wrong = w; told = true; }
@@ -158,7 +161,7 @@ constexpr u8 STREAM = 1, DATAGRAMS = 2, ENTRANCE = 3;
 static std::string bytes_of(const std::string& h) { std::string b; auto v = [](char c) { return c <= '9' ? c - '0' : (c | 32) - 'a' + 10; }; for (size_t i = 0; i + 1 < h.size(); i += 2) b += (char)(v(h[i]) << 4 | v(h[i + 1])); return b; }
 bool Tunnel::enter(Tls& t, u8 kind, u16 to, const std::string& more) { // connected, the right key, the player's proof, and the gateway agrees
     std::string own, id; if (kind != ENTRANCE && !player(own, id)) { say("This server needs an invitation."); return false; }
-    t.until = GetTickCount64() + 15000; if (!t.open(host, port)) { say("The server cannot be reached."); return false; } if (!t.secure()) { say("The server does not answer as a K2XPC-MP server."); return false; }
+    t.until = GetTickCount64() + 15000; if (!t.open(host, port)) { say("The server cannot be reached."); return false; } { std::lock_guard g(lock); took.push_back(t.took); if (took.size() > 4) took.pop_front(); } if (!t.secure()) { say("The server does not answer as a K2XPC-MP server."); return false; }
     const std::string pin = t.pin(); if (pin.empty() || pin != hash) { say("Another server answers at this address than the one you were invited to. Nothing was sent to it."); return false; }
     std::string m = "K2T2", r; m += (char)kind; put16(m, to); bool ok = t.write(m) && t.read(kind == ENTRANCE ? 1 : 32, r); if (!ok) { say("The server ended the connection. It may be an older one, then its host has to get the new version of K2XPC-MP."); return false; }
     if (kind != ENTRANCE) { // the server's id and the key it has shown are signed too: of no use to anybody at another server

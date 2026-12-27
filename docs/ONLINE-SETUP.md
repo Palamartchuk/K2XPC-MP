@@ -21,9 +21,13 @@ The launcher's online pages are in Portuguese on a Windows that is, and in Engli
 
 The server stays on your list (at most ten), with the number of players online. An invitation can end: its maker sets for how many players and how many days it is good.
 
-You need not choose a server to find a match. In the game, WARZONE, **JOIN GAME shows the matches of all servers**, yours and the public ones, and says beside the list on which server each is. Choose one, and the game goes to that server and into the match; it takes about 15 seconds.
+You need not choose a server to find a match. In the game, WARZONE, **JOIN GAME shows the matches of all servers**, yours and the public ones, those with more people first, and says beside the list on which server each is and how long the way there is (in milliseconds, there and back). The list renews itself every 15 seconds; one step back are the search settings. Choose one, and the game goes to that server and into the match; it takes about 15 seconds.
 WARZONE begins at the server you joined last or chose in the launcher. If that one is off, it begins where people are playing. The top of the WARZONE menu says where you are, and a match you make with CREATE GAME is there. OPTIONS, CHANGE SERVER takes you to another one.
 Each of these servers sees your internet address when K2XPC-MP asks it for its matches, even if you never play there. It learns nothing about your other servers.
+
+**Nobody is playing?** JOIN GAME then shows START WITH BOTS and START A MATCH. The first takes you straight into a match against bots. It has your name, so friends find it. A match you start is in everybody's list at once, and others can come in while you play against the bots.
+
+**ONLINE** in the launcher shows each server with its players, matches and delay. Choose a public one and press HIDE to leave it out of the game; SHOW takes it back. Nobody needs this to play.
 
 A server that is open to everybody can also be found by its address: ONLINE, MORE, ADD BY ADDRESS. MORE, ADVANCED is for servers that are not K2XPC-MP's own. Compare the server code with the one its host sees.
 
@@ -63,7 +67,7 @@ One player chooses CREATE GAME, the other JOIN GAME. Both set their status to re
 
 **Friends:** ONLINE, FRIENDS in the launcher. Add a name, or a player you met. In the game WARZONE, JOIN GAME, JOIN FRIEND shows the matches they are in.
 
-**Bots:** CREATE GAME, OPTIONS, ADD AI BOTS. The game then makes the match unranked. JOIN GAME finds it with RANKED MATCH on ALL, as it is at first, or NO. QUICK JOIN takes a ranked match first, then an unranked one.
+**Bots:** CREATE GAME, the second line (Warzone + BOTS), has eleven. For another number: OPTIONS, ADD AI BOTS. The game then makes the match unranked. JOIN GAME finds it with RANKED MATCH on ALL, as it is at first, or NO. QUICK JOIN takes a ranked match first, then an unranked one.
 
 **Statistics:** points, rank, ribbons and the rankings are kept on each server, in its folder `server/data`. Another server starts you from zero, and has its own friends in matches and its own clans. Nothing is lost by a visit: back on the first server you have your points again. The game says which points count where: OFFICIAL RANKS are those of the public server of this project, OWN RANKS those of any other. Classes and weapons once opened stay open; the medals shown are those of the server you are at.
 
