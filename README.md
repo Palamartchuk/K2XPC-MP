@@ -8,78 +8,73 @@
 
 > **Before you start:** online play was tried with up to six copies of the game on one PC, which is what the pictures show. Over the internet it was tried with one player so far, on the public server and against bots. The game was not tested on Linux.
 
-| The server comes up: PLAY | WARZONE: find a match | Wait for the others, or add bots |
+| The launcher, ready to play | WARZONE: find a match | Wait for the others, or add bots |
 |---|---|---|
-| ![Launcher with an invitation](assets/online-invitation.jpg) | ![List of matches](assets/online-join.jpg) | ![Lobby with five players](assets/online-lobby.jpg) |
+| ![The launcher with PLAY](assets/online-invitation.jpg) | ![List of matches](assets/online-join.jpg) | ![Lobby with five players](assets/online-lobby.jpg) |
 
 ## How to play
 
-**[Download K2XPC-MP](https://github.com/Palamartchuk/K2XPC-MP/releases)**
-
-1. Unzip `K2XPC-MP-0.1.2.zip` into a folder you can write to, not Program Files.
-2. Put [your game and its two updates](#game-files) into the folder `UPDATE AND GAME DATA HERE`.
-3. Start `K2XPC.exe` and press **BUILD GAME CODE**. This takes a few minutes, once.
-4. Press **PLAY** and choose a name. K2XPC-MP finds [the public server](#which-server) by itself.
-5. In the game choose **WARZONE**, then **ACCEPT**. One player takes CREATE GAME, the others JOIN GAME.
+1. **[Download K2XPC-MP](https://github.com/Palamartchuk/K2XPC-MP/releases)** and extract the whole .zip into a folder, for example `C:\Games`. Not into Program Files.
+2. Start `K2XPC.exe`. It shows what it needs of [your game](#game-files). Put that into its DATA FOLDER, or press CHOOSE FOLDER and show where it is.
+3. Press **BUILD GAME CODE**. It takes one to five minutes, only once.
+4. Press **PLAY** and choose a name. The [public server](#the-public-server) is found by itself.
+5. In the game choose **WARZONE**, then **ACCEPT**. **JOIN GAME** shows who is playing, **CREATE GAME** starts a match.
 
 Next time it is only PLAY, then WARZONE.
+
+**Nobody there?** The public server is new and often empty. CREATE GAME, OPTIONS, ADD AI BOTS starts a match with bots; others see it in their list and can join.
+
+**With a friend:** both choose WARZONE. One takes CREATE GAME, the other picks that match under JOIN GAME. Nobody needs an invitation for this. INVITE A FRIEND in the launcher copies a message that says it all.
 
 You need Windows 10 or 11 (64-bit), a graphics card with Vulkan and a processor with AVX2 (2013 or newer). Windows warns about the program because it is not signed; the release page has the SHA-256 of each file.
 
 Something does not work? See [the list of messages](docs/ONLINE-SETUP.md#if-it-does-not-work).
 
-### Which server?
-
-You never have to pick one: in the game, JOIN GAME shows the matches of all servers, yours and the public ones, and takes you to the one you choose.
-
-The public server is in Miami, USA, and open to everybody. K2XPC-MP finds it in [this file](online/server.txt), which it reads from GitHub at every start. It is a test: it can be down, and points can be reset.
-
-**What it keeps:** your player name, a key made by K2XPC-MP (no e-mail, no real name), your points, clan and matches with their times. Other players see your name, points and clan. Its log has your internet address, to find faults and stop abuse, and goes after 14 days. Whoever runs the server can see all of this, and match passwords. To have your data deleted, [open an issue](https://github.com/Palamartchuk/K2XPC-MP/issues) with your player name. Issues are public, so write nothing private there.
-
-Rather play among friends? One of you [hosts](#hosting) and sends a link. Copy it before you open K2XPC-MP, or press Ctrl+V in its window. Once is enough: K2XPC-MP keeps the server.
-
 ### Game files
 
-K2XPC-MP contains no game files and decrypts nothing. The folders can have any name.
+K2XPC-MP contains no game files and decrypts nothing. It needs three things. The folders can have any name.
 
-| What | Example |
+| What | How it looks |
 |---|---|
-| The disc, as a decrypted .iso or a folder: BCES00081 (Europe), BCUS98116 (USA) or BCAS20066 (Asia) | `Killzone 2\Killzone 2.iso` |
-| Update 1.28, extracted | `Update 1.28\USRDIR\added_data_ps3.psarc` |
-| Update 1.29, extracted, with its EBOOT decrypted | `Update 1.29\USRDIR\EBOOT.elf` |
+| The disc: Europe (BCES00081), USA (BCUS98116) or Asia (BCAS20066) | a decrypted .iso, or a folder with `PS3_GAME` in it |
+| Update 1.28, extracted | a folder with `USRDIR\added_data_ps3.psarc` in it |
+| Update 1.29, extracted, with its EBOOT decrypted | a folder with `USRDIR\EBOOT.elf` in it |
 
-[PyKG](https://github.com/AphelionWasTaken/PyKG) extracts the updates (.pkg). In [RPCS3](https://rpcs3.net), *Utilities > Decrypt PS3 Binaries* turns `EBOOT.BIN` of update 1.29 into `EBOOT.elf` beside it. The [setup video](https://youtu.be/cZdSGMUft-o) of the original K2XPC shows the steps.
+If your updates are .pkg files, [RPCS3](https://rpcs3.net) can do both steps:
 
-## Hosting
+1. *File > Install Packages*: first 1.28, then 1.29. Both land in one folder, `dev_hdd0\game\BCES00081` for the European game.
+2. *Utilities > Decrypt PS3 Binaries*: choose `USRDIR\EBOOT.BIN` in that folder. `EBOOT.elf` appears beside it.
+3. Copy the folder into the DATA FOLDER.
 
-| Where | What you get | How |
-|---|---|---|
-| On your PC, while you play | It is in the [download](https://github.com/Palamartchuk/K2XPC-MP/releases) | [Four steps in the launcher](docs/HOSTING.md#on-your-pc) |
-| On a Linux machine, always on | `K2XPC-MP-server-linux-x64` from the [release page](https://github.com/Palamartchuk/K2XPC-MP/releases) | [The installer](docs/HOSTING.md#on-linux) |
+[PyKG](https://github.com/AphelionWasTaken/PyKG) extracts .pkg files too. The [setup video](https://youtu.be/cZdSGMUft-o) of the original K2XPC shows the steps.
 
-Either way you get a link to send to your friends. Players outside your home need [port 10443](docs/HOSTING.md#so-that-others-reach-you) open. The server can also be [for everybody](docs/HOSTING.md#a-server-for-everybody).
+### The public server
+
+It is in Miami, USA, and open to everybody. K2XPC-MP finds it in [this file](online/server.txt), which it reads from GitHub at every start. It is a test: it can be down, and points can be reset. JOIN GAME shows its matches together with those of your own servers, so there is nothing to choose.
+
+**What it keeps:** your player name, a key made by K2XPC-MP (no e-mail, no real name), your points, clan and matches with their times. Other players see your name, points and clan. Its log has your internet address, to find faults and stop abuse, and goes after 14 days. Whoever runs the server can see all of this, and match passwords: use none that you have elsewhere. To have your data deleted, [open an issue](https://github.com/Palamartchuk/K2XPC-MP/issues) with your player name. Issues are public, so write nothing private there.
+
+### Your own server
+
+For a group of friends one of you can host, [on their PC while they play](docs/HOSTING.md#on-your-pc) or [on a Linux machine that is always on](docs/HOSTING.md#on-linux). The host sends a link; copy it, then open K2XPC-MP. Players outside the host's home need [port 10443](docs/HOSTING.md#so-that-others-reach-you) open.
 
 ## What to expect
 
 - **Works:** creating, finding and finishing matches, passwords, friends, bots, points, ranks, clans and rankings (kept by each server), removing and banning players. The campaign and Skirmish work as in K2XPC 1.1.2.
 - **Missing:** voice, messages, clan matches, text chat in a match.
-- **Everybody needs the same version** of K2XPC-MP. Online play was tried with the European game only.
-- **Not tested on Linux:** the download is for Windows, and nobody has tried it with Wine or Proton yet. The source has K2XPC's Linux and Steam Deck version too, but without online play. Only the [server](docs/HOSTING.md#on-linux) was tried on Linux, on Ubuntu 22.04 and Fedora 45.
+- **Everybody needs the same version** of K2XPC-MP. It does not update itself: copy the new one over the old folder. Online play was tried with the European game only.
 - **Delay:** everything goes through the server. Far from it, or from the player who made the match, shots land later.
-- **Security:** nobody outside the project has tested it. Whoever runs a server sees the players' internet addresses, names and match passwords, so use no password you have elsewhere. On the public server you meet strangers.
+- **Linux:** the download is for Windows, and nobody has tried it with Wine or Proton yet. The source has K2XPC's Linux and Steam Deck version too, but without online play. The [server](docs/HOSTING.md#on-linux) was tried on Ubuntu 22.04 and Fedora 45.
+- **Security:** nobody outside the project has tested it. Whoever runs a server sees the players' internet addresses, names and match passwords. On the public server you meet strangers.
 - Logs and `userdata\bug_reports` hold names and addresses. Look through them before you share them.
 
 More: [playing online](docs/ONLINE-SETUP.md) · [what was tried](docs/ONLINE-SETUP.md#what-was-tried) · [how it works](docs/ONLINE.md) · [graphics, controls and tested PCs](https://github.com/dodoflump/K2XPC#readme)
 
 Only want the campaign? Get [the original K2XPC](https://github.com/dodoflump/K2XPC/releases/latest). K2XPC-MP is based on its version 1.1.2.
 
-## Contributing
+## Helping and building
 
-Pull requests are welcome, from anybody. Bug reports too: [open an issue](https://github.com/Palamartchuk/K2XPC-MP/issues) and say what you saw. What helps most now is playing with others over the internet, and trying it on Linux.
-
-Using AI is fine, but you have to know what your change does: write in the pull request what it changes, why, and how you tested it. If you cannot explain it, it does not go in.
-
-## Building
+Pull requests and bug reports are welcome: [open an issue](https://github.com/Palamartchuk/K2XPC-MP/issues) and say what you saw. What helps most now is playing with others over the internet, and trying it on Linux. Using AI is fine, but you have to know what your change does: write in the pull request what it changes, why, and how you tested it. If you cannot explain it, it does not go in.
 
 [docs/BUILD.md](docs/BUILD.md) builds the program, [docs/ONLINE-SETUP.md](docs/ONLINE-SETUP.md#building-it) the package with the server. The server's source is on the release page. `git diff 2d95fd5` shows everything this fork changes in K2XPC 1.1.2.
 

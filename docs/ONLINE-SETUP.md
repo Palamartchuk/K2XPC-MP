@@ -2,13 +2,22 @@
 
 You need your own copy of Killzone 2 with updates 1.28 and 1.29, set up as in the [README](../README.md#how-to-play).
 
+**In short:** open K2XPC-MP, press PLAY, choose a name, and take WARZONE in the game. JOIN GAME shows who is playing, CREATE GAME starts a match. There is no server to choose.
+
 Online play was tried with up to six copies of the game on one PC, with the server on that PC, on a second one at home, or on a rented one in Miami. Never yet with players in two homes. On a server open to everybody you meet strangers. There is no voice, no text chat in a match, and of the messages only invitations to clans.
 
-Online play is off until you have a server. The first time K2XPC asks for your name, which the other players see.
+## Playing with a friend
+1. Both open K2XPC-MP, press PLAY and choose WARZONE.
+2. One takes CREATE GAME, the other JOIN GAME, and picks that match in the list.
+
+On the public server nobody needs an invitation. INVITE A FRIEND on the launcher's first page copies a message for your friend: where to get K2XPC-MP, and what to choose. If you play on another server that is open to everybody, its link is in the message too; if only invited players get in there, its host has to make a link.
+
+## When nobody is there
+CREATE GAME starts a match for you alone. OPTIONS, ADD AI BOTS gives it bots, and it stays in everybody's list while you play, so others can join at any time. The launcher's first page says how many players are online.
 
 ## Joining a server
 K2XPC-MP asks GitHub at the start which public servers there are ([online/server.txt](../online/server.txt)). Without a server on your list it shows you one that answers.
-Otherwise you need a link, which a friend sends you or somebody with an open server posts. Copy it and open K2XPC-MP, or press Ctrl+V in its window (ONLINE, OPEN INVITATION does the same).
+Online play is off until you have a server. For a friend's server you need a link, which its host sends you. Copy it and open K2XPC-MP, or press Ctrl+V in its window (ONLINE, OPEN INVITATION does the same).
 An invitation can also be a file (`.k2invite`): drop it on the window.
 
 1. The launcher shows whose server it is. Press PLAY.
@@ -17,7 +26,7 @@ An invitation can also be a file (`.k2invite`): drop it on the window.
 
 PLAY OFFLINE and NOT NOW leave the server alone. Without one, WARZONE says that it needs a server; choose it once more, and the game closes and the launcher opens where you can get one.
 
-The launcher's online pages are in Portuguese on a Windows that is, and in English on any other.
+The launcher is in Portuguese on a Windows that is, and in English on any other.
 
 The server stays on your list (at most ten), with the number of players online. An invitation can end: its maker sets for how many players and how many days it is good.
 
@@ -56,6 +65,20 @@ One player chooses CREATE GAME, the other JOIN GAME. Both set their status to re
 **Statistics:** points, rank, ribbons and the rankings are kept on each server, in its folder `server/data`. Another server starts you from zero, and has its own friends in matches and its own clans.
 
 ## If it does not work
+
+**Before the game starts**
+
+| What you see | What to do |
+|---|---|
+| "K2XPC.exe is alone here" | It was started from inside the .zip. Extract the whole .zip into a folder and start it there |
+| "Windows does not let K2XPC write in its own folder" | Move the whole folder to another place, for example `C:\Games`. Program Files does not work |
+| GAME or an update "not found" | Put it into the DATA FOLDER, in a folder of any name, or press CHOOSE FOLDER. It may be on another drive |
+| "is still packed" | It is a .pkg or an archive. [How to extract it](../README.md#game-files) |
+| "The update's EBOOT.BIN is still encrypted" | In RPCS3 press *Utilities > Decrypt PS3 Binaries* and choose that file. `EBOOT.elf` appears beside it |
+| "This EBOOT is not that of update 1.29" | It is the disc's or another update's. Decrypt the EBOOT of update 1.29 |
+| "Building the game code failed" | The line below says why. Too little memory: fewer THREADS. TRY AGAIN starts over |
+
+**Online**
 
 | What you see | What to do |
 |---|---|

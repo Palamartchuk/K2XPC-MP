@@ -1,55 +1,59 @@
-K2XPC-MP 0.1.2 - Killzone 2 no PC com jogo online
-Feito a partir do K2XPC 1.1.2, de dodoflump. Você precisa da sua própria cópia do jogo.
+K2XPC-MP - Killzone 2 no PC com jogo online, a partir da sua própria cópia
+Feito a partir do K2XPC 1.1.2, de dodoflump.
 
-LEIA ANTES
-  - É uma experiência. O online foi testado com duas cópias do jogo no mesmo PC. Nunca com jogadores em dois PCs nem pela internet.
-  - Jogue só com pessoas em quem você confia. Quem hospeda vê seu endereço de internet, seu nome e o que você faz no jogo.
-    Quem entra no seu servidor fica sabendo o seu endereço de internet.
-  - O programa não é assinado, e o Windows vai avisar. Confira o SHA-256 do arquivo que você baixou com o que a pessoa passou:
+COMEÇAR
+1. Extraia o .zip inteiro para uma pasta, por exemplo C:\Jogos. Arquivos de Programas não serve.
+2. Abra K2XPC.exe. Ele mostra o que falta do seu jogo. Ponha na pasta UPDATE AND GAME DATA HERE, ou aperte ESCOLHER PASTA e mostre onde está.
+3. Aperte MONTAR O JOGO. Leva de um a cinco minutos, só na primeira vez.
+4. Aperte JOGAR e escolha um nome.
+5. No jogo, escolha ZONA DE GUERRA e depois ACEITAR. JOIN GAME mostra quem está jogando, CREATE GAME cria uma partida.
+Da próxima vez é só JOGAR e ZONA DE GUERRA. A campanha e o Skirmish não precisam de servidor.
+
+Ninguém online? CREATE GAME, OPTIONS, ADD AI BOTS cria uma partida com bots. Os outros veem na lista e podem entrar.
+Com um amigo: os dois escolhem ZONA DE GUERRA, um cria a partida em CREATE GAME e o outro escolhe ela em JOIN GAME.
+CONVIDAR AMIGO, na janela do K2XPC, copia uma mensagem que explica tudo.
+
+O launcher fica em português se o seu Windows estiver em português. Em outro Windows os nomes são em inglês: JOGAR é PLAY, MONTAR O JOGO é
+BUILD GAME CODE, ESCOLHER PASTA é CHOOSE FOLDER, CONVIDAR AMIGO é INVITE A FRIEND.
+
+O QUE PRECISA DO SEU JOGO (pastas de qualquer nome)
+  - O disco: Europa BCES00081, EUA BCUS98116 ou Ásia BCAS20066, em .iso descriptografado ou na pasta que tem PS3_GAME.
+  - O update 1.28, extraído: USRDIR\added_data_ps3.psarc e USRDIR\patch_data_ps3.
+  - O update 1.29, extraído e com o EBOOT descriptografado: USRDIR\EBOOT.elf. Os dois updates podem ficar na mesma pasta.
+  O K2XPC não traz nada do jogo e não descriptografa nada. Se os seus updates são arquivos .pkg, o RPCS3 faz as duas coisas: File > Install
+  Packages (primeiro o 1.28, depois o 1.29) e Utilities > Decrypt PS3 Binaries com o USRDIR\EBOOT.BIN da pasta dev_hdd0\game\BCES00081 dele.
+  Copie essa pasta para cá.
+
+Você precisa de Windows 10 ou 11 (64 bits), placa de vídeo com Vulkan e processador com AVX2 (2013 ou mais novo).
+
+ANTES DE JOGAR ONLINE
+  - Foi testado com até seis cópias do jogo em um PC, e pela internet com um jogador e bots. Espere erros.
+  - Quem cuida de um servidor vê seu endereço de internet, seu nome e o que você faz no jogo, e também as senhas das partidas. Não use uma
+    senha que você tem em outro lugar. No servidor público você encontra desconhecidos.
+  - Não há voz, mensagens, partidas de clã nem chat de texto na partida. Pontos e patente valem só no servidor em que você jogou.
+  - O programa não é assinado, e o Windows vai avisar. A página de download tem o SHA-256 de cada arquivo; o do seu aparece com
       certutil -hashfile ARQUIVO.zip SHA256
-    Se for diferente, ou se você não confia, não abra.
+    Se for diferente, não abra.
   - Os logs e a pasta userdata\bug_reports têm nomes e endereços de internet. Olhe antes de mandar para alguém.
 
-PREPARAR O JOGO
-  1. Ponha a pasta do K2XPC-MP em um lugar onde você pode gravar (não em Arquivos de Programas).
-  2. Ponha o jogo e as atualizações 1.28 e 1.29 na pasta UPDATE AND GAME DATA HERE. O arquivo dentro dela mostra como.
-  3. Abra K2XPC.exe e aperte BUILD GAME CODE. É só na primeira vez e leva alguns minutos.
+BOM SABER
+  - Todos precisam da mesma versão. O K2XPC-MP não se atualiza sozinho: feche e copie a versão nova por cima desta pasta.
+  - Servidor de um amigo: copie o link que ele mandou e abra o K2XPC-MP. Um arquivo de convite (.k2invite) pode ser arrastado para a janela.
+  - ENTER ou um clique pula o vídeo de abertura.
+  - Partida privada: em CREATE GAME, OPTIONS, ponha uma senha em Password.
+  - AMIGOS: aperte ONLINE, AMIGOS e adicione o nome; os dois precisam adicionar um ao outro. No jogo, JOIN GAME, JOIN FRIEND mostra a partida
+    do amigo. Quem entra assim fica no esquadrão e no time dele. Para jogar um contra o outro, saia do esquadrão na página SQUADS (tecla Z) e
+    depois troque de time em FACTIONS.
+  - Algumas páginas do online do jogo aparecem em inglês.
 
-As páginas ONLINE ficam em português se o seu Windows estiver em português. Abaixo, o nome em inglês vem entre parênteses.
-
-JOGAR ONLINE
-  1. Abra K2XPC.exe. Se ele mostrar um servidor, aperte JOGAR (PLAY) e escolha seu nome. O nome é pedido só uma vez.
-  2. No jogo, escolha ZONA DE GUERRA (WARZONE).
-  Se não aparecer nenhum servidor, peça a um amigo o link do servidor dele. Copie o link e abra o K2XPC, ou aperte Ctrl+V na janela.
-  O convite também pode ser um arquivo (.k2invite): arraste para a janela.
-  Sem servidor só falta a ZONA DE GUERRA: o resto do jogo funciona.
-  Para pular o vídeo de abertura: ENTER ou um clique.
-  Um jogador cria a partida (CREATE GAME) e os outros entram (JOIN GAME). Todos marcam que estão prontos.
-  JOIN GAME mostra as partidas de todos os servidores, os seus e os públicos. Escolha uma: o jogo vai sozinho para o servidor dela.
-
-HOSPEDAR
-  1. Aperte ONLINE, HOSPEDAR NESTE PC (HOST ON THIS PC), HOSPEDAR AQUI (HOST HERE).
-  2. Em QUEM PODE ENTRAR (WHO CAN JOIN), escolha QUEM EU CONVIDAR (PLAYERS I INVITE).
-  3. Aperte CONVIDAR (INVITE), CRIAR O LINK (MAKE THE LINK). Ele já fica copiado: cole em uma mensagem particular.
-  4. Aperte JOGAR (PLAY). O servidor liga com o jogo e desliga quando o último jogo fecha.
-  Para os outros chegarem até você, leia HOSTING.txt antes: ele fala do firewall do Windows e do roteador. O K2XPC não mexe neles.
-  Para tirar alguém: HOSPEDAR NESTE PC, JOGADORES (PLAYERS), REMOVER ou BANIR.
-
-PARTIDA PRIVADA
-  Em CREATE GAME, OPTIONS, ponha uma senha em Password. Passe a senha só para quem vai jogar. O dono do servidor também pode ver.
-
-AMIGOS
-  Aperte ONLINE, AMIGOS (FRIENDS) e adicione o nome. Os dois precisam adicionar um ao outro.
-  No jogo: ZONA DE GUERRA (WARZONE), JOIN GAME, JOIN FRIEND mostra a partida do amigo.
-  Quem entra assim fica no mesmo esquadrão e no mesmo time do amigo. Para jogar um contra o outro, saia do esquadrão na página SQUADS
-  (tecla Z) e depois troque de time em FACTIONS.
-
-O QUE AINDA FALTA
-  Não há voz, clãs, mensagens nem chat de texto na partida. Os pontos e a patente valem só no servidor em que você jogou.
-  Algumas páginas do online aparecem em inglês.
+HOSPEDAR (só se você quiser um servidor seu)
+  1. Aperte ONLINE, HOSPEDAR NESTE PC, HOSPEDAR AQUI. Em QUEM PODE ENTRAR, escolha QUEM EU CONVIDAR.
+  2. Aperte CONVIDAR, CRIAR O LINK. Ele já fica copiado: cole em uma mensagem particular.
+  3. Aperte JOGAR. O servidor liga com o jogo e desliga quando o último jogo fecha.
+  Para os outros chegarem até você, leia HOSTING.txt antes (em inglês): ele fala do firewall do Windows e do roteador. O K2XPC não mexe neles.
 
 SE NÃO FUNCIONAR
-  "Conexão perdida": o anfitrião saiu, o servidor está desligado ou a sua internet caiu. Volte para ZONA DE GUERRA e entre de novo.
+  "Conexão perdida": o anfitrião saiu, o servidor está desligado ou a sua internet caiu. Escolha ZONA DE GUERRA de novo.
   "Você não entrou": quem hospeda removeu ou baniu você, ou o convite acabou. Fale com essa pessoa.
 
 Killzone é uma marca da Sony Interactive Entertainment. Este é um projeto de fã, sem ligação com a Sony, a Guerrilla Games ou o autor

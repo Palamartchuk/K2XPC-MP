@@ -1,7 +1,7 @@
 """linux/ninja.py: writes build/linux/build.ninja, the Linux build of the runtime (docs/STEAMDECK.md). Run from port/ in the shell of env.sh; the flags come from linux/tc.sh.
 Runtime sources are the same files as on Windows, but for those in WINDOWS_ONLY, whose Linux counterparts are in linux/src."""
 import glob, os, sys, subprocess
-W = 'dialogs display_sync ds4 friends invite join launcher launcher_entry launcher_online launcher_text local_server net net_settings player_key profile ps3pad rpcn sampler server_browse server_list tunnel two_copies warzone'.split() # on Linux linux/src has what these do
+W = 'dialogs display_sync ds4 friends invite join launcher launcher_entry launcher_online launcher_text local_server net net_settings player_key profile ps3pad public_news rpcn sampler server_browse server_list tunnel two_copies warzone'.split() # on Linux linux/src has what these do
 E = os.environ; LX = E['LX']; SR = E['SR']; GL = E['GL']; VK = E.get('VULKAN_SDK', 'C:/VulkanSDK/1.4.363.0').replace('\\', '/')
 PGO = E.get('KZ_PGO_RT', ''); OUT = {'gen': 'build/linux/rt_gen', 'use': 'build/linux/rt_use'}.get(PGO, 'build/linux')  # as on Windows (docs/BUILD.md): gen counts, use builds with the counts and across files; only K2XPC
 COUNTS = 'tools/pgo/runtime_linux.profdata'

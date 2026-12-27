@@ -164,7 +164,8 @@ warm light, a clock, and the player's own game art (`ICON0.PNG`, `PIC1.PNG` from
   missing). `find_in` in launcher.cpp looks four folders deep, whatever they are called, without going into a PS3_GAME, an update folder or any
   USRDIR; links to folders elsewhere count. A disc K2XPC knows wins over another; the update of its TITLE_ID with APP_VER 01.29 and an
   EBOOT.elf; 1.28's data from that update or from another of the same TITLE_ID. The page shows DATA FOLDER and a row each for GAME, UPDATE 1.29
-  and 1.28 DATA (found where, or not found), REQUIRED, and a status that names what is missing. OPEN DATA FOLDER opens it in Explorer, SCAN
+  and UPDATE 1.28 (found where, or not found), and NEXT, one sentence that says what to do now (STATUS once all is there). When something is missing, `scan` also notes what could be it: a `.pkg`
+  or an archive with the game's name or number in its own, and a folder with PARAM.SFO and `USRDIR/data_ps3.psarc` that is not called PS3_GAME (`Info::hint`). SHOW ME HOW opens the README's part on the game files. OPEN DATA FOLDER opens it in Explorer, SCAN
   AGAIN looks again, and so does coming back to the window. Folders chosen with earlier launchers (`game_folder`, `update_folder`, `data_folder`
   in k2xpc.cfg) are still used when the data folder holds no game, so an existing install keeps working. Status: no game there, EBOOT missing, still
   encrypted (an `EBOOT.BIN` only, or a SELF), not this copy, needs building, building, failed (with the log's end), ready.
@@ -173,14 +174,19 @@ warm light, a clock, and the player's own game art (`ICON0.PNG`, `PIC1.PNG` from
   any file lies beyond the end. Encrypted, cut off or another disc: STATUS names the file and says what to do; nothing is decrypted. `iso_open` has Windows attach it (virtdisk.dll, no
   administrator rights) read-only and without a drive letter, bound to a handle of the process: it is gone when K2XPC ends, a crash included. The path is `\\.\Volume{..}\` and not `\\?\Volume{..}\`,
   because only there Windows takes a `/`. One the player opened in Explorer is used as it is and stays. While K2XPC runs the .iso cannot be moved or deleted.
-- **CHOOSE FOLDER** (20 December 2026): another folder to look in instead of `UPDATE AND GAME DATA HERE` (a Windows folder picker;
-  `scan_folder` in k2xpc.cfg; DATA FOLDER then says "(chosen)"). Choosing K2XPC's own data folder goes back to it. Nothing is written into
+- **Where it cannot work** (`place_problem`, 27 December 2026) is said before anything else: K2XPC.exe alone, without `tools` and without a built game, as Explorer starts it from inside a .zip; and a folder
+  that cannot be written to.
+- **CHOOSE FOLDER** (20 December 2026): another folder to look in besides `UPDATE AND GAME DATA HERE` (a Windows folder picker; `use_folder`). While something is missing it adds one, up to four, so that
+  the game can be on one drive and the updates on another; when all is there it replaces them. Each is a line `scan_folder` in k2xpc.cfg, the newest last: versions before 0.1.3 use only that one.
+  PS3_GAME and USRDIR stand for the folder around them. While something is missing, a folder, an .iso or a .pkg dropped on the window does the same. Choosing K2XPC's own data folder goes back to it alone. Nothing is written into
   a chosen folder (the READ ME goes only into K2XPC's own). Any folder may be chosen, a whole drive too: what cannot be read is passed over
   (`subdirs`, `there` in launcher.cpp; before, a step of a directory iterator that failed ended the program). With many buttons they get narrower.
-- **The first build**: BUILD GAME CODE runs `game_build_run` on a thread with a progress bar (stage, files, seconds); CANCEL stops it.
+- **The first build**: BUILD GAME CODE runs `game_build_run` on a thread with a progress bar (stage, files, time); CANCEL stops it. No button is chosen meanwhile and ESC only goes to CANCEL,
+  because a stopped build starts from nothing.
   The check after starting (`game_build_current`) hashes about 180 MB, in the background.
-- **Play** returns the EBOOT and `<install>/userdata` to `main`, which runs the game in the same process. SAVES opens that folder;
-  REBUILD builds again.
+- **Play** returns the EBOOT and `<install>/userdata` to `main`, which runs the game in the same process. SAVES opens that folder.
+  TOOLS has what is seldom needed: the folders, THREADS, REBUILD, CLEAR SHADER CACHE.
+- **Languages**: Portuguese on a Portuguese Windows, English on any other (`launcher_text.cpp`). A test with `KZ_LAUNCHER_SHOTS` logs each text that the table lacks.
 - Keyboard (arrows, Tab, Enter, Esc), mouse, and XInput controllers (D-pad or stick, A, B). Laid out on 1280x720 and scaled; per
   monitor DPI.
 - Tests: `KZ_LAUNCHER_SHOTS=folder` draws off screen, without a window, and saves the page every 2 s; `KZ_LAUNCHER_KEYS="4:enter,90:esc"`

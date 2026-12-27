@@ -110,6 +110,8 @@ Nobody has to point their copy at a server. WARZONE is over the player's own ser
 
 - **Which servers** (`server_browse.h`). The player's own, and those in `online/server.txt`: links of open servers, one in each line, the most important first, at most 16. The launcher and the game read the file at
   each start, every ten minutes while they run, and keep it as `userdata/servers_public.txt` for when it cannot be reached. K2XPC-MP before 0.1.2 takes the first link and passes over the others.
+- **News in the same file** (`public_news.h`), in lines that every version before passes over: `# newest 0.1.4` shows "NEW VERSION" and a button to the release page in an older K2XPC-MP, which does not update itself; `# meet Saturday 20:00`
+  (UTC, every week) shows on the launcher's first page when everybody meets, in the player's own time. Neither is there by default, and a line that is not exactly so is passed over.
 - **What they are asked.** `GET /k2mp/matches` at the entrance, before any sign-in: what `/k2mp/info` says, and with it `list`, the open matches, each with the fields that the game's own list has of one. A server for
   invited players gives the list only to those: the client then comes to port 10061 as a player, with the proof of the tunnel. Everybody else sees the numbers alone. The others are asked without the player's key or
   name; an open server gets them only when the player goes there. No server is told of other servers. A server from before answers 404; then `/k2mp/info` says how many matches there are, and the list has one row for that server.

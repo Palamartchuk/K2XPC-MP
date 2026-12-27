@@ -4,6 +4,7 @@
 #include "../../runtime/src/join.h"
 #include "../../runtime/src/net.h"
 #include "../../runtime/src/net_settings.h"
+#include "../../runtime/src/public_news.h"
 #include "../../runtime/src/server_browse.h"
 #include "../../runtime/src/tunnel.h"
 #include "../../runtime/src/warzone.h"
@@ -33,6 +34,12 @@ static void links(const fs::path& folder) { // online/server.txt: comments, then
     std::string many; for (int i = 1; i <= 40; i++) many += link_of(i, "0123456789abcdef"[i % 16]).substr(0, 80) + std::string(1, 'a' + i % 6) + std::string(1, "0123456789"[i % 10]) + link_of(i, "0123456789abcdef"[i % 16]).substr(82) + "\n"; CHECK(of(many).size() <= kPublicMax);
     of(link_of(1, 'a')); fs::remove(file, ec); l = public_links(folder); CHECK(l.size() == 1 && l[0].address == "127.0.0.1", "no answer now: those of the last time"); l = of("# none now\n"); CHECK(l.empty()); fs::remove(file, ec); CHECK(public_links(folder).empty(), "and no server is an answer too");
 }
+static void news(const fs::path& folder) { // the same file: the newest version and the weekly meeting, in lines that older versions pass over
+    PublicNews n = public_news_in("# The servers\r\n# newest 0.1.10\r\n# meet Saturday 20:30\r\n" + link_of(1, 'a') + "\n" + link_of(2, 'b') + "/" + std::string(26, 'A') + "\n"); CHECK(n.newest == "0.1.10" && n.day == 6 && n.minute == 1230 && n.keys.size() == 1 && n.keys[0] == std::string(64, 'a'), "%s %d %d %zu", n.newest.c_str(), n.day, n.minute, n.keys.size());
+    _wputenv_s(L"KZ_ONLINE_PUBLIC", (folder / "public.txt").c_str()); put(folder / "public.txt", "# newest 0.1.10\n# meet Saturday 20:30\n" + link_of(1, 'a') + "\n"); CHECK(public_links(folder).size() == 1 && public_news(folder).newest == "0.1.10", "the kept copy has it"); fs::remove(folder / "servers_public.txt"); CHECK(public_news(folder).newest.empty() && public_news(folder).day == -1); _wputenv_s(L"KZ_ONLINE_PUBLIC", L"");
+    for (const char* bad : { "", "#newest 0.1.4", "# newest", "# newest soon", "# newest 0.1.", "# newest 1.2.3.4.5", "# newest 0.1.4 beta", "# meet", "# meet Caturday 20:00", "# meet Saturday 24:00", "# meet Saturday 20:60", "# meet Saturday 20", "# meet Saturday 20:00 or so", "# meet saturday 20:00" }) { n = public_news_in(bad); CHECK(n.newest.empty() && n.day == -1 && n.keys.empty(), "%s", bad); }
+    CHECK(version_newer("0.1.10", "0.1.9") && version_newer("0.2", "0.1.9") && version_newer("1.0", "0.9.9") && !version_newer("0.1.3", "0.1.3") && !version_newer("0.1.2", "0.1.3") && !version_newer("", "0.1.3") && !version_newer("0.1.4", ""));
+    n = public_news_in("# meet Saturday 20:00"); constexpr int64_t SAT = 1766779200, DAY = 86400; /* Friday 26 December 2025 20:00 UTC */ CHECK(next_meeting(n, SAT) == SAT + DAY, "%lld", (long long)next_meeting(n, SAT)); CHECK(next_meeting(n, SAT + DAY) == SAT + DAY && next_meeting(n, SAT + DAY + 7199) == SAT + DAY, "while it lasts"); CHECK(next_meeting(n, SAT + DAY + 7200) == SAT + 8 * DAY, "then the next"); CHECK(!next_meeting(PublicNews{}, SAT)); }
 static void filters() { // as the game asks when nothing was chosen in JOIN GAME, and with one thing chosen each
     OpenMatch m; m.id = 2; m.players = 1; m.least = 1; m.most = 40; m.level = 255; m.skill = 0; m.rules = 31; const uint32_t f[8] = { 0, 1, 0, 32, 31, 1, 0x3D49D10D, 13086 }; for (int i = 0; i < 8; i++) m.field[i] = f[i];
     const std::vector<MatchFilter> usual = { { 11, ~0u, 3, 0 }, { 9, ~0u, 5, 0 }, { 7, 2, 5, 0 }, { 5, ~0u, 5, 0 } }; CHECK(match_fits(m, usual)); CHECK(match_fits(m, {})); auto also = [&](MatchFilter x) { auto a = usual; a.push_back(x); return match_fits(m, a); };
@@ -83,6 +90,6 @@ static void warzone(const fs::path& server, const std::string& l1, const std::st
     _wputenv_s(L"KZ_NET_ALL", L""); fs::remove(status, ec); browse_start({}, "", folder, false);
 }
 void test_browse(std::atomic<int>& c, std::atomic<int>& f, const fs::path& folder) {
-    checks = &c; failures = &f; WSADATA wd; WSAStartup(MAKEWORD(2, 2), &wd); fs::create_directories(folder); links(folder); filters();
+    checks = &c; failures = &f; WSADATA wd; WSAStartup(MAKEWORD(2, 2), &wd); fs::create_directories(folder); links(folder); news(folder); filters();
     if (const char* e = getenv("KZ_TEST_BROWSE")) { std::istringstream s(e); std::string server, a, b; s >> server >> a >> b; CHECK(!b.empty(), "KZ_TEST_BROWSE: a folder and two links"); if (!b.empty()) { against(fs::u8path(server), a, b, folder); warzone(fs::u8path(server), a, b, folder); } } else printf("browse: not against servers (KZ_TEST_BROWSE)\n"); _wputenv_s(L"KZ_ONLINE_PUBLIC", L"");
 }
