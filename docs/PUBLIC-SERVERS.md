@@ -23,7 +23,7 @@ On request, or when one of the points above is no longer true. A server that has
 The line is removed from the file. Copies of K2XPC-MP that are running stop showing the server within about ten minutes, others at their next start. Players who put it on their own list keep it.
 
 ## The file
-One link on each line, the most important first. Lines with `#` in front are for people. The word `main` after a link marks the server of this project; the launcher and the game show it as the main server. A server cannot say that of itself.
+One link on each line, the most important first. Lines with `#` in front are for people. After a link there can be words, in any order; one that a version does not know is passed over. `main` marks the server of this project; the launcher and the game show it as the main server. A server cannot say that of itself.
 
 ## What K2XPC-MP does by itself
 A server can say what it likes about itself, and no program can check how many people are really there. So:

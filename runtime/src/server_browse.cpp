@@ -17,8 +17,8 @@
 namespace fs = std::filesystem;
 constexpr const wchar_t* kPublic = L"https://raw.githubusercontent.com/Palamartchuk/K2XPC-MP/main/online/server.txt"; // nobody's address is in the program
 static std::vector<PublicLink> links_in(const std::string& t) {
-    std::vector<PublicLink> r; for (size_t at = 0; at < t.size() && r.size() < kPublicMax;) { const size_t end = std::min(t.find('\n', at), t.size()); std::string_view line = std::string_view(t).substr(at, end - at); while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.remove_suffix(1);
-        if (PublicLink l; t[at] != '#' && invite_link_find(line, l) && l.code.empty() && std::none_of(r.begin(), r.end(), [&](auto& o) { return o.tunnel == l.tunnel; })) { l.main = line.ends_with(" main"); r.push_back(l); } at = end + 1; } return r; }
+    std::vector<PublicLink> r; for (size_t at = 0; at < t.size() && r.size() < kPublicMax;) { const size_t end = std::min(t.find('\n', at), t.size()); const std::string line = t.substr(at, end - at);
+        if (PublicLink l; t[at] != '#' && invite_link_find(line, l) && l.code.empty() && std::none_of(r.begin(), r.end(), [&](auto& o) { return o.tunnel == l.tunnel; })) { std::istringstream words(line); for (std::string w; words >> w;) l.main |= w == "main"; /* words behind the link, in any order; who does not know one leaves it out */ r.push_back(l); } at = end + 1; } return r; }
 std::vector<PublicLink> public_links(const fs::path& folder) { // KZ_ONLINE_PUBLIC: another place for it, a file or an https address; a launcher in a test asks nobody without it
     const wchar_t* e = _wgetenv(L"KZ_ONLINE_PUBLIC"); if (!e && getenv("KZ_LAUNCHER_SHOTS")) return {}; const std::wstring from = e ? e : kPublic; const fs::path kept = folder / "servers_public.txt"; std::string t, was; const bool had = files_json::slurp(kept, was, 16384) == files_json::Got::yes;
     if (from.starts_with(L"https://")) https_text(from, t, 16384); else { std::ifstream i(from, std::ios::binary); t.assign(std::istreambuf_iterator<char>(i), {}); t.resize(std::min<size_t>(t.size(), 16384)); }
@@ -56,7 +56,7 @@ static void ask(std::shared_ptr<Server> v) { // on a thread of its own
     std::lock_guard g(lock); v->busy = false; v->at = GetTickCount64(); s.asked = true; const bool changed = !same_way(v->s.e, s.e) && !first; if (changed) return; // it was given another address meanwhile
     if (s.wrong != v->s.wrong || !v->s.asked) kz_log("servers: %s: %s", s.e.name.empty() ? "a public one" : s.e.name.c_str(), s.wrong.empty() ? (std::to_string(s.info.players) + " online, " + std::to_string(s.info.matches) + " matches").c_str() : s.wrong.c_str()); s.own = v->s.own; s.here = v->s.here; v->s = s;
     if (first && !s.e.id.empty()) for (auto& o : all) if (o != v && o->s.e.id == s.e.id) { // the player has it already: its new address, if it moved
-        if (!o->s.here && !same_way(o->s.e, s.e) && (o->s.asked && !o->s.wrong.empty())) { const bool own = o->s.own; o->s = s; o->s.own = own; o->at = v->at; } o->pub = true; std::erase(all, v); break; }
+        if (!o->s.here && !same_way(o->s.e, s.e) && (!o->s.asked || !o->s.wrong.empty())) { const bool own = o->s.own; o->s = s; o->s.own = own; o->at = v->at; } o->pub = true; std::erase(all, v); break; }
     news++; }
 static void ask_now(const std::shared_ptr<Server>& v) { if (v->busy || (v->s.asked && one_of(hidden, way_of(*v)))) return; /* a hidden one says once what it is called */ v->busy = true; std::thread([v] { ask(v); }).detach(); } // under the lock
 static void read_public() { // under the lock
