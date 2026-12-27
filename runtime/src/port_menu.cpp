@@ -326,6 +326,23 @@ static bool edit_error_inside(std::vector<u8>& d) { // in a package, at the same
     const std::string first = "<SVML> <PAGEID name=\"kin-preparsed_menu_misc_networkerror\"", all((char*)d.data(), d.size()); const size_t i = all.find(first), e = i == all.npos ? i : all.find("</SVML>", i); if (e == all.npos || all.find(first, i + 1) != all.npos) return false;
     std::string page = all.substr(i, e - i); if (!edit_error(page)) return false; memcpy(d.data() + i, page.data(), page.size()); return true;
 }
+// The line under the title of a match's pages (lobby, spawning, scores, after the match) has its name and "2 / 32". It says there too whether the match counts, and why not. Eleven pages of the package
+// have it, at the same length. Behind the pages are their scripts, compiled and found by their text: the game compiles a changed one when the page opens.
+static bool edit_titles(std::vector<u8>& d) {
+    const std::string rest = " gBrowser:EncodeRichText(netgame:GetGameDisplayName())", was = "format('%s - %i / %i'," + rest, now = "format(ceTrace\"PORTk\"," + rest, all((char*)d.data(), d.size()); const size_t end = all.find("\x1BLua"); int n = 0;
+    for (size_t i = 0; was.size() == now.size() && (i = all.find(was, i)) < end; i += now.size()) { memcpy(d.data() + i, now.data(), now.size()); n++; } return n == 11;
+}
+static std::string title_line() { // the pattern for that line
+    const u32 state = ld32(P(0x11B0790)), rules = ld32(P(0x11B077C)), set = rules ? ld32(P(rules + 60)) : 0; const std::string line = "%s - %i / %i"; if (!state || !set || ld32(P(state + 20)) == 5) return line; // SKIRMISH: nobody expects points
+    const bool bots = ld32(P(set + 748)) != 0; return line + " - " + (bots ? std::string(tr("UNRANKED MATCH")) + " (" + tr("BOTS") + ")" : tr(ld8(P(set + 759)) ? "RANKED MATCH" : "UNRANKED MATCH")); // as gGameState:IsRankedMatch() has it
+}
+// The two pages that send the result (after a match, and for who leaves) show a box if the player was removed from the match, and go on to the ranks or the menu from there. A server that does not count a
+// result, or not all of it, says why with ceTrace("PORTw...") in its answer: the same box shows it, at the same length
+static bool edit_results(std::vector<u8>& d) {
+    const std::string kicked = "gLocalizer:GetUTF8StringByInGameID(\"neterror.\"..gNet:GetErrorCode()))" + nl, was = "ceTrace(\"FINISHED SCOREPROCESSING\")" + nl + "if(gIsPlayerKicked) then" + nl + "CloseFakePopup()" + nl + "OpenKickedPopup(" + kicked + "gHandlingError = true",
+        now = "w=gIsPlayerKicked or ceTrace\"PORTw\"" + nl + "if w then" + nl + "CloseFakePopup()" + nl + "OpenKickedPopup(w~=true and w or " + kicked + "gHandlingError=true", all((char*)d.data(), d.size()); const size_t end = all.find("\x1BLua"); int n = 0;
+    for (size_t i = 0; was.size() == now.size() && (i = all.find(was, i)) < end; i += now.size()) { memcpy(d.data() + i, now.data(), now.size()); n++; } return n == 2;
+}
 // A server's text for new players, shown once, on the game's page for the licence. The cursor stood on DECLINE, which leaves WARZONE: here it stands on ACCEPT. Nothing is accepted without the player, and DECLINE says what it means
 static bool edit_license(std::string& s) { const std::string keep = "gPlayerProfile:SetPolicyHash(gNet:GetUniverse():GetPolicyHash())" + nl; return replace_once(s, "gBrowser:GetTagByName(\"decline\"):SetSelected(true)", "gBrowser:GetTagByName(\"accept\"):SetSelected(true)")
     && replace_once(s, keep, keep + "ceTrace(\"PORTnK\"..gNet:GetUniverse():GetPolicy())" + nl) // edit_accepted
@@ -475,7 +492,13 @@ static bool edit_search(std::string& s) {
         && replace_once(s, "local ranked = true" + nl, "local ranked = not gPortUnranked" + nl)
         && replace_once(s, "if (list ~= nil and list:GetState() == INITIALIZED) then" + nl + "gBrowser:ClosePopup()" + nl, "if (gStatus == STATUS_SEARCHING_QUICKJOIN and not gPortUnranked and list ~= nil and list:GetState() == INITIALIZED and gQuickJoinGameIndex >= list:Count()) then" + nl + "gPortUnranked = true" + nl + "gQuickJoinGameIndex = 0" + nl + "SetQuickJoinSearchOptions()" + nl + "elseif (list ~= nil and list:GetState() == INITIALIZED) then" + nl + "gBrowser:ClosePopup()" + nl) && edit_others(s, false);
 }
-static const Page match_pages[] = { { "(no package)", "/kin/index.jsp", "", edit_first }, { "(no package)", "/kin/menu/online/connect/regionselect.jsp", "", edit_region }, { "(no package)", "/kin/menu/online/joingame/joinsearch.jsp", "", edit_search }, { "(no package)", "/kin/menu/online/connect/universeselect.jsp", "", edit_servers }, { "(no package)", "/kin/menu/online/menu.jsp", "", edit_online }, { "(no package)", "/kin/menu/online/connect/authorizationsuccess.jsp", "", edit_accepted } };
+// CREATE GAME, OPTIONS: with AI bots the game makes the match unranked, and only the box further down that loses its mark tells. The game takes the page from the main menu's package
+static bool edit_match_options(std::string& s) {
+    const std::string at = "elseif (gBotCountTag:IsSelected()) then" + nl + "msg = \""; const size_t i = s.find(at), a = i + at.size(), b = i == s.npos ? i : s.find('"', a); if (b == s.npos || b - a > 200) return false;
+    s.replace(a, b - a, T("With AI bots the match is unranked: no points")); return true;
+}
+static const Page create_options = { "(no package)", "/kin/menu/online/creategame/options.jsp", "kin-preparsed_menu_online_creategame_options", edit_match_options };
+static const Page match_pages[] = { { "(no package)", "/kin/index.jsp", "", edit_first }, { "(no package)", "/kin/menu/online/connect/regionselect.jsp", "", edit_region }, { "(no package)", "/kin/menu/online/joingame/joinsearch.jsp", "", edit_search }, { "(no package)", "/kin/menu/online/connect/universeselect.jsp", "", edit_servers }, { "(no package)", "/kin/menu/online/menu.jsp", "", edit_online }, { "(no package)", "/kin/menu/online/connect/authorizationsuccess.jsp", "", edit_accepted }, create_options };
 // 0x269C58 makes the list of what the server has to compare: {how many, address, room}, the fourth of its arguments on the stack, then sixteen bytes each, {field, mask, comparison, value}. Field 12 is ranked or
 // not. Field 5 is MY RANK ONLY, the player's own group of ranks. Online everybody is in one, 0 (net.cpp), and every match says so, but this list asks for the group the points give: from 200 points on nobody found any match
 static std::atomic<bool> any_rank{ false }; static PPUFunc* filters_orig;
@@ -552,10 +575,12 @@ static std::unique_ptr<ArchiveOverlay> build(const std::filesystem::path& file) 
         if (plain) { // the same page as a file of its own: the menu comes from there after it went online
             u8* t = e + i * 30; std::vector<u8> pd; if (!load(t, pd)) continue; if (patched) as_updated(name, pd); std::string page((char*)pd.data(), pd.size()); if (!what->edit(page)) { kz_log("port menu: %s stays as it is", name.c_str()); skipped++; continue; } if (page.size() % 65536 > 65000) page.append(65536 - page.size() % 65536 + 256, ' '); put(t + 16, 4, blocks + added.size()); put(t + 20, 5, page.size()); put(t + 25, 5, v->size + v->tail.size()); store((const u8*)page.data(), page.size(), [&](u32 n) { added.push_back((u16)n); }); files++; continue; }
         u8* t = e + i * 30; u32 b = (u32)be(t + 16, 4); auto it = done.find(b); if (it != done.end()) { memcpy(t + 16, it->second.data(), 14); changed++; continue; } // the archive names the same data twice
-        u64 size = be(t + 20, 5); if (!load(t, d)) { kz_log("port menu: cannot unpack %s", name.c_str()); skipped++; continue; } as_updated(name, d); const auto original = d; bool ok = edit_package(d, *what, 0); const bool error_page = !strcmp(what->id, "kin-preparsed_menu_mainmenu") || !strcmp(what->id, "kin-preparsed_menu_online_game_options");
+        u64 size = be(t + 20, 5); if (!load(t, d)) { kz_log("port menu: cannot unpack %s", name.c_str()); skipped++; continue; } as_updated(name, d); const auto original = d;
+        auto change = [&](size_t blanks) { if (!edit_package(d, *what, blanks)) return false; if (what->edit == edit_page && !edit_package(d, create_options, 0)) kz_log("port menu: CREATE GAME in %s stays as it is", name.c_str()); return true; }; // the main menu's package has the pages of CREATE GAME too
+        bool ok = change(0); const bool error_page = !strcmp(what->id, "kin-preparsed_menu_mainmenu") || !strcmp(what->id, "kin-preparsed_menu_online_game_options");
         // The last block is stored with 11 bytes round it and has to stay below 64 KB. Otherwise blanks at the end of the page take it into another one.
-        if (ok && d.size() % 65536 > 65000) { const size_t blanks = 65536 - d.size() % 65536 + 256; d = original; ok = edit_package(d, *what, blanks); }
-        if (!ok) { kz_log("port menu: %s stays as it is", name.c_str()); skipped++; continue; } if (error_page && !edit_error_inside(d)) kz_log("port menu: the error page in %s stays as it is", name.c_str());
+        if (ok && d.size() % 65536 > 65000) { const size_t blanks = 65536 - d.size() % 65536 + 256; d = original; ok = change(blanks); }
+        if (!ok) { kz_log("port menu: %s stays as it is", name.c_str()); skipped++; continue; } if (error_page && !edit_error_inside(d)) kz_log("port menu: the error page in %s stays as it is", name.c_str()); if (what->edit == edit_match_pause && !edit_results(d)) kz_log("port menu: the pages of a result in %s do not say why it does not count", name.c_str()); if (what->edit == edit_match_pause && !edit_titles(d)) kz_log("port menu: the pages of a match in %s do not all say whether it is ranked", name.c_str());
         if (name.find("English") != name.npos) kz_log("port menu: %s %zu -> %zu bytes", name.c_str(), original.size(), d.size());
         // The sizes of its blocks take the place of the old ones, or new places at the end when there is one block more.
         const bool more = (d.size() + 65535) / 65536 != (size + 65535) / 65536; u32 to = b;
@@ -600,6 +625,8 @@ static void trace_call(PPUContext& ctx, u8* base) { // "PORTK5": row 5 of the co
     case 'O': trophy_rows_prepare(); /* some may have been completed since */ text = std::string(tr("TROPHIES")) + " " + std::to_string(trophy_done()) + " / " + std::to_string(trophy_count()); break;
     case 'N': case 'E': case 'M': { TrophyLine l; if (!trophy_line(atoi(t + 5), l)) { text = " "; break; } text = t[4] == 'N' ? l.name : t[4] == 'E' ? l.detail : trophy_state(l); if (text.empty()) text = " "; break; }
     case 'Z': text = error_says(t + 5); break;                // the page of a network error (edit_error)
+    case 'k': text = title_line(); break;                     // the line under the title of a match's pages (edit_titles)
+    case 'w': { static std::string why; if (t[5]) { why = std::string(t + 5).substr(0, 300); break; } text.swap(why); why.clear(); break; } // why the server does not count a result (edit_results)
     case 'n': text = warzone_call(t + 5); break;              // WARZONE over all servers (edit_network, edit_others, edit_servers, edit_online)
     case 'B': text = rule_call(t + 5); break;                 // a rule of SKIRMISH (edit_skirmish)
     case 'I': pad_row_press(atoi(t + 5)); ctx.r[3] = 0; return; case 'H': pad_row_step(atoi(t + 5), kbm_menu_side(true)); ctx.r[3] = 0; return; case 'J': text = pad_row_value(atoi(t + 5)); break; case 'i': { char b[16]; snprintf(b, 16, "%.6f", pad_slider(atoi(t + 5))); text = b; break; } // CUSTOM CONTROLS: a row pressed, moved, its value; where its slider stands

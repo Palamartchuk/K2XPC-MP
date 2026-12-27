@@ -257,6 +257,9 @@ Ports are the server's: universe 10071, sign-in 10075, lobby 10078, matches 1007
   letters, not bytes, so with other letters than ASCII the message grew and what follows moved ("СЕТЕВАЯ ИГРА": 75 bytes in a field of 64). The server measures bytes since 26 December 2026.
 - For the match the game takes UDP ports from 6000 to 6999, and gives up (network error 5015) when one is in use, as with two copies on one PC. `net.cpp` then
   gives it a free one. The game does not learn the other number, so this needs a server that answers to where a packet came from, as MultiServer3 does.
+- The line under the title of eleven pages of a match says whether it is ranked (port_menu.cpp, `edit_titles`): the rules of the match lie behind 0x11B077C, +60, there +759 ranked, +748 the number of bots.
+- If a result does not count in full, the server says why in its answer to `Game_Finish_Submit.jsp`: `ceTrace("PORTw...")` before `gScoreProcessor:Close()`. The page that sent it cannot be reached from there (its scripts
+  run in another browser of the game), and without `Close` the game waits 25 seconds and calls it a server error. The box in which it says that a player was removed shows the text (`edit_results`).
 - `game/tempgame.jsp` belongs to the statistics, which the server keeps (`server/data`). On a server without that page the game offers to play without them.
 - The game hands the players it met to the console's list (`sceNpBasicAddPlayersHistoryAsync`) and keeps the number of that request until it is told that it is
   done. It does not leave the network while another player waits to be handed over. `net.cpp` answers with 0, "nothing pending". A number that was never

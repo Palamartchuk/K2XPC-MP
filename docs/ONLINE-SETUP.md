@@ -53,6 +53,9 @@ One player chooses CREATE GAME, the other JOIN GAME. Both set their status to re
 
 **Bots:** CREATE GAME, OPTIONS, ADD AI BOTS. The game then makes the match unranked. JOIN GAME finds it with RANKED MATCH on ALL, as it is at first, or NO. QUICK JOIN takes a ranked match first, then an unranked one.
 
+**Does it count?** The line under the title says so in the lobby, before you spawn and after the match: RANKED MATCH, or UNRANKED MATCH, with (BOTS) if that is why. Points need a ranked match and somebody else in it. Leaving early
+is fine, what you earned counts. RANKED MATCH in the options of CREATE GAME is on; adding bots turns it off, and it stays off when you take the bots out again, until you turn it on.
+
 **Statistics:** points, rank, ribbons and the rankings are kept on each server, in its folder `server/data`. Another server starts you from zero, and has its own friends in matches and its own clans.
 
 ## If it does not work
