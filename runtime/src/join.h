@@ -25,6 +25,8 @@ std::string server_matches(const ServerEntry& e, ServerInfo& i, std::vector<Open
 // For an address typed by hand: asks the server for its own entry. Nobody has vouched for it yet: show the player its id (ServerEntry::id) to compare with the host's
 std::string server_look(const std::string& address, ServerEntry& e, ServerInfo& i, const ServerRoute& route = {});
 
-enum class Join { ok, name_taken, has_name, bad_name, bad_code, closed, full, banned, later, clock, version, lost }; // has_name: this key is there already, under JoinAnswer::name
+enum class Join { ok, name_taken, has_name, bad_name, bad_code, closed, full, banned, later, clock, version, lost, unknown, wait }; // has_name: this key is there already, under JoinAnswer::name
 struct JoinAnswer { Join why = Join::lost; std::string name; };
 std::string server_join(const ServerEntry& e, const std::string& code, const std::string& name, const std::string& key, JoinAnswer* a = nullptr, const ServerRoute& route = {}); // the same key and name again is fine and uses up nothing
+// The player's entry at a server: another name for it, or (remove) all of it, name, points, matches and clan. unknown: this key is not there, so there is nothing to change; wait: the last change of the name is not long ago
+std::string server_account(const ServerEntry& e, bool remove, const std::string& name, const std::string& key, JoinAnswer* a = nullptr, const ServerRoute& route = {});

@@ -70,12 +70,12 @@ std::string server_look(const std::string& address, ServerEntry& e, ServerInfo& 
     i = r; if (std::string w = version_problem(who, r.version); !w.empty()) return w; e = x; return {};
 }
 
-std::string server_join(const ServerEntry& e, const std::string& code, const std::string& name, const std::string& key, JoinAnswer* a, const ServerRoute& route) {
-    JoinAnswer none; JoinAnswer& r = a ? *a : none; r = {}; if (std::string w = net_name_problem(name); !w.empty()) { r.why = Join::bad_name; return w; } if (!player_key_valid(key)) return "This player's key is damaged.";
+static std::string signed_ask(const ServerEntry& e, const std::string& kind, const char* field, const std::string& what, const std::string& name, const std::string& key, JoinAnswer& r, const ServerRoute& route) {
+    if (std::string w = net_name_problem(name); !w.empty()) { r.why = Join::bad_name; return w; } if (!player_key_valid(key)) return "This player's key is damaged.";
     if (std::string w = server_entry_check(e); !w.empty()) return w; const std::string who = called(e), time = std::to_string(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count()), open = player_key_public(key);
-    const std::string sig = player_key_sign(key, "k2mp-join|" + code + "|" + name + "|" + open + "|" + time + "|" + e.id); if (sig.empty()) return "Windows could not sign for this player.";
-    Json q; q.kind = Json::object; q.set("version", json_number(kServerVersion)); q.set("code", json_text(code)); q.set("name", json_text(name)); q.set("key", json_text(open)); q.set("time", json_number(std::stoll(time))); q.set("sig", json_text(sig)); std::string body, b; print(body, q);
-    if (std::string w = ask(who, e.address, route, get("/k2mp/join", body), b, [&](PCCERT_CONTEXT c) { return signed_by(c, e.root) ? std::string() : who + "is not the one this invitation is for: its certificate is another one. Ask the host for a new invitation."; }); !w.empty()) return w;
+    const std::string sig = player_key_sign(key, "k2mp-" + kind + "|" + what + "|" + name + "|" + open + "|" + time + "|" + e.id); if (sig.empty()) return "Windows could not sign for this player.";
+    Json q; q.kind = Json::object; q.set("version", json_number(kServerVersion)); q.set(field, json_text(what)); q.set("name", json_text(name)); q.set("key", json_text(open)); q.set("time", json_number(std::stoll(time))); q.set("sig", json_text(sig)); std::string body, b; print(body, q);
+    if (std::string w = ask(who, e.address, route, get("/k2mp/" + kind, body), b, [&](PCCERT_CONTEXT c) { return signed_by(c, e.root) ? std::string() : who + "is not the one this invitation is for: its certificate is another one. Ask the host for a new invitation."; }); !w.empty()) return w;
     Json j; int64_t v = 0; if (!json_read(b, j)) return who + "gave an answer that cannot be read."; const Json* ok = j.at("ok"), * why = j.at("why"), * n = j.at("name"), * sv = j.at("server_version");
     if (!ok || !sv || !json_whole(*sv, v) || v > 1000000) return who + "gave an answer that cannot be read."; if (ok->kind == Json::yes) { r.why = Join::ok; r.name = name; return {}; }
     const std::string x = why && why->kind == Json::text ? why->s : ""; if (n && n->kind == Json::text && net_name_problem(n->s).empty()) r.name = n->s;
@@ -83,8 +83,12 @@ std::string server_join(const ServerEntry& e, const std::string& code, const std
         { "name_taken", Join::name_taken, "Somebody else on this server has this name, or one that looks like it. Choose another name." }, { "bad_name", Join::bad_name, "This server does not allow this name. Choose another name." },
         { "bad_code", Join::bad_code, "This invitation is not valid any more: it was used up, taken back, or its last day is over. Ask the host for a new one." }, { "closed", Join::closed, "This server lets in only invited players. Ask its host for an invitation." },
         { "full", Join::full, "This server takes no more new players." }, { "banned", Join::banned, "The host of this server does not let you in." }, { "later", Join::later, "There were too many tries from your connection. Try again later." },
+        { "wait", Join::wait, "You got another name there not long ago. That is possible once in 30 days." },
         { "clock", Join::clock, "The clock of this PC or of the server is wrong. Set the time of this PC and try again." } };
     if (x == "version") { r.why = Join::version; const std::string w = version_problem(who, (int)v); return w.empty() ? who + "is of another version." : w; }
+    if (x == "unknown") { r.why = Join::unknown; return "You are not on this server's list of players. Its host has to invite you, or has taken you out."; }
     if (x == "has_name") { r.why = Join::has_name; return "You are on this server already, as " + (r.name.empty() ? "another name" : r.name) + "."; }
     for (auto& k : all) if (x == k.s) { r.why = k.j; return k.text; } return who + "did not let you in.";
 }
+std::string server_join(const ServerEntry& e, const std::string& code, const std::string& name, const std::string& key, JoinAnswer* a, const ServerRoute& route) { JoinAnswer none; JoinAnswer& r = a ? *a : none; r = {}; return signed_ask(e, "join", "code", code, name, key, r, route); }
+std::string server_account(const ServerEntry& e, bool remove, const std::string& name, const std::string& key, JoinAnswer* a, const ServerRoute& route) { JoinAnswer none; JoinAnswer& r = a ? *a : none; r = {}; return signed_ask(e, "account", "what", remove ? "delete" : "rename", name, key, r, route); }

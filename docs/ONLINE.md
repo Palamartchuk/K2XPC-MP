@@ -74,12 +74,25 @@ root's signature of itself. The certificate the server shows must be signed with
 ### Players
 `userdata/player.cfg` (the second player: `userdata/player2/player.cfg`) has the player's own key, P-256, made on this PC when it is first needed and encrypted
 for this Windows user. It is the same for every server; a server only gets the public half. People compare keys by the mark, `AB12-CD34`, the start of its
-SHA-256. A file from another PC cannot be read; `player_renew` makes a new key and keeps the old file, but names at servers belong to the old key.
+SHA-256. A file from another PC cannot be read: the launcher says so and offers the ways out (below); `player_aside` puts the old file beside the new one.
+
+### Keeping your account
+There is no password and no address of a player: the key is the account (`account.h`). It lasts longer than K2XPC's folder in two ways.
+- **A file.** ONLINE, MORE, MY ACCOUNT, SAVE MY ACCOUNT writes `K2XPC-MP account NAME (keep private).k2account` into Documents: JSON with the name and the key as they are, and first a
+  sentence that whoever has the file is the player. It is a file and not a code on the screen, because people post pictures of their screen; it is not written into K2XPC's own folder, because people pass that on.
+  `saved` in `player.cfg` says when; until then the launcher's first page reminds of it. I HAVE AN ACCOUNT, beside the first name, finds such files in Documents, Downloads, on the desktop and on USB drives, and one can be dropped on the window.
+- **A copy on this PC**, encrypted for this Windows user like `player.cfg`, in `%LOCALAPPDATA%\K2XPC-MP\<mark>`. A new K2XPC-MP in another folder offers it before it asks for a name. It is made when the launcher opens, never by a hidden one of a test (`KZ_LAUNCHER_SHOTS`); `KZ_ACCOUNT_HOME=<folder>` stands for all these places.
+
+A folder copied to somebody else does not take the account along: its keys cannot be read there, and the launcher says that. Another account can take the place of the one in use; the first stays in the list of this PC.
+**CHANGE NAME** and **DELETE MY ACCOUNT** ask the servers of the player's list at once (`POST /k2mp/account`), and the public ones that answer, where WARZONE may have led. A name can be changed once in 30 days, and nobody else gets the old one
+for that time; points, matches and clan go along. If one server says no, the name stays as it was when none said yes; else that server goes on with the old one, and the launcher says which. Deleting forgets the key only when it is done everywhere on the list.
+**One account at two places:** the second sign-in is refused (-997) while the first one lives, and the game says that the account is playing already. A session that has been silent for 12 seconds, after a crash, makes room.
+**A key that is lost:** only the host can help, `k2mp-admin give NAME NEWNAME` (`Servers/SVO/Join/Accounts.cs`). It takes a week, and ends if the name's own key comes in that time. A key that was stolen cannot be called back by its player; the host can give the name to a new one.
 
 ### Entering a server
 `join.h` asks a server who it is (`GET /k2mp/info`) and enters the player there (`POST /k2mp/join`), at the port of the game's https, 10061, with TLS 1.2 or later.
 The certificate must be signed by the root the player has from the invitation, before anything is sent. The request has the name, the public key and the
-invitation's code, and is signed with the key over the server's id and the time, so it is of no use at another server. Asked with an address only
+invitation's code, and is signed with the key over the server's id and the time, so it is of no use at another server. `POST /k2mp/account` is signed in the same way: `what` is `rename` or `delete`. Asked with an address only
 (`server_look`), the root comes from the server itself: whoever is in between then could give their own.
 
 The ticket the game signs in with names its server too: its serial begins with the server's id (the first 8 bytes of the SHA-256 of its root), and a server takes
@@ -318,7 +331,7 @@ These three also apply with online play off:
 - `ppu_thread_join` returns ESRCH for a thread that was joined before, and for a detached one that has ended. The voice library joins until it gets that.
 
 ## Tests
-`services_tests <EBOOT.elf> <empty folder> net` checks the sockets, the name service and the ticket within its own process. It runs only by name, and so do `rpcn` and `strangers`. `servers` checks the list of servers and what may be in an entry, `tunnel` the encrypted connection, `entry` the typing in the launcher. `strangers` sends datagrams from 127.0.0.2 and checks that the game never sees them. `invite` checks invitations (also 6000 damaged ones), the host's files and the tickets. `net_settings` checks the settings file and the certificates. `friends` checks the list of friends, also with damaged files.
+`services_tests <EBOOT.elf> <empty folder> net` checks the sockets, the name service and the ticket within its own process. It runs only by name, and so do `rpcn` and `strangers`. `servers` checks the list of servers and what may be in an entry, `tunnel` the encrypted connection, `entry` the typing in the launcher. `strangers` sends datagrams from 127.0.0.2 and checks that the game never sees them. `invite` checks invitations (also 6000 damaged ones), the saved accounts, the host's files and the tickets. `net_settings` checks the settings file and the certificates. `friends` checks the list of friends, also with damaged files.
 `tunnel` checks the sealed packets by itself; with `KZ_TEST_TUNNEL="<address> <key>[:port] <server folder>"` also a gateway that has `tools/net/echo.py` behind it: who gets in, and that a ban ends what is open. It writes to that folder's lists.
 `rpcn` checks the sign-in and needs an RPCN server with a test account: `KZ_TEST_RPCN="host user password"`. `KZ_NET_BUSY=1` makes the game find its ports in use.
 

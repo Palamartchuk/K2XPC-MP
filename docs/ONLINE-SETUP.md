@@ -27,6 +27,18 @@ Each of these servers sees your internet address when K2XPC-MP asks it for its m
 
 A server that is open to everybody can also be found by its address: ONLINE, MORE, ADD BY ADDRESS. MORE, ADVANCED is for servers that are not K2XPC-MP's own. Compare the server code with the one its host sees.
 
+## Your account
+
+There is no password: servers know you by a key that K2XPC-MP made on this PC. **With a new PC or a new Windows it is gone**, and with it your name, points, rank and clan. So save it once: ONLINE, MORE, MY ACCOUNT, **SAVE MY ACCOUNT**. That writes a file into Documents; keep a second copy away from the PC, for example on a USB drive.
+**Whoever has this file plays as you.** Never send it to anybody, no matter who asks for it.
+
+- **A new PC, or Windows installed again:** start K2XPC-MP, and when it asks for your name choose **I HAVE AN ACCOUNT**. It finds the file in Documents, Downloads, on the desktop or on a USB drive; you can also drop it on the window.
+- **A new version of K2XPC-MP in another folder:** it knows you already and asks whether you go on.
+- **Your K2XPC-MP folder on another PC:** the account does not come along. That is why you can give the folder to a friend, but not the file.
+- **CHANGE NAME** works once in 30 days. Points and clan stay with you, and nobody else gets your old name for that time.
+- **DELETE MY ACCOUNT** deletes your name, points, matches and clan at the servers on your list, for good.
+- **No file, and the key is gone?** Enter with another name and ask the server's host. They can give you your old name back, with everything it had, after a week in which nobody came with the old key.
+
 ## Hosting on this PC
 Only in a K2XPC-MP that was packed with a server (see "Building it").
 
@@ -67,10 +79,12 @@ One player chooses CREATE GAME, the other JOIN GAME. Both set their status to re
 | The server does not answer when you press PLAY | It is off, or your internet connection failed. PLAY tries again, PLAY OFFLINE starts the game without WARZONE |
 | "Name taken" when you join | Somebody on that server has the name, or one that looks like it. Choose another |
 | "Your name on this server is ..." | The same, on a server the game went to by itself: there your name got an end |
+| "Your account is playing already" | The game is open with your account on another PC, or a copy of it still runs here. Close it, or wait a minute |
+| "The account in this folder cannot be opened" | The folder is from another PC, or Windows was installed again. Take your saved account, or start as a new player |
 | "Connection lost: the host has left, the server is off, or your internet connection failed" (-10, 4002, 5021, 3505, 4512, 20011) | One of the three; the game cannot tell which. Choose WARZONE again when the server or your connection is back |
 | "The connection between you and the server was interrupted. The server answers again" | The line was cut for more than ten seconds and is back. Choose WARZONE again |
 
-Logs and `userdata/bug_reports` hold names and internet addresses: look through them before you share them. For a report, attach `userdata/k2xpc.log`, of the second player `userdata/player2/k2xpc.log`. Never attach `player.cfg` or `online.cfg`: they hold your key and your account.
+Logs and `userdata/bug_reports` hold names and internet addresses: look through them before you share them. For a report, attach `userdata/k2xpc.log`, of the second player `userdata/player2/k2xpc.log`. Never attach a `.k2account` file, `player.cfg` or `online.cfg`: they hold your key and your account.
 
 ## What was tried
 Up to 27 December 2026: two copies of the game on one PC, with the server on the same PC and on a second one at home. Full matches, kills both ways, the change of maps, statistics, passwords, joining a friend, bots, leaving and coming back.
