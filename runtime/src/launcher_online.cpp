@@ -3,6 +3,7 @@
 #define NOMINMAX
 #include "launcher_online.h"
 #include "launcher_text.h"
+#include "account.h"
 #include "friends.h"
 #include "game_build.h"
 #include "invite.h"
@@ -34,14 +35,14 @@ namespace fs = std::filesystem;
 void pad_two_copies(); // input.cpp
 
 static int launcher_player = 1; // whose settings and saves: 1, or 2 for the second player
-static fs::path invite_file; // K2XPC.exe <player>.k2invite, also by dropping it there
+static fs::path invite_file; // K2XPC.exe <player>.k2invite, or an account (account.h), also by dropping it there
 static bool from_game = false; // K2XPC.exe --online <process>: that game closes for this, because WARZONE was chosen without a server (offline.cpp)
 static bool is_invite(const fs::path& f) { return !_wcsicmp(f.extension().c_str(), L".k2invite"); }
 void launcher_args(int& argc, char** argv) {
     for (int i = 1; i + 1 < argc; i++) if (!strcmp(argv[i], "--player")) { if (!strcmp(argv[i + 1], "2")) launcher_player = 2; for (int k = i; k + 2 <= argc; k++) argv[k] = argv[k + 2]; argc -= 2; break; }
     if (argc == 3 && !strcmp(argv[1], "--online")) { from_game = true; if (const HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, (DWORD)atoi(argv[2]))) { WaitForSingleObject(h, 30000); CloseHandle(h); } argc = 1; argv[1] = nullptr; return; } // the game has the log and the player's disc open until then
     if (argc != 2 || launcher_player != 1) return; int n = 0; LPWSTR* w = CommandLineToArgvW(GetCommandLineW(), &n); // Windows' own words: argv loses letters outside the code page
-    if (w && n == 2 && is_invite(w[1])) { std::error_code ec; invite_file = fs::absolute(w[1], ec); argc = 1; argv[1] = nullptr; } if (w) LocalFree(w);
+    if (w && n == 2 && (is_invite(w[1]) || account_is(w[1]))) { std::error_code ec; invite_file = fs::absolute(w[1], ec); argc = 1; argv[1] = nullptr; } if (w) LocalFree(w);
 }
 fs::path launcher_user_folder() { const fs::path u = game_install_root() / "userdata"; return launcher_player == 2 ? u / "player2" : u; }
 
@@ -115,7 +116,7 @@ std::string problem() {
 // Who plays on this PC is in its server's list as well
 std::string enter_here(Player& p) {
     if (!host_wrong.empty()) return host_wrong; const std::string own = player_key_public(p.key); HostPlayer h; h.name = p.name; h.key = own; h.added = time(nullptr);
-    for (auto& o : players) { if (o.key != own) { if (same_name(o.name, p.name)) return "Somebody on this server has the name \"" + p.name + "\" already. Choose another one (MORE, YOUR NAME), or remove that player (HOST ON THIS PC, PLAYERS)."; continue; }
+    for (auto& o : players) { if (o.key != own) { if (same_name(o.name, p.name)) return "Somebody on this server has the name \"" + p.name + "\" already. Choose another one (MORE, MY ACCOUNT), or remove that player (HOST ON THIS PC, PLAYERS)."; continue; }
         if (o.name == p.name && o.enabled && !o.banned) return {}; h.added = o.added; if (const std::string w = host_player_remove(players_file(), o.name); !w.empty()) return w; }
     if (const std::string w = host_player_put(players_file(), h); !w.empty()) return w; return host_players_read(players_file(), players);
 }
@@ -145,7 +146,7 @@ void look_around() { if (launcher_player != 1) return; std::vector<ServerSeen> o
 const ServerSeen* seen_at(const std::string& id) { for (auto& s : seen) if (s.e.id == id) return &s; return nullptr; }
 
 // ---- the pages
-enum class Page { none, home, files, invitation, here, who, invite, made, players, friends, more, address, question }; Page page = Page::none; // none: the game's own
+enum class Page { none, home, files, invitation, here, who, invite, made, players, friends, more, account, accounts, saved, address, question }; Page page = Page::none; // none: the game's own
 online::Host host; std::wstring message; bool message_good = false; // message: what came of the last button, until the next one
 struct Line { std::string id; std::wstring text; int kind = 0; }; std::vector<Line> lines; size_t line_at = 0, line_from = 0, line_shown = 0; float line_top = 0; int line_held = -1; // the list on a page; kind: what it is, for the buttons
 constexpr float LINE = 38, LINE_X0 = 544, LINE_X1 = 1194;
@@ -160,6 +161,11 @@ bool told(const std::string& w) { if (!w.empty()) tell(w); return !w.empty(); }
 const Line* line() { return line_at < lines.size() ? &lines[line_at] : nullptr; }
 
 std::wstring when(int64_t t) { const time_t v = (time_t)t; tm x{}; if (localtime_s(&x, &v)) return L"?"; wchar_t b[64]; wcsftime(b, 64, L"%Y-%m-%d %H:%M", &x); return b; }
+std::vector<Account> found; std::function<void()> go_on; fs::path saved_to; bool asks_account = false; std::function<void()> asked_for; // the accounts to choose from; what comes when there is one; the file of SAVE MY ACCOUNT; the first name is being typed, and what comes after it
+bool unreadable() { return !me_wrong.empty() && there(root / "userdata/player.cfg"); }
+void find_accounts() { // those this PC keeps, and the files of others. Not the one in use
+    found = accounts_kept(); for (Account& a : accounts_saved()) if (std::none_of(found.begin(), found.end(), [&](const Account& b) { return b.p.key == a.p.key; })) found.push_back(std::move(a)); std::erase_if(found, [](const Account& a) { return a.p.key == me.key; });
+}
 void fill_lines() {
     const std::string keep = line() ? line()->id : ""; const int kind = line() ? line()->kind : 0; lines.clear();
     switch (page) {
@@ -171,6 +177,7 @@ void fill_lines() {
         for (auto& e : added.servers) put(e, true); for (auto& s : seen) if (!s.own && !server_list_find(added, s.e.id)) put(s.e, false);
         if (has_by_hand) lines.push_back({ "address", wide(net_server_text(by_hand)) + L"   \x00B7   entered by hand", 3 }); break; }
     case Page::files: for (auto& f : files) lines.push_back({ std::to_string(lines.size()), f.filename().wstring() + L"   \x00B7   " + f.parent_path().filename().wstring() }); break;
+    case Page::accounts: find_accounts(); for (auto& a : found) lines.push_back({ a.p.mark, wide(a.p.name) + L"   \x00B7   " + (a.file.empty() ? L"used on this PC until " : L"saved ") + when(a.time) + L"   \x00B7   " + wide(a.p.mark) }); break;
     case Page::players: for (auto& p : players) lines.push_back({ p.name, wide(p.name) + (!me.key.empty() && p.key == player_key_public(me.key) ? L"   \x00B7   you" : L"") + (p.banned ? L"   \x00B7   banned" : p.enabled ? L"" : L"   \x00B7   switched off") + L"   \x00B7   " + wide(player_key_mark(p.key)), p.key == (me.key.empty() ? "" : player_key_public(me.key)) ? 1 : p.banned ? 3 : 2 }); break;
     case Page::invite: for (auto& c : access.codes) lines.push_back({ c.id, wide(c.note.empty() ? c.id : c.note) + L"   \x00B7   " + std::to_wstring(c.left) + (c.left == 1 ? L" can still join" : L" can still join") + (c.until ? c.until < time(nullptr) ? L"   \x00B7   over" : L"   \x00B7   until " + when(c.until) : L"") }); break;
     case Page::friends: { const Friends f = friends_read(root / "userdata"); auto put = [&](const std::string& n, const std::string& mark, const wchar_t* what, int k) { lines.push_back({ n, wide(n) + L"   \x00B7   " + what + (mark.empty() ? L"" : L"   \x00B7   " + wide(mark)), k }); };
@@ -180,14 +187,21 @@ void fill_lines() {
     line_at = 0; for (size_t k = 0; k < lines.size(); k++) if (lines[k].id == keep && lines[k].kind == kind) line_at = k;
 }
 void select(const std::string& id) { for (size_t k = 0; k < lines.size(); k++) if (lines[k].id == id) line_at = k; }
-void go(Page p, const wchar_t* choose = L"") { const bool other = p != page; page = p; if (other) { lines.clear(); line_at = 0; } if (p != Page::none) { online_load(); fill_lines(); } if (p == Page::home && other) select(where == Where::here ? "here" : where == Where::address ? "address" : added.use.empty() ? "all" : added.use); if (p == Page::home) look_around(); host.refresh(choose); }
+void go(Page p, const wchar_t* choose = L"") { const bool other = p != page; page = p; if (p != Page::accounts) go_on = nullptr; if (other) { lines.clear(); line_at = 0; } if (p != Page::none) { online_load(); fill_lines(); } if (p == Page::home && other) select(where == Where::here ? "here" : where == Where::address ? "address" : added.use.empty() ? "all" : added.use); if (p == Page::home) look_around(); host.refresh(choose); }
 void ask_first(const std::wstring& text, const std::wstring& yes, std::function<void()> act) { question = { text, yes, std::move(act), page }; page = Page::question; host.refresh(L"NO"); }
-void type(entry::Ask a) { if (!a.cancel) a.cancel = [] { host.refresh(L""); }; auto d = std::move(a.done); a.done = [d](const std::string& s) { d(s); if (!entry::on()) host.refresh(L""); }; entry::open(std::move(a)); host.refresh(L""); }
-void ask_name(std::function<void()> then, const std::string& why = "") {
-    static const std::string some = "Player-" + std::to_string(1000 + GetTickCount64() % 9000); const bool first = me.name.empty(); // not the name in Windows: the others see it
-    type({ .prompt = L"YOUR NAME ONLINE", .hint = first ? L"Take this one or type your own: 3 to 16 letters, digits, - or _. The other players see it." : L"3 to 16 letters, digits, - or _. The other players see it.", .value = wide(first ? some : me.name), .limit = 16, .why = why, .suggested = first, .problem = net_name_problem, .done = [then](const std::string& s) { if (!told(player_named(s)) && then) then(); } });
+void type(entry::Ask a, bool first_name = false) { asks_account = first_name; if (!a.cancel) a.cancel = [] { host.refresh(L""); }; auto d = std::move(a.done); a.done = [d](const std::string& s) { d(s); if (!entry::on()) host.refresh(L""); }; entry::open(std::move(a)); host.refresh(L""); }
+void name_here(const std::string& name) { // at the servers that know the player already the old name goes on
+    const std::string was = me.name; if (told(player_named(name))) return; account_keep(me); if (!was.empty() && was != name) { for (auto& e : added.servers) names.emplace(e.id, was); host.save(); }
 }
-void named(std::function<void()> then) { if (me.name.empty() && me_wrong.empty()) ask_name(then); else if (!told(me_wrong)) then(); else host.refresh(L""); }
+void ask_name(std::function<void()> then, const std::string& why = "") {
+    asked_for = then; static const std::string some = "Player-" + std::to_string(1000 + GetTickCount64() % 9000); const bool first = me.name.empty(); // not the name in Windows: the others see it
+    type({ .prompt = L"YOUR NAME ONLINE", .hint = first ? L"Take this one or type your own: 3 to 16 letters, digits, - or _. The other players see it. There is no password: this PC keeps your account." : L"3 to 16 letters, digits, - or _. The other players see it.", .value = wide(first ? some : me.name), .limit = 16, .why = why, .suggested = first, .problem = net_name_problem, .done = [then](const std::string& s) { message.clear(); name_here(s); if (message.empty() && then) then(); } }, first);
+}
+void before_accounts() { if (!invitation.entry.id.empty()) go(Page::invitation, L"PLAY"); else go(Page::home); } // where the player was when an account was needed
+void choose_account(std::function<void()> then) { if (then) go_on = [then] { before_accounts(); then(); }; else go_on = nullptr; go(Page::accounts); }
+void named(std::function<void()> then) { // whoever has an account that can be used here is not made a new player without a word
+    if (me_wrong.empty() && !me.name.empty() && !me.key.empty()) then(); else if (unreadable() || (me_wrong.empty() && !accounts_kept().empty())) choose_account(then); else if (!told(me_wrong)) ask_name(then); else host.refresh(L"");
+}
 
 void choose(Where w, bool on = true) { if (where == Where::here && w != Where::here) local_server_stop(); where = w; online_on = on; server_wrong.clear(); host.save(); }
 void start_game(bool with_online) {
@@ -230,8 +244,10 @@ void offer_invite() {
     if (launcher_player != 1 || where != Where::none || there(servers_file())) return; std::string wrong; Invitation i;
     for (const fs::path& f : handed()) { const std::string w = invite_read(f, i); if (w.empty()) { offer = i; return; } if (wrong.empty()) wrong = w; } if (!wrong.empty()) tell(wrong);
 }
+bool off_screen() { return getenv("KZ_LAUNCHER_SHOTS") != nullptr; } // a test: nothing of it opens on the desktop
+void show_file(const fs::path& f) { if (!off_screen()) ShellExecuteW(nullptr, L"open", L"explorer.exe", (L"/select,\"" + f.wstring() + L"\"").c_str(), nullptr, SW_SHOWNORMAL); }
 fs::path pick_file(const wchar_t* title, const wchar_t* what, const wchar_t* kinds) { // Windows' own dialog
-    IFileOpenDialog* d = nullptr; if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) return {}; const COMDLG_FILTERSPEC k[] = { { what, kinds }, { L"All files", L"*.*" } }; d->SetFileTypes(2, k); d->SetTitle(launcher_say(title).c_str());
+    if (off_screen()) return {}; IFileOpenDialog* d = nullptr; if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) return {}; const COMDLG_FILTERSPEC k[] = { { what, kinds }, { L"All files", L"*.*" } }; d->SetFileTypes(2, k); d->SetTitle(launcher_say(title).c_str());
     fs::path f; IShellItem* r = nullptr; wchar_t* p = nullptr; if (SUCCEEDED(d->Show((HWND)host.window)) && SUCCEEDED(d->GetResult(&r)) && SUCCEEDED(r->GetDisplayName(SIGDN_FILESYSPATH, &p))) f = p; if (p) CoTaskMemFree(p); if (r) r->Release(); d->Release(); return f;
 }
 void open_invite(const fs::path& f) { if (f.empty()) return; checked_id.clear(); if (const std::string w = invite_read(f, invitation); !w.empty()) { go(Page::home); tell(w); } else { go(Page::invitation); message.clear(); } }
@@ -275,7 +291,8 @@ void accept_invite() {
         struct Got { std::string wrong; JoinAnswer a; }; const Invitation i = invitation; const std::string name = me.name, key = me.key;
         tell(""); begin<Got>(L"Asking the server\x2026", [i, name, key] { Got g; g.wrong = server_join(i.entry, i.code, name, key, &g.a, server_route(i.entry)); return g; }, [i](Got g) {
             if (g.a.why == Join::name_taken || g.a.why == Join::bad_name) { tell(g.wrong); ask_name([] { accept_invite(); }, g.wrong); return; } if (!g.wrong.empty() && g.a.why != Join::has_name) { tell(g.wrong); host.refresh(L""); return; }
-            if (g.a.why == Join::has_name && !g.a.name.empty()) names[i.entry.id] = g.a.name; else names.erase(i.entry.id); ServerList l; std::string w = server_list_read(servers_file(), l); if (w.empty()) w = server_list_put(l, i.entry); l.use = i.entry.id; if (w.empty()) w = server_list_write(servers_file(), l);
+            if (g.a.why == Join::has_name && added.servers.empty() && player_named(g.a.name).empty()) account_keep(me); // an account from an older file: this is its name now
+            if (g.a.why == Join::has_name && !g.a.name.empty() && g.a.name != me.name) names[i.entry.id] = g.a.name; else names.erase(i.entry.id); ServerList l; std::string w = server_list_read(servers_file(), l); if (w.empty()) w = server_list_put(l, i.entry); l.use = i.entry.id; if (w.empty()) w = server_list_write(servers_file(), l);
             if (Invitation p; w.empty() && i.entry.open && packaged_read(p) && p.entry.id == i.entry.id) { p.entry = i.entry; invite_write(packaged(), p); } // what the player has just been let in with is newer than the package
             if (w.empty()) joined(Where::list); else { invitation = {}; go(Page::home); tell(w); } }); });
 }
@@ -285,6 +302,52 @@ void find_server(const std::string& address) { // its one open port first; on th
         Got g; ServerInfo i; std::string text; g.wrong = tunnel_look(address, kTunnelPort, text); if (g.wrong.empty()) { g.wrong = server_look(address, g.e, i, tunnel_route(address, text)); if (g.wrong.empty() && g.e.tunnel != text) g.wrong = "What answers at this address is not the server it says it is."; return g; }
         uint32_t ip; if (net_ip(address, ip) && net_local(ip)) g.wrong = server_look(address, g.e, i); return g; }, [](Got g) {
         if (told(g.wrong)) { host.refresh(L""); return; } invitation = {}; invitation.entry = g.e; checked_id = g.e.id; page = Page::invitation; host.refresh(L""); });
+}
+
+// ---- the player's account (docs/ONLINE.md, "Keeping your account")
+void have_account() { if (const auto f = std::exchange(go_on, nullptr)) f(); else go(Page::account); }
+void forget_key() { std::error_code ec; for (const char* f : { "player.cfg", "online_here.cfg", "online_list.cfg" }) fs::remove(root / "userdata" / f, ec); } // it is in each of them
+void take_account(const Player& p) {
+    const fs::path u = root / "userdata"; if (me_wrong.empty()) account_keep(me); const auto kept = accounts_kept(); if (there(u / "player.cfg") && std::none_of(kept.begin(), kept.end(), [](const Account& a) { return a.p.key == me.key; })) if (told(player_aside(u))) return;
+    if (told(player_save(u, p))) return; names.clear(); host.save(); online_load(); account_keep(me); look_around(); tell("You are " + me.name + " now.", true); have_account();
+}
+void use_account(const Player& p) {
+    if (me.name.empty()) take_account(p); else ask_first(L"You are " + wide(me.name) + L" now. Go on as " + wide(p.name) + L"? The other account stays on this PC, and you can choose it here again.", L"USE THIS ACCOUNT", [p] { take_account(p); });
+}
+void open_account(const fs::path& f) {
+    if (f.empty()) return; Player p; const std::string w = account_read(f, p); if (!w.empty()) { go(Page::accounts); tell(w); return; } if (page == Page::question) page = Page::accounts;
+    if (p.key != me.key) { use_account(p); return; } go_on = nullptr; go(Page::account); tell("This is the account you have already.", true);
+}
+void new_player() {
+    auto name = [] { ask_name([] { have_account(); }); }; if (!unreadable()) { name(); return; } ask_first(L"Start as a new player? The file of the other account stays here, as player.old.cfg. Its name, points and clan at servers do not come to the new player.", L"NEW PLAYER", [name] { if (told(player_aside(root / "userdata"))) return; forget_key(); online_load(); me = {}; name(); });
+}
+fs::path pick_place(const fs::path& name) { // Windows' own dialog
+    if (off_screen()) return {}; IFileSaveDialog* d = nullptr; if (FAILED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) return {}; const COMDLG_FILTERSPEC k[] = { { L"K2XPC-MP", L"*.k2account" } }; d->SetFileTypes(1, k); d->SetDefaultExtension(L"k2account"); d->SetFileName(name.c_str()); d->SetTitle(launcher_say(L"SAVE MY ACCOUNT").c_str());
+    fs::path f; IShellItem* r = nullptr; wchar_t* p = nullptr; if (SUCCEEDED(d->Show((HWND)host.window)) && SUCCEEDED(d->GetResult(&r)) && SUCCEEDED(r->GetDisplayName(SIGDN_FILESYSPATH, &p))) f = p; if (p) CoTaskMemFree(p); if (r) r->Release(); d->Release(); return f;
+}
+void save_account(fs::path f) {
+    if (told(me_wrong) || f.empty()) return; std::error_code ec; const fs::path in = fs::weakly_canonical(f, ec), own = fs::weakly_canonical(root, ec); if (std::mismatch(own.begin(), own.end(), in.begin(), in.end()).first == own.end()) { tell("Choose a place outside K2XPC-MP's folder. That folder is passed on to others, and your account would go with it."); return; }
+    if (told(account_write(f, me))) return; me.saved = time(nullptr); if (told(player_save(root / "userdata", me))) return; account_keep(me); saved_to = f; go(Page::saved); tell("Your account is saved.", true);
+}
+// The player's entry at every server is asked for at once. own: the server is on the player's list. The others are the public ones, where WARZONE may have led: they count only if they know the player
+struct Told { ServerEntry e; bool own = false; std::string wrong; JoinAnswer a; bool done() const { return a.why == Join::ok || a.why == Join::unknown; } };
+void ask_servers(bool remove, const std::string& name, std::function<void(std::vector<Told>)> then) {
+    std::vector<Told> all; for (auto& e : added.servers) { Told t; t.e = e; t.own = true; all.push_back(t); } for (auto& s : seen) if (!s.own && !server_list_find(added, s.e.id) && s.asked && s.wrong.empty()) { Told t; t.e = s.e; all.push_back(t); }
+    begin<std::vector<Told>>(L"Asking your servers\x2026", [all, remove, name, key = me.key]() mutable { std::vector<std::future<void>> f; for (Told& t : all) f.push_back(std::async(std::launch::async, [&t, remove, name, key] { t.wrong = server_account(t.e, remove, name, key, &t.a, server_route(t.e)); })); for (auto& x : f) x.wait(); std::erase_if(all, [](const Told& t) { return !t.own && t.a.why != Join::ok && t.a.why != Join::name_taken && t.a.why != Join::wait; }); return all; }, std::move(then)); host.refresh(L"");
+}
+void change_name(const std::string& why = "") {
+    type({ .prompt = L"YOUR NAME ONLINE", .hint = L"3 to 16 letters, digits, - or _. The other players see it. Your points and your clan stay with you. You can change it once in 30 days.", .value = wide(me.name), .limit = 16, .why = why, .problem = net_name_problem, .done = [](const std::string& s) {
+        if (s == me.name) return; ask_servers(false, s, [s](std::vector<Told> all) {
+            const Told* no = nullptr; bool yes = false; for (auto& t : all) if (t.a.why == Join::ok) yes = true; else if (!t.done() && !no) no = &t; if (no && !yes) { if (no->a.why == Join::name_taken || no->a.why == Join::bad_name) change_name(no->wrong); else tell(no->wrong); return; } // nothing has changed anywhere
+            const std::string was = me.name; if (told(player_named(s))) return; account_keep(me); for (auto& t : all) if (t.done()) names.erase(t.e.id); else names[t.e.id] = t.a.name.empty() ? was : t.a.name; host.save(); go(Page::account);
+            if (no) tell("You are " + s + " now. At " + no->e.name + " you are still " + name_at(no->e.id) + ": " + no->wrong); else tell("You are " + s + " now.", true); }); } });
+}
+void delete_account() {
+    std::wstring at; for (auto& e : added.servers) at += (at.empty() ? L"" : L", ") + wide(e.name); ask_first(at.empty() ? L"Delete your account? This PC forgets it, and nobody can bring it back." : L"Delete your account? Your name, points, matches and clan are deleted at your servers (" + at + L"), and this PC forgets the account. Nobody can bring it back.", L"DELETE", [] {
+        ask_servers(true, me.name, [](std::vector<Told> all) {
+            for (auto& t : all) if (!t.done()) { tell("Your account is still at " + t.e.name + ": " + t.wrong + " This PC keeps it until it is deleted there too, or until you remove that server from your list."); return; }
+            account_forget(me); forget_key(); if (!by_hand.player_key.empty()) { by_hand.player_key.clear(); net_settings_write(by_hand_file(), by_hand); }
+            names.clear(); host.save(); go(Page::account); tell("Your account is deleted. If you saved it as a file, delete that too.", true); }); });
 }
 
 // ---- the server on this PC, for its host
@@ -355,11 +418,11 @@ bool key(const std::string& k, const std::string& v) {
 void keys(std::ostream& f) { if (online_on) f << "online 1\n"; if (where != Where::none) f << "online_server " << (where == Where::here ? "host" : where == Where::list ? "list" : "address") << "\n"; for (auto& [id, n] : names) f << "online_name " << id << " " << n << "\n"; }
 void load() {
     root = game_install_root(); if (launcher_player == 2) second_player_setup(); else packaged_moved(); pad_two_copies(); online_load();
-    if (!invite_file.empty()) { if (const std::string w = invite_read(invite_file, invitation); w.empty()) page = Page::invitation; else { tell(w); page = Page::home; } } else { offer_invite(); if (!offer && newcomer()) look_for_server(); if (online_on) look_around(); }
+    if (account_is(invite_file)) page = Page::accounts; else if (!invite_file.empty()) { if (const std::string w = invite_read(invite_file, invitation); w.empty()) page = Page::invitation; else { tell(w); page = Page::home; } } else { offer_invite(); if (!offer && newcomer()) look_for_server(); if (online_on) look_around(); }
     at_start = page == Page::invitation; if (from_game && !offer && page == Page::none) page = Page::home;
 }
 bool direct() {
-    if (offer || page == Page::invitation) return false; if (!online_on) return true; if (!problem().empty()) { if (launcher_player == 1) page = Page::home; return false; }
+    if (offer || page == Page::invitation) return false; if (!online_on) return true; if (!problem().empty()) { if (launcher_player == 1) page = unreadable() ? Page::accounts : Page::home; return false; }
     if (where == Where::here && server_wrong.empty()) { local_server_start(root); ServerState st; while ((st = local_server_state(&server_wrong)) == ServerState::starting || st == ServerState::off) Sleep(20); if (st == ServerState::on) server_wrong.clear(); else if (server_wrong.empty()) server_wrong = "The server on this PC did not start."; }
     if (server_wrong.empty()) server_wrong = online_prepare(); return server_wrong.empty();
 }
@@ -369,11 +432,11 @@ static bool again() { // K2XPC once more, without what main.cpp set for the game
 }
 LaunchChoice finish(LaunchChoice c) { c.user = launcher_user_folder(); if (c.play && launcher_player == 1) kz_online_page = again; if (c.play && online_on && !offline_now && !getenv("KZ_NET")) { _wputenv_s(L"KZ_NET", game_file().c_str()); if (launcher_player == 1 && !me.key.empty() && there(all_file())) _wputenv_s(L"KZ_NET_ALL", all_file().c_str()); } return c; }
 
-void attach(Host h) { host = std::move(h); if (launcher_player == 2) SetWindowTextW((HWND)host.window, L"K2XPC-MP - second player"); fill_lines(); if (page == Page::home) look_around(); }
+void attach(Host h) { host = std::move(h); if (launcher_player == 2) SetWindowTextW((HWND)host.window, L"K2XPC-MP - second player"); else if (me_wrong.empty()) account_keep(me); if (account_is(invite_file)) open_account(std::exchange(invite_file, {})); fill_lines(); if (page == Page::home) look_around(); }
 void detach() { work.reset(); entry::close(); }
 bool open() { return page != Page::none || entry::on(); }
 void play() {
-    if (online_on && !problem().empty()) { if (launcher_player == 1) { if (where != Where::address && me.name.empty() && me_wrong.empty() && where != Where::none) named([] { play(); }); else { const std::string w = problem(); go(Page::home); tell(w); } } return; }
+    if (online_on && !problem().empty()) { if (launcher_player == 1) { if (where != Where::address && where != Where::none && (me.name.empty() || unreadable())) named([] { play(); }); else { const std::string w = problem(); go(Page::home); tell(w); } } return; }
     server_wrong.clear(); if (online_on && where == Where::here) { local_server_start(root); starting = true; host.refresh(L""); } else start_game(online_on);
 }
 void main_buttons(const Add& add) { if (!server_wrong.empty()) add(L"PLAY OFFLINE", [] { start_game(false); }); if (launcher_player == 1) add(L"ONLINE", [] { message.clear(); go(Page::home); }); }
@@ -381,7 +444,7 @@ int buttons(const Add& add, const std::wstring& keep) {
     if (page == Page::none && !starting && !entry::on()) return -1; int n = 0, focus = -1; static int pressed = 0; static Page of = Page::none; if (page != of) pressed = 0; of = page; // a button that changed its label keeps the focus by its place
     auto put = [&](const std::wstring& l, std::function<void()> f) { if (l == keep) focus = n; add(l, [f = std::move(f), at = n] { pressed = at; message.clear(); f(); }); n++; };
     auto again = [&](const std::wstring& l, std::function<void()> f) { put(l, [f = std::move(f)] { const Page was = page; f(); if (page == was && !entry::on() && !work && !when_made) go(page); }); }; auto leave = [&] { put(L"BACK", [] { back(); }); }; const Line* l = line(); const std::string id = l ? l->id : ""; const int kind = l ? l->kind : 0;
-    if (entry::on()) { add(L"DONE", [] { entry::accept(); }); add(L"CANCEL", [] { entry::cancel(); }); return entry::keys_chosen() ? -2 : keep == L"CANCEL" ? 1 : 0; }
+    if (entry::on()) { add(L"DONE", [] { entry::accept(); }); add(L"CANCEL", [] { entry::cancel(); }); if (asks_account) add(L"I HAVE AN ACCOUNT", [] { entry::close(); if (page == Page::accounts) host.refresh(L""); else choose_account(std::exchange(asked_for, nullptr)); }); return entry::keys_chosen() ? -2 : keep == L"CANCEL" ? 1 : asks_account && keep == L"I HAVE AN ACCOUNT" ? 2 : 0; }
     if (starting || when_made || work) { put(L"CANCEL", [] { back(); }); return 0; }
     switch (page) {
     case Page::question: put(L"NO", [] { go(question.from); }); put(question.yes, [] { const auto f = question.act; page = question.from; f(); }); break;
@@ -405,7 +468,7 @@ int buttons(const Add& add, const std::wstring& keep) {
     case Page::invite: {
         if (!access.open) { put(uses == 1 ? L"FOR 1 PLAYER" : L"FOR " + std::to_wstring(uses) + L" PLAYERS", [] { static const int all[] = { 1, 4, 8, 16, 32, 100 }; for (int k = 0; k < 6; k++) if (all[k] == uses) { uses = all[(k + 1) % 6]; break; } go(page); }); put(days == 1 ? L"GOOD FOR 1 DAY" : L"GOOD FOR " + std::to_wstring(days) + L" DAYS", [] { days = days == 1 ? 7 : days == 7 ? 30 : 1; go(page); }); }
         again(L"MAKE THE LINK", [] { make_invitation(); }); if (l) again(L"TAKE BACK", [id] { if (!told(host_code_remove(access_file(), id))) tell("That invitation no longer lets anybody in. Who joined with it stays.", true); }); leave(); break; }
-    case Page::made: put(L"COPY LINK", [] { copy_link(); host.refresh(L"COPY LINK"); }); put(L"COPY FILE", [] { if (copy_file(made)) tell("Copied. Paste it (Ctrl+V) into a private message to your friend.", true); else tell("Windows did not take the copy. Use SHOW FILE."); host.refresh(L"COPY FILE"); }); put(L"SHOW FILE", [] { ShellExecuteW(nullptr, L"open", L"explorer.exe", (L"/select,\"" + made.wstring() + L"\"").c_str(), nullptr, SW_SHOWNORMAL); }); leave(); break;
+    case Page::made: put(L"COPY LINK", [] { copy_link(); host.refresh(L"COPY LINK"); }); put(L"COPY FILE", [] { if (copy_file(made)) tell("Copied. Paste it (Ctrl+V) into a private message to your friend.", true); else tell("Windows did not take the copy. Use SHOW FILE."); host.refresh(L"COPY FILE"); }); put(L"SHOW FILE", [] { show_file(made); }); leave(); break;
     case Page::players: if (l && kind != 1) {
             put(L"REMOVE", [id] { ask_first(L"Remove " + wide(id) + L"? The player is out at once, but can come in again with a new invitation.", L"REMOVE", [id] { const std::string w = host_player_remove(players_file(), id); go(Page::players); if (!told(w)) tell(id + " was removed.", true); }); });
             put(kind == 3 ? L"LIFT THE BAN" : L"BAN", [id, kind] { auto act = [id, kind] { const std::string w = host_player_ban(players_file(), id, kind != 3); go(Page::players); if (!told(w)) tell(id + (kind == 3 ? " can join again." : " is banned."), true); }; if (kind == 3) act(); else ask_first(L"Ban " + wide(id) + L"? The player is out at once, and neither this name nor this player's key gets in again until you lift the ban.", L"BAN", act); }); }
@@ -413,8 +476,12 @@ int buttons(const Add& add, const std::wstring& keep) {
     case Page::friends: { const fs::path u = root / "userdata"; if (kind == 2) again(L"ADD FRIEND", [id, u] { told(friends_add(u, id)); });
         put(L"ADD BY NAME", [u] { type({ .prompt = L"YOUR FRIEND'S NAME ONLINE", .hint = L"As it is shown in the game.", .limit = 16, .problem = net_name_problem, .done = [u](const std::string& s) { const std::string w = friends_add(u, s); go(Page::friends); if (!told(w)) { select(s); tell(s + " is on your list of friends.", true); } } }); });
         if (kind == 1) again(L"REMOVE", [id, u] { told(friends_remove(u, id)); }); if (kind == 1 || kind == 2) again(L"BLOCK", [id, u] { told(friends_block(u, id)); }); if (kind == 3) again(L"UNBLOCK", [id, u] { told(friends_unblock(u, id)); }); leave(); break; }
+    case Page::account: if (me.name.empty()) { put(L"CHOOSE A NAME", [] { ask_name([] { go(Page::account); }); }); put(L"I HAVE AN ACCOUNT", [] { choose_account(nullptr); }); leave(); break; }
+        put(L"SAVE MY ACCOUNT", [] { const fs::path f = account_file(me); save_account(f.empty() ? pick_place(account_name(me)) : f); }); put(L"CHANGE NAME", [] { change_name(); }); put(L"USE ANOTHER ACCOUNT", [] { choose_account(nullptr); }); put(L"DELETE MY ACCOUNT", [] { delete_account(); }); leave(); break;
+    case Page::accounts: if (l) put(L"USE THIS ACCOUNT", [] { if (line_at < found.size()) use_account(Player(found[line_at].p)); }); put(L"OTHER FILE\x2026", [] { open_account(pick_file(L"Open your account", L"K2XPC-MP", L"*.k2account")); }); if (me.name.empty()) put(L"NEW PLAYER", [] { new_player(); }); leave(); break;
+    case Page::saved: put(L"SHOW FILE", [] { show_file(saved_to); }); put(L"SAVE ELSEWHERE\x2026", [] { save_account(pick_place(saved_to.filename())); }); leave(); break;
     case Page::more:
-        put(L"YOUR NAME", [] { ask_name([] { go(Page::more); }); }); if (where != Where::none) again(online_on ? L"ONLINE PLAY: ON" : L"ONLINE PLAY: OFF", [] { online_on = !online_on; if (!online_on) local_server_stop(); server_wrong.clear(); host.save(); });
+        put(L"MY ACCOUNT", [] { if (unreadable()) choose_account(nullptr); else go(Page::account); }); if (where != Where::none) again(online_on ? L"ONLINE PLAY: ON" : L"ONLINE PLAY: OFF", [] { online_on = !online_on; if (!online_on) local_server_stop(); server_wrong.clear(); host.save(); });
         if (second_possible()) again(L"SECOND PLAYER", [] { second_player(); }); put(L"ADD BY ADDRESS", [] { type({ .prompt = L"THE SERVER'S ADDRESS", .hint = L"Like 192.168.0.10 or game.example.com. For a server that is open to everybody; the others need an invitation.", .limit = 253, .problem = net_server_problem, .done = find_server }); });
         put(L"ADVANCED", [] { go(Page::address); }); leave(); break;
     case Page::address:
@@ -429,7 +496,8 @@ bool back() {
     if (when_made) { when_made = nullptr; if (!made_on) local_server_stop(); go(page); return true; }
     if (starting) { starting = false; local_server_stop(); host.refresh(L""); return true; } // CANCEL while the server starts
     message.clear(); switch (page) { case Page::none: return false; case Page::home: go(Page::none, L"ONLINE"); break; case Page::question: go(question.from); break; case Page::who: go(Page::here, L"WHO CAN JOIN"); break; case Page::invite: go(Page::here, L"INVITE"); break; case Page::made: go(Page::invite); break; case Page::players: go(Page::here, L"PLAYERS"); break;
-    case Page::address: go(Page::more, L"ADVANCED"); break;
+    case Page::address: go(Page::more, L"ADVANCED"); break; case Page::account: go(Page::more, L"MY ACCOUNT"); break; case Page::saved: go(Page::account, L"SAVE MY ACCOUNT"); break;
+    case Page::accounts: if (std::exchange(go_on, nullptr)) before_accounts(); else if (unreadable()) go(Page::more, L"MY ACCOUNT"); else go(Page::account, me.name.empty() ? L"I HAVE AN ACCOUNT" : L"USE ANOTHER ACCOUNT"); break;
     case Page::invitation: { invitation = {}; const bool first = std::exchange(at_start, false); go(first ? Page::none : Page::home, first ? L"PLAY" : L"OPEN INVITATION"); break; } default: { const Page was = page; invitation = {}; go(Page::home, was == Page::here ? L"HOST ON THIS PC" : was == Page::friends ? L"FRIENDS" : was == Page::more ? L"MORE" : L"OPEN INVITATION"); } } return true;
 }
 const wchar_t* back_word() { return starting || when_made || work ? L"cancel" : open() ? L"back" : L"quit"; }
@@ -441,7 +509,7 @@ bool click(float x, float y, bool down) {
     if (entry::on()) return entry::click(x, y, down); if (lines.empty() || page == Page::none || page == Page::question || x < LINE_X0 || x >= LINE_X1 || y < line_top || y >= line_top + line_shown * LINE) { line_held = -1; return false; }
     const int k = (int)(line_from + (size_t)((y - line_top) / LINE)); if (down) line_held = k; else if (std::exchange(line_held, -1) == k && k < (int)lines.size()) { line_at = (size_t)k; host.refresh(L""); } return true;
 }
-void drop(const fs::path& f) { if (launcher_player == 1 && !starting && !when_made && !work) { if (entry::on()) entry::close(); if (is_invite(f)) open_invite(f); else { go(Page::home); tell("That is not an invitation (.k2invite)."); } } }
+void drop(const fs::path& f) { if (launcher_player == 1 && !starting && !when_made && !work) { if (entry::on()) entry::close(); if (is_invite(f)) open_invite(f); else if (account_is(f)) open_account(f); else { go(Page::home); tell("That is not an invitation (.k2invite)."); } } }
 bool paste() {
     if (launcher_player != 1 || starting || when_made || work) return true; InviteLink l; if (invite_link_find(copied(), l)) { if (entry::on()) entry::close(); open_link(l); return true; } if (entry::on()) return false;
     find_files(); go(Page::files); tell("What you copied is not an invitation link."); return true;
@@ -496,8 +564,13 @@ void texts(const Row& row, const Say& say, const entry::Cell& cell, float& y) {
     case Page::made: note(); say(L"Your friend copies the link and opens K2XPC-MP. If the invitation does not come up by itself there: Ctrl+V.", WHITE); y += 4; say(L"The same as a file, to drop on K2XPC-MP's window:", SOFT); row(L"FILE", made.filename().wstring(), SOFT); break;
     case Page::players: note(); if (!host_wrong.empty()) row(L"NOTE", wide(host_wrong), BAD); if (lines.empty()) say(L"Nobody has joined yet.", WHITE); else draw_lines(cell, y, 7); say(L"The short code after a name is the player's own and stays the same. While you play you can open K2XPC again and come back to this page.", SOFT); break;
     case Page::friends: note(); if (lines.empty()) say(L"Nobody is here yet. Players you met in matches appear by themselves.", WHITE); else draw_lines(cell, y, 7); say(L"Both of you have to add each other. Then WARZONE, JOIN GAME, JOIN FRIEND in the game shows the matches they are in. A block hides you from each other in these lists; it does not keep anybody out of a match. The host of a server can do that.", SOFT); break;
-    case Page::more: note(); row(L"YOUR NAME", me.name.empty() ? L"not chosen yet" : wide(me.name), WHITE); if (!me.mark.empty()) row(L"YOUR CODE", wide(me.mark), WHITE); if (!me_wrong.empty()) row(L"NOTE", wide(me_wrong), BAD); if (where != Where::none) row(L"ONLINE", online_on ? L"on" : L"off: the game plays offline, as always", WHITE); y += 4;
-        if (!me.mark.empty()) say(L"Your code belongs to a key that never leaves this PC. A friend can compare it to be sure that it is you.", SOFT); if (second_possible()) say(second_coming() ? L"The game opens again for the second player\x2026" : L"SECOND PLAYER: the game a second time on this PC, as " + wide(second_name()) + L", with saves of its own.", second_coming() ? GOOD : SOFT);
+    case Page::account: note(); row(L"YOUR NAME", me.name.empty() ? L"not chosen yet" : wide(me.name), WHITE); if (!me.mark.empty()) row(L"YOUR CODE", wide(me.mark), WHITE); if (me.name.empty()) break; row(L"SAVED", me.saved ? L"\x2713  " + when(me.saved) : L"\x2717  not yet", me.saved ? WHITE : WARN); y += 4;
+        say(me.saved ? L"With the file that you saved you are the same player on another PC, or after Windows was installed again." : L"Servers know you by a key on this PC, not by a password. With a new PC or a new Windows it is gone, and with it your name, points and clan. SAVE MY ACCOUNT writes it into a file.", me.saved ? SOFT : WARN); say(L"A friend can compare your code to be sure that it is you. The code is no secret.", SOFT); break;
+    case Page::accounts: note(); if (unreadable()) say(L"The account in this folder cannot be opened. It is from another PC or another Windows user, or Windows was installed again. An account does not come along when the folder is copied.", WARN); else if (me.name.empty() && !found.empty() && found[0].file.empty()) say(L"You have played on this PC before. Go on with that account?", WHITE); y += 4;
+        if (lines.empty()) say(L"No saved account was found in Documents, Downloads, on the desktop or on a USB drive.", WHITE); else draw_lines(cell, y, 6); say(L"A saved account is a file that ends in .k2account. You can also drop it on this window.", SOFT); break;
+    case Page::saved: note(); row(L"FILE", saved_to.filename().wstring(), WHITE); row(L"FOLDER", saved_to.parent_path().wstring(), WHITE); y += 4; say(L"Whoever has this file plays as you. Never send it to anybody, no matter who asks for it.", WARN); say(L"Keep a second copy away from this PC, for example on a USB drive. On a new PC, choose I HAVE AN ACCOUNT when K2XPC-MP asks for your name.", SOFT); break;
+    case Page::more: note(); row(L"YOUR NAME", me.name.empty() ? L"not chosen yet" : wide(me.name), WHITE); if (!me_wrong.empty()) row(L"NOTE", wide(me_wrong), BAD); if (where != Where::none) row(L"ONLINE", online_on ? L"on" : L"off: the game plays offline, as always", WHITE); y += 4;
+        say(L"MY ACCOUNT: your name, and a file that keeps it with your points and your clan when you change the PC.", SOFT); if (second_possible()) say(second_coming() ? L"The game opens again for the second player\x2026" : L"SECOND PLAYER: the game a second time on this PC, as " + wide(second_name()) + L", with saves of its own.", second_coming() ? GOOD : SOFT);
         say(L"ADVANCED: a server that is not K2XPC-MP's own. To play with friends you do not need it.", SOFT); break;
     case Page::address: note(); say(L"Only for a server that is not K2XPC-MP's own, with an address and a certificate you were given.", WARN); row(L"ADDRESS", !has_by_hand ? L"\x2717  not set" : wide(net_server_text(by_hand)), !has_by_hand ? WARN : WHITE); row(L"CERTIFICATE", !by_hand.ca.empty() ? L"\x2713  chosen" : L"\x2717  not chosen", !by_hand.ca.empty() ? WHITE : WARN); row(L"SIGN-IN", by_hand.rpcn.host.empty() ? L"none" : L"\x2713  " + wide(by_hand.rpcn.host), WHITE); if (has_by_hand && !by_hand_wrong.empty()) row(L"STATUS", wide(by_hand_wrong), WARN); y += 4;
         say(L"A server on your own network needs no sign-in, if it takes players without one. Any other needs an account at its sign-in server (RPCN), and the consent of the people who run it.", SOFT); say(L"The certificate is a file of that server. For MultiServer3: MultiServer_rootca.pem, in its static\\SSL folder.", SOFT); break;
@@ -509,6 +582,7 @@ void main_texts(const Row& english) {
     if (!message.empty()) row(L"NOTE", message, message_good ? GOOD : BAD); if (look && !offer) { row(L"ONLINE", L"looking for a server\x2026", WHITE); return; } if (offer) { row(L"ONLINE", L"WARZONE will lead to " + wide(offer->version == 1 ? offer->server_name : offer->entry.name) + L". First the game has to be ready.", WHITE); return; } if (!online_on) { if (launcher_player == 1 && (message.empty() || message_good)) row(L"ONLINE", L"off: WARZONE does not work without a server. Press ONLINE to choose one.", WARN); return; } if (const std::string w = problem(); !w.empty()) { row(L"ONLINE", wide(w), WARN); return; }
     const ServerEntry* e = chosen(); const std::wstring at = where == Where::here ? L"this PC's server" : where == Where::list ? e ? wide(e->name) : L"" : wide(net_server_text(by_hand)), as = wide(launcher_player == 2 ? second_name() : where == Where::list && e ? name_at(e->id) : where == Where::address ? by_hand.name : me.name);
     row(L"ONLINE", launcher_player == 2 ? L"on: WARZONE leads to " + at + L", as " + as : at.empty() ? L"on: WARZONE shows the matches of all servers. You play as " + as : L"on: WARZONE shows the matches of all servers and begins at " + at + L". You play as " + as, WHITE);
+    if (launcher_player == 1 && where != Where::address && me_wrong.empty() && !me.name.empty() && !me.saved && message.empty() && host.ready()) row(L"ACCOUNT", L"not saved yet: a new PC or a new Windows would end it. ONLINE, MORE, MY ACCOUNT saves it.", SOFT);
     if (launcher_player == 1 && !seen.empty()) { int up = 0, people = 0; for (auto& s : seen) if (s.up()) { up++; people += std::max<int>(s.info.players, 0); } if (!browse_waits() || up) row(L"SERVERS", up ? std::to_wstring(up) + (up == 1 ? L" answers, " : L" answer, ") + std::to_wstring(people) + L" online" : L"none answers now", up ? WHITE : WARN); }
      if (where == Where::here || !server_wrong.empty()) { uint32_t c; const std::wstring w = server_words(c); row(L"SERVER", w, c); }
 }

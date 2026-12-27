@@ -1,6 +1,7 @@
 // The player's own key (docs/ONLINE.md, "Players"): P-256, made on this PC at the first use and the same for every server. A server gets the public half only.
 // Every text that comes back is what went wrong, in a sentence for the player; empty: nothing.
 #pragma once
+#include <cstdint>
 #include <filesystem>
 #include <string>
 
@@ -12,7 +13,7 @@ std::string player_key_mark(const std::string& key);                            
 std::string player_key_sign(const std::string& key, const std::string& text);             // ECDSA with SHA-256: r and s, 128 hex digits; empty: it failed
 
 // player.cfg, in the folder of the player (userdata, userdata/player2): the key, encrypted for this Windows user, and the name used last
-struct Player { std::string key, name, mark; };                                           // name may be empty; mark: of the key, not in the file
+struct Player { std::string key, name, mark; int64_t saved = 0; };                        // name may be empty; mark: of the key, not in the file; saved: when the player last made a file of it (account.h), 0: never
 std::string player_load(const std::filesystem::path& folder, Player& p, bool make = true); // make: a missing file is made, with a new key. One that cannot be read (from another PC or Windows user) is not touched
 std::string player_save(const std::filesystem::path& folder, const Player& p);
-std::string player_renew(const std::filesystem::path& folder, Player& p);                 // a new key where the old one cannot be read; the old file stays beside it as player.old.cfg. Ask first: names at servers belong to the old key
+std::string player_aside(const std::filesystem::path& folder);                            // makes room for another key: the old file stays beside it as player.old.cfg. Ask first: names at servers belong to the old key

@@ -4,6 +4,7 @@
 #include "player_key.h"
 #include "net_settings.h"
 #include "files.h"
+#include <algorithm>
 
 namespace fs = std::filesystem;
 using namespace files_json;
@@ -32,7 +33,7 @@ std::string player_key_sign(const std::string& key, const std::string& text) {
 static const char kUnread[] = "This player's key (player.cfg) cannot be read on this PC: it belongs to another Windows user or PC, or is damaged.";
 std::string player_save(const fs::path& folder, const Player& p) {
     if (!player_key_valid(p.key) || (!p.name.empty() && !net_name_problem(p.name).empty())) return "This player cannot be saved."; const std::string sealed = rpcn_seal(p.key); if (sealed.empty()) return "Windows could not encrypt the player's key.";
-    return replace(folder / "player.cfg", "# The player's own key: written by K2XPC, for this Windows user only. Whoever loses it loses the names it has at servers.\n" + (p.name.empty() ? "" : "name = " + p.name + "\n") + "key = " + sealed + "\n") ? "" : "The player's key cannot be saved in K2XPC's userdata folder.";
+    return replace(folder / "player.cfg", "# The player's own key: written by K2XPC, for this Windows user only. Whoever loses it loses the names it has at servers.\n" + (p.name.empty() ? "" : "name = " + p.name + "\n") + (p.saved > 0 ? "saved = " + std::to_string(p.saved) + "\n" : "") + "key = " + sealed + "\n") ? "" : "The player's key cannot be saved in K2XPC's userdata folder.";
 }
 std::string player_load(const fs::path& folder, Player& p, bool make) {
     p = {}; std::string s; const Got g = slurp(folder / "player.cfg", s, 16384); if (g == Got::no) return kUnread;
@@ -40,10 +41,10 @@ std::string player_load(const fs::path& folder, Player& p, bool make) {
         p.key = player_key_make(); if (p.key.empty()) return "Windows could not make a key for this player."; if (std::string w = player_save(folder, p); !w.empty()) { p = {}; return w; } p.mark = player_key_mark(p.key); return {}; }
     for (size_t i = 0; i < s.size();) {
         size_t e = s.find('\n', i); if (e == s.npos) e = s.size(); std::string l = s.substr(i, e - i); i = e + 1; if (l.ends_with('\r')) l.pop_back();
-        if (l.starts_with("name = ")) { if (net_name_problem(l.substr(7)).empty()) p.name = l.substr(7); } else if (l.starts_with("key = ")) p.key = rpcn_unseal(l.substr(6)); }
+        if (l.starts_with("name = ")) { if (net_name_problem(l.substr(7)).empty()) p.name = l.substr(7); } else if (l.starts_with("saved = ")) p.saved = std::max(0ll, strtoll(l.c_str() + 8, nullptr, 10)); else if (l.starts_with("key = ")) p.key = rpcn_unseal(l.substr(6)); }
     if (!player_key_valid(p.key)) { p = {}; return kUnread; } p.mark = player_key_mark(p.key); return {};
 }
-std::string player_renew(const fs::path& folder, Player& p) {
+std::string player_aside(const fs::path& folder) {
     std::error_code ec; const fs::path f = folder / "player.cfg"; if (fs::exists(f, ec)) { fs::path old = folder / "player.old.cfg"; for (int n = 2; fs::exists(old, ec); n++) old = folder / ("player.old" + std::to_string(n) + ".cfg"); fs::rename(f, old, ec); if (ec) return "The old key cannot be put aside: another program uses it."; }
-    return player_load(folder, p);
+    return {};
 }

@@ -307,7 +307,7 @@ static bool edit_upload(std::string& s) {
 }
 // The page for every end of a connection speaks of an "unrecoverable error" and of the player's own network. For the codes of a server that is off, a host who left and a refused sign-in
 // it says that instead (PORTZ). The page is in two packages as well, where it must keep its length: what it does not need makes room, blanks fill the rest.
-std::atomic<unsigned long long> port_menu_refused{ 0 };
+std::atomic<unsigned long long> port_menu_refused{ 0 }; std::atomic<const char*> port_menu_refusal{ "" };
 static bool edit_error(std::string& s) {
     const size_t was = s.size(); auto drop = [&](const std::string& a, const std::string& b, bool ends) { const size_t i = s.find(a), e = i == s.npos ? i : s.find(b, i + a.size()); if (e == s.npos) return false; if (ends) s.erase(i, e + b.size() - i); else s.erase(i + a.size(), e - i - a.size()); return true; };
     if (!drop("<_t name=\"pageSubTitleRight\"", "/> ", true) || !drop("l=\"#FFFFFFC0\" >", "</_t>", false) || !replace_once(s, "ceTrace(\"Show general network error message\")", "")
@@ -316,7 +316,7 @@ static bool edit_error(std::string& s) {
     if (s.size() > was) return false; s.append(was - s.size(), ' '); return true;
 }
 static std::string error_says(const std::string& code) { // empty: the game's own text
-    const unsigned long long at = port_menu_refused.exchange(0); if (at && GetTickCount64() - at < 30000) return std::string(tr("NOT LET IN: THE HOST REMOVED OR BANNED YOU, OR YOUR INVITATION HAS ENDED. ASK THE HOST")) + "<br>(" + code + ")";
+    const unsigned long long at = port_menu_refused.exchange(0); if (at && GetTickCount64() - at < 30000) return std::string(tr(port_menu_refusal)) + "<br>(" + code + ")";
     static const std::set<std::string> gone = { "-10", "4002", "5021", "3505", "4512", "20011" }; kz_log("the game's error page: %s", code.c_str());
     // A server drops a player whose line was cut and says so when the line is back: then it is not the host who left
     const char* why = (code == "-16" || gone.count(code)) && net_interrupted() ? "The connection between you and the server was interrupted. The server answers again" : code == "-16" ? "The server ended the connection: it was switched off, or the host removed you" : gone.count(code) ? "Connection lost: the host has left, the server is off, or your internet connection failed" : nullptr;

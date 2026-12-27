@@ -1,5 +1,6 @@
 // Invitations, the host's files and the signed tickets (invite.cpp); and what the game's sockets do with datagrams of strangers (net.cpp), with 127.0.0.2 as the stranger
 // and settings of its own, so that one runs only by name. KZ_TEST_VECTORS=<folder>: writes tickets and keys there, to test a server's check with.
+#include "../../runtime/src/account.h"
 #include "../../runtime/src/invite.h"
 #include "../../runtime/src/join.h"
 #include "../../runtime/src/net.h"
@@ -151,6 +152,20 @@ void test_strangers(std::atomic<int>& c, std::atomic<int>& f, const fs::path& fo
     ::closesocket(bad); ::closesocket(good); std::error_code ec; fs::remove(folder / "strangers.cfg", ec);
 }
 
+// The player's account as a file, and what this PC keeps of it (account.h), in folders that stand for the user's own
+static void test_account(const fs::path& d) {
+    const fs::path home = d / "home"; _wputenv_s(L"KZ_ACCOUNT_HOME", home.c_str()); std::string w; Player a, b, r; a.key = player_key_make(); a.name = "Anna"; a.mark = player_key_mark(a.key); b.key = player_key_make(); b.name = "Bert"; b.mark = player_key_mark(b.key);
+    a.saved = 1790000000; CHECK(player_save(d / "saved", a).empty() && player_load(d / "saved", r, false).empty() && r.saved == 1790000000 && r.name == "Anna"); put(d / "saved/player.cfg", "saved = -5\n" + get(d / "saved/player.cfg").substr(get(d / "saved/player.cfg").find("key = "))); CHECK(player_load(d / "saved", r, false).empty() && !r.saved && r.key == a.key);
+    const fs::path f = account_file(a); CHECK(f.parent_path() == home / "Documents" && f.filename() == L"K2XPC-MP account Anna (keep private).k2account" && account_is(f) && !account_is(d / "a.k2invite")); CHECK((w = account_write(f, a)).empty(), "%s", w.c_str());
+    CHECK((w = account_read(f, r)).empty() && r.key == a.key && r.name == "Anna" && r.mark == a.mark && r.saved > 1790000000, "%s", w.c_str()); const std::string text = get(f); CHECK(text.find("Never send it to anybody") < text.find("\"key\""), "what it is comes first"); CHECK(account_file(a) == f, "the same account again"); { Player x = b; x.name = "Anna"; CHECK(account_file(x).filename() == L"K2XPC-MP account Anna (keep private) 2.k2account", "another one's file stays"); }
+    auto refused = [&](const std::string& t, const char* what) { put(d / "x.k2account", t); Player x = b; CHECK(!account_read(d / "x.k2account", x).empty() && x.key.empty() && x.name.empty(), "%s", what); }; const std::string key = hex_of(a.key);
+    refused("", "empty"); refused(text.substr(0, text.size() - 4), "cut off"); refused(swap(text, "\"k2account\": 1", "\"k2account\": 2"), "newer"); CHECK(account_read(d / "x.k2account", r).find("newer") != w.npos); refused(swap(text, "Anna", "A\\nb"), "a name that cannot be"); refused(swap(text, key, hex_of(a.key.substr(0, 64) + b.key.substr(64))), "halves of two keys"); refused(swap(text, key, key.substr(2)), "a short key"); refused("{ \"k2invite\": 2 }", "something else"); CHECK(!account_read(d / "none.k2account", r).empty()); { Player x = a; x.name = "a b"; CHECK(!account_write(d / "y.k2account", x).empty() && !fs::exists(d / "y.k2account")); x.name.clear(); CHECK(!account_write(d / "y.k2account", x).empty()); }
+    for (const char* in : { "Desktop", "Downloads", "USB" }) fs::create_directories(home / in); CHECK(account_write(home / "USB/b.k2account", b).empty()); put(home / "Downloads/broken.k2account", "{"); put(home / "Downloads/note.txt", text); { const auto l = accounts_saved(); CHECK(l.size() == 2 && l[0].time >= l[1].time && !l[0].file.empty(), "%zu", l.size()); }
+    CHECK(accounts_kept().empty()); account_keep(a); Sleep(1100); account_keep(b); { Player x; x.key = player_key_make(); account_keep(x); } { const auto l = accounts_kept(); CHECK(l.size() == 2 && l[0].p.name == "Bert" && l[1].p.key == a.key && l[1].p.saved == a.saved && l[0].file.empty(), "%zu", l.size()); }
+    const fs::path own = home / "local/K2XPC-MP" / a.mark / "player.cfg"; { std::string t = get(own); for (char& c : t) c = (char)tolower(c); CHECK(!t.empty() && t.find(key.substr(128)) == t.npos, "this one is encrypted"); } Sleep(1100); account_keep(a); CHECK(accounts_kept()[0].p.name == "Anna", "the one used last"); a.name = "Clara"; account_keep(a); CHECK(accounts_kept().size() == 2 && accounts_kept()[0].p.name == "Clara");
+    account_forget(a); CHECK(accounts_kept().size() == 1 && !fs::exists(own.parent_path())); account_forget(b); CHECK(accounts_kept().empty() && !fs::exists(home / "local/K2XPC-MP") && fs::exists(home / "local")); account_forget(b);
+    _wputenv_s(L"KZ_ACCOUNT_HOME", L""); _putenv_s("KZ_LAUNCHER_SHOTS", "x"); CHECK(account_file(a).empty() && accounts_saved().empty() && accounts_kept().empty(), "a hidden launcher leaves the user's folders alone"); account_keep(a); CHECK(accounts_kept().empty()); _putenv_s("KZ_LAUNCHER_SHOTS", "");
+}
 // The player's own key, invitations of version 2, the host's list and codes, tickets for one server. KZ_TEST_JOIN=<address>|<server folder>: also enters a server that runs there
 void test_join(std::atomic<int>& c, std::atomic<int>& f, const fs::path& folder) {
     checks = &c; failures = &f; const fs::path d = folder / fs::u8path("join \xC3\xA1rea"); fs::remove_all(d); fs::create_directories(d); std::string w, text; const s64 now = now_ms() / 1000;
@@ -158,8 +173,9 @@ void test_join(std::atomic<int>& c, std::atomic<int>& f, const fs::path& folder)
     Player p, q; CHECK(!player_load(d / "user", p, false).empty() && !fs::exists(d / "user/player.cfg")); CHECK((w = player_load(d / "user", p)).empty(), "%s", w.c_str()); CHECK(player_key_valid(p.key) && p.mark == player_key_mark(p.key) && p.name.empty()); p.name = "Anna"; CHECK(player_save(d / "user", p).empty()); CHECK(player_load(d / "user", q).empty() && q.key == p.key && q.name == "Anna" && q.mark == p.mark);
     { std::string t = get(d / "user/player.cfg"); for (char& x : t) x = (char)tolower(x); CHECK(t.find(hex_of(p.key.substr(64))) == t.npos && t.find(hex_of(p.key.substr(0, 64))) == t.npos, "the key readable on disk"); } CHECK(player_load(d / "user2", q).empty() && q.key != p.key, "the second player has an own one");
     for (const char* bad : { "", "key = \n", "key = 00112233\n", "name = Anna\n", "\xFF\xFE", "key = zz" }) { put(d / "bad/player.cfg", bad); fs::create_directories(d / "bad"); put(d / "bad/player.cfg", bad); CHECK(!player_load(d / "bad", q).empty() && q.key.empty() && get(d / "bad/player.cfg") == bad, "not touched"); }
-    CHECK(player_renew(d / "bad", q).empty() && player_key_valid(q.key) && get(d / "bad/player.old.cfg") == "key = zz"); q.name = "a b"; CHECK(!player_save(d / "bad", q).empty());
+    CHECK(player_aside(d / "bad").empty() && player_load(d / "bad", q).empty() && player_key_valid(q.key) && get(d / "bad/player.old.cfg") == "key = zz"); CHECK(player_aside(d / "bad").empty() && fs::exists(d / "bad/player.old2.cfg") && get(d / "bad/player.old.cfg") == "key = zz" && player_aside(d / "bad").empty(), "nothing there is fine"); CHECK(player_load(d / "bad", q).empty()); q.name = "a b"; CHECK(!player_save(d / "bad", q).empty());
     { std::vector<std::thread> t; Player many[6]; for (auto& m : many) t.emplace_back([&] { player_load(d / "same", m); }); for (auto& x : t) x.join(); for (auto& m : many) CHECK(!m.key.empty() && m.key == many[0].key, "six at once make one key"); }
+    test_account(d);
     // signatures
     { const std::string sig = player_key_sign(p.key, "text"); CHECK(sig.size() == 128 && player_key_sign("x", "text").empty()); }
     // the invitation
@@ -203,6 +219,10 @@ void test_join(std::atomic<int>& c, std::atomic<int>& f, const fs::path& folder)
     CHECK(why("", "Anna", k[0]) == Join::closed, "%s", w.c_str()); CHECK(why(i.code, "Anna", k[0]) == Join::bad_code, "%s", w.c_str()); CHECK(host_code_make(access, 2, now + 600, "group", code).empty()); CHECK(why(code, "Anna", k[0]) == Join::ok, "%s", w.c_str()); CHECK(why(code, "Anna", k[0]) == Join::ok, "again: %s", w.c_str());
     CHECK(why(code, "ANNA", k[1]) == Join::name_taken && why(code, "4nna-", k[1]) != Join::name_taken, "%s", w.c_str()); CHECK(why(code, "Berta", k[0]) == Join::has_name && j.name == "Anna"); CHECK(why(code, "Carl", k[2]) == Join::bad_code, "used up: %s", w.c_str());
     CHECK(host_players_read(people, l).empty() && l.size() >= 2 && l[l.size() - 2].name == "Anna" && l[l.size() - 2].by.size() == 8); CHECK(host_player_ban(people, "Anna", true).empty() && why("", "Anna", k[0]) == Join::banned); CHECK(host_access_set(access, true, "", "", "").empty() && why("", "Admin", k[2]) == Join::bad_name && why("", "S0ny", k[2]) == Join::bad_name && why("", "Carl", k[2]) == Join::ok, "%s", w.c_str()); CHECK(why("", "Car1", k[3]) == Join::name_taken, "looks like it"); CHECK(why("", "Anna", k[4]) == Join::name_taken, "a banned player's name");
+    // another name, and the end of an account
+    { auto ask = [&](bool remove, const char* name, const std::string& key) { w = server_account(e, remove, name, key, &j); return j.why; }; CHECK(host_player_ban(people, "Anna", false).empty() && why("", "Anna", k[0]) == Join::ok, "%s", w.c_str());
+      CHECK(ask(false, "Carl", k[0]) == Join::name_taken && !w.empty() && j.name == "Anna"); CHECK(ask(false, "Clara", k[0]) == Join::ok && w.empty() && why("", "Anna", k[0]) == Join::has_name && j.name == "Clara", "%s", w.c_str()); CHECK(ask(false, "Dora", k[0]) == Join::wait && j.name == "Clara", "%s", w.c_str()); CHECK(why("", "Anna", k[4]) == Join::name_taken, "kept for a while");
+      CHECK(ask(true, "Clara", k[4]) == Join::unknown); CHECK(ask(true, "Clara", k[0]) == Join::ok && w.empty(), "%s", w.c_str()); CHECK(ask(true, "Clara", k[0]) == Join::unknown); CHECK(host_players_read(people, l).empty()); for (auto& x : l) CHECK(x.name != "Clara"); }
     for (const char* n2 : { "Anna", "4nna-", "Carl" }) host_player_remove(people, n2);
 }
 

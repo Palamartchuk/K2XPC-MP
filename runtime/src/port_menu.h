@@ -14,3 +14,4 @@ const ArchiveOverlay* port_menu_overlay(const std::filesystem::path& file); // n
 bool port_menu_hides(const std::string& patch_file);                  // a patch of update 1.29 the menu additions took over (fs.cpp hides it from the game)
 void port_menu_init();                                                 // connects the script function the page uses to port_settings
 extern std::atomic<unsigned long long> port_menu_refused; // GetTickCount64 of the moment the server refused the sign-in: the error page then says why (edit_error)
+extern std::atomic<const char*> port_menu_refusal; // that: a text of port_text.cpp

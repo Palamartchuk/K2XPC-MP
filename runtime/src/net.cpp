@@ -391,7 +391,9 @@ NET(sceNpManagerGetChatRestrictionFlag) { st32(P(A(0)), 0); RET(OK); }
 // knows that key. Without that and without a sign-in (settings: rpcn) this one names "TEST" as its signer: signed
 // with the tester's own key (settings: key), or not at all. A server that checks signatures refuses it without that key's public half;
 // MultiServer3 is built without the check. net_place_problem keeps it on the local network.
-bool net_refused(s32 status) { return status == -995 && !mine().player_key.empty(); } // MediusLoginFailed, to an invitation
+const char* net_refused(s32 status) { // why a server that knows players by their keys did not take this one; null: something else
+    return mine().player_key.empty() ? nullptr : status == -995 /* MediusLoginFailed */ ? "NOT LET IN: THE HOST REMOVED OR BANNED YOU, OR YOUR INVITATION HAS ENDED. ASK THE HOST"
+        : status == -997 /* MediusAccountLoggedIn */ ? "YOUR ACCOUNT IS PLAYING ALREADY, MAYBE ON ANOTHER PC. CLOSE THE GAME THERE, OR TRY AGAIN IN A MINUTE" : nullptr; }
 static std::vector<u8> own_ticket(u32 major, u32 minor, const std::string& service) {
     const s64 now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); const NetSettings& me = mine(); const bool invited = !me.player_key.empty();
     std::vector<u8> t = ticket_make({ me.name, me.region, service, invited ? "K2MP" : "TEST", invited ? "" : "K2XPC-TEST", invited ? server_id(here || places.empty() ? me.ca : places[0]->s.ca) : "", now - 60000, now + 900000, major, minor }, invited ? me.player_key : me.key);
@@ -525,12 +527,12 @@ NET(sceNpLookupPollAsync) { if (A32(1)) st32(P(A(1)), 0); RET(OK); }
 
 // ---- the server's answer to the sign-in. The game shows only "check network connection" for a refusal, with the same words as for a server that is not there.
 // Here its own function gets the answer: (answer*, 0 if it was refused; 0; request*, with the server's status at +1C). A K2XPC server says LoginFailed for a player who
-// is not in the host's list, and something else for one who is signed in already or for a fault of its own; only the first is told as that.
+// is not in the host's list, AccountLoggedIn for one who is signed in already, and something else for a fault of its own, which is not told as one of these.
 PPU_FUNC(orig_004CA098); PPU_FUNC(sub_004CA098);
 PPU_FUNC(sub_004CA098) {
     const u32 answer = (u32)ctx.r[3], request = (u32)ctx.r[5]; const s32 status = !answer && request ? (s32)ld32(base + request + 0x1C) : 0;
     if (status) kz_log("net: the sign-in failed, status %d", status);
-    if (net_refused(status)) { port_menu_refused = GetTickCount64(); rsx::notice_online("NOT LET IN: THE HOST REMOVED OR BANNED YOU, OR YOUR INVITATION HAS ENDED. ASK THE HOST"); } // the page that follows says it as well
+    if (const char* why = net_refused(status)) { port_menu_refusal = why; port_menu_refused = GetTickCount64(); rsx::notice_online(why); } // the page that follows says it as well
     orig_004CA098(ctx, base);
 }
 
