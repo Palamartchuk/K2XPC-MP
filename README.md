@@ -6,7 +6,7 @@
 
 This is a fork of [K2XPC](https://github.com/dodoflump/K2XPC) by dodoflump, which turns the game's PS3 code into a native Windows program on your own PC. It is not an emulator. The fork adds online play.
 
-> **Version 0.1.0 is an experiment.** Online play was tried with up to six copies of the game on one PC, which is what the pictures show. Never between two PCs, never over the internet.
+> **Version 0.1.0 is an experiment.** Online play was tried with up to six copies of the game on one PC, which is what the pictures show. Never between two PCs, never over the internet, and the game was not tested on Linux.
 
 | The server comes up: PLAY | WARZONE: find a match | Wait for the others, or add bots |
 |---|---|---|
@@ -59,13 +59,18 @@ Either way you get a link to send to your friends. Players outside your home nee
 
 - **Works:** creating, finding and finishing matches, passwords, friends, bots, points and ranks (kept by each server), removing and banning players. The campaign and Skirmish work as in K2XPC 1.1.0.
 - **Missing:** voice, clans, messages, text chat in a match.
-- **Everybody needs the same version** of K2XPC-MP. Online play was tried with the European game only, and runs on Windows only.
+- **Everybody needs the same version** of K2XPC-MP. Online play was tried with the European game only.
+- **Not tested on Linux:** K2XPC-MP is a Windows program, and nobody has tried it with Wine or Proton yet. Only the [server](docs/HOSTING.md#on-linux) has a Linux version, tried on Ubuntu 22.04 and Fedora 45.
 - **Play only with people you trust.** Nobody outside the project has tested its security. Whoever hosts sees the players' internet addresses, names and match passwords; the players learn the host's address.
 - Logs and `userdata\bug_reports` hold names and addresses. Look through them before you share them.
 
 More: [playing online](docs/ONLINE-SETUP.md) · [what was tried](docs/ONLINE-SETUP.md#what-was-tried) · [how it works](docs/ONLINE.md) · [graphics, controls and tested PCs](https://github.com/dodoflump/K2XPC#readme)
 
 Only want the campaign? Get [the original K2XPC](https://github.com/dodoflump/K2XPC/releases/latest), which is newer than the version this fork is based on.
+
+## Contributing
+
+Pull requests are welcome, from anybody. Bug reports too: [open an issue](https://github.com/Palamartchuk/K2XPC-MP/issues) and say what you saw. What helps most now is playing between two PCs, over the internet and on Linux.
 
 ## Building
 
