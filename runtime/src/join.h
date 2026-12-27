@@ -18,6 +18,10 @@ struct ServerInfo {
 // Another way to the server than a connection to its address, for the tunnel: gives a connected socket for a port of the server, or ~0 and a sentence. Empty: straight to it, port 10061
 using ServerRoute = std::function<uintptr_t(uint16_t port, std::string& wrong)>;
 std::string server_info(const ServerEntry& e, ServerInfo& i, const ServerRoute& route = {});
+// An open match as its server tells it: what the game's own list has of one. The numbers are the ones the game's filters compare (server_browse.h); state: its settings, in the game's own form
+struct OpenMatch { uint32_t id = 0, players = 0, least = 0, most = 0, level = 0, skill = 0, rules = 0, field[8] = {}; std::string name, state; bool locked = false; };
+// server_info with the matches. listed: it gave them. Not when it is an older server, which has the numbers alone, or one for invited players, which tells its players only (tunnel_player_route)
+std::string server_matches(const ServerEntry& e, ServerInfo& i, std::vector<OpenMatch>& m, bool& listed, const ServerRoute& route = {});
 // For an address typed by hand: asks the server for its own entry. Nobody has vouched for it yet: show the player its id (ServerEntry::id) to compare with the host's
 std::string server_look(const std::string& address, ServerEntry& e, ServerInfo& i, const ServerRoute& route = {});
 

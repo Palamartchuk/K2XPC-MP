@@ -20,6 +20,7 @@ std::string tunnel_error(Tunnel* t);                                            
 // For the launcher and for join.h: a connected socket to a port of the server; ~0 and a sentence when it fails. Waits up to 15 seconds
 uintptr_t tunnel_socket(Tunnel* t, uint16_t port, std::string& wrong);
 std::function<uintptr_t(uint16_t port, std::string& wrong)> tunnel_route(const std::string& address, const std::string& text); // a ServerRoute
+std::function<uintptr_t(uint16_t port, std::string& wrong)> tunnel_player_route(const std::string& address, const std::string& text, const std::string& key, const std::string& server); // the same with the player's proof (tunnel_as), for what only the server's players are told
 // For an address typed by hand: which key answers there. It says nothing about whose it is: go on with tunnel_route(address, text) and server_look, compare the entry's `tunnel` with text, and let the player compare the id
 std::string tunnel_look(const std::string& address, uint16_t port, std::string& text);
 std::string tunnel_own(const std::filesystem::path& server);                                       // the text of the server in that folder (it holds SVO/), made at its first start with a tunnel; empty: none yet

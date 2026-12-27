@@ -7,7 +7,7 @@ clang-cl -nologo -std:c++20 -O1 -EHsc -D_CRT_SECURE_NO_WARNINGS -Iruntime/includ
 python - <<'P'
 import re,sys
 t=open('runtime/src/port_text.cpp',encoding='utf-8').read(); have={m for m in re.findall(r'^    "([^"|]+)\|',t,re.M)}; miss=set()
-for f in('port_menu','port_settings','kbm','pad_map','gpu/pause_screen','gpu/trophies'):
+for f in('port_menu','warzone','port_settings','kbm','pad_map','gpu/pause_screen','gpu/trophies'):
     s=open('runtime/src/%s.cpp'%f,encoding='utf-8').read()
     for c in re.findall(r'\b(?:tr|T|say|entry_text|entry)\(((?:[^()]|\([^()]*\))*)\)',s):
         for x in re.findall(r'"([^"\\]*)"',c):

@@ -7,7 +7,7 @@ Online play was tried with up to six copies of the game on one PC, with the serv
 Online play is off until you have a server. The first time K2XPC asks for your name, which the other players see.
 
 ## Joining a server
-Without a server on your list, K2XPC-MP asks GitHub at the start whether there is a public one ([online/server.txt](../online/server.txt); none yet) and shows it to you.
+K2XPC-MP asks GitHub at the start which public servers there are ([online/server.txt](../online/server.txt)). Without a server on your list it shows you one that answers.
 Otherwise you need a link, which a friend sends you or somebody with an open server posts. Copy it and open K2XPC-MP, or press Ctrl+V in its window (ONLINE, OPEN INVITATION does the same).
 An invitation can also be a file (`.k2invite`): drop it on the window.
 
@@ -20,6 +20,11 @@ PLAY OFFLINE and NOT NOW leave the server alone. Without one, WARZONE says that 
 The launcher's online pages are in Portuguese on a Windows that is, and in English on any other.
 
 The server stays on your list (at most ten), with the number of players online. An invitation can end: its maker sets for how many players and how many days it is good.
+
+You need not choose a server to find a match. In the game, WARZONE, **JOIN GAME shows the matches of all servers**, yours and the public ones, and says beside the list on which server each is. Choose one, and the game goes to that server and into the match; it takes about 15 seconds.
+WARZONE begins at the server you joined last or chose in the launcher. If that one is off, it begins where people are playing. The top of the WARZONE menu says where you are, and a match you make with CREATE GAME is there. OPTIONS, CHANGE SERVER takes you to another one.
+Each of these servers sees your internet address when K2XPC-MP asks it for its matches, even if you never play there. It learns nothing about your other servers.
+
 A server that is open to everybody can also be found by its address: ONLINE, MORE, ADD BY ADDRESS. MORE, ADVANCED is for servers that are not K2XPC-MP's own. Compare the server code with the one its host sees.
 
 ## Hosting on this PC
@@ -48,19 +53,20 @@ One player chooses CREATE GAME, the other JOIN GAME. Both set their status to re
 
 **Bots:** CREATE GAME, OPTIONS, ADD AI BOTS. The game then makes the match unranked. JOIN GAME finds it with RANKED MATCH on ALL, as it is at first, or NO. QUICK JOIN takes a ranked match first, then an unranked one.
 
-**Statistics:** points, rank, ribbons and the rankings are kept on each server, in its folder `server/data`. Another server starts you from zero.
+**Statistics:** points, rank, ribbons and the rankings are kept on each server, in its folder `server/data`. Another server starts you from zero, and has its own friends in matches and its own clans.
 
 ## If it does not work
 
 | What you see | What to do |
 |---|---|
 | The launcher says the server did not start | It says why; often another program uses its ports. PLAY OFFLINE starts the game without it |
-| "no answer" beside a server | It is off, or its host's router or Windows does not let port 10443 through |
+| "no answer" beside a server | It is off (the others go on without it), or its host's router or Windows does not let port 10443 through |
 | "newer" or "older than this K2XPC" | You and the host need the same version |
 | "Not let in" in the game | The host removed or banned you, or your invitation has ended. Ask the host |
 | "The server ended the connection" (-16) | It was switched off, or the host removed you. Choose WARZONE again: it tells which |
 | The server does not answer when you press PLAY | It is off, or your internet connection failed. PLAY tries again, PLAY OFFLINE starts the game without WARZONE |
 | "Name taken" when you join | Somebody on that server has the name, or one that looks like it. Choose another |
+| "Your name on this server is ..." | The same, on a server the game went to by itself: there your name got an end |
 | "Connection lost: the host has left, the server is off, or your internet connection failed" (-10, 4002, 5021, 3505, 4512, 20011) | One of the three; the game cannot tell which. Choose WARZONE again when the server or your connection is back |
 | "The connection between you and the server was interrupted. The server answers again" | The line was cut for more than ten seconds and is back. Choose WARZONE again |
 

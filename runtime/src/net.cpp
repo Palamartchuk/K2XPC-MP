@@ -38,6 +38,7 @@
 #include "port_text.h"
 #include "gpu/notice.h"
 #include "port_menu.h"
+#include "warzone.h"
 #include <atomic>
 #include <chrono>
 #include <map>
@@ -51,7 +52,10 @@
 static bool on; static NetSettings cfg; // addresses in host order
 // The servers the game may go to: one of the settings, or those the player has added (server_list.h). The game is at one of them at a time, or at none yet.
 struct Place { NetSettings s; std::string id; std::mutex one; std::atomic<u32> ip{ 0 }; ULONGLONG again = 0; Tunnel* tunnel = nullptr; }; // with a tunnel the game knows the server by an address nobody has, 192.0.2.64 and up
-static std::vector<std::unique_ptr<Place>> places; static std::atomic<Place*> here;
+static struct Places { // only ever more of them: the game's threads go through them while the menu adds one
+    std::unique_ptr<Place> p[128]; std::atomic<size_t> n{ 0 }; std::unique_ptr<Place>* begin() { return p; } std::unique_ptr<Place>* end() { return p + n; } size_t size() { return n; } bool empty() { return !n; } std::unique_ptr<Place>& operator[](size_t i) { return p[i]; }
+} places; static std::atomic<Place*> here;
+static const NetSettings& mine() { Place* p = here; return p ? p->s : cfg; } // who the player is there: a server may know this player by another name
 static bool sealed_only(const Place& p) { return !p.id.empty() || !p.s.player_key.empty(); } // servers of an invitation or of the list: outside the local network only through a tunnel
 static u32 address(Place& p) { // of a server. A name is looked up at the start; when that failed, again when the game asks, but not all the time. 0: not known
     if (const u32 r = p.ip) return r; std::lock_guard g(p.one); if (p.ip || GetTickCount64() < p.again) return p.ip;
@@ -63,16 +67,18 @@ static Place* server_of(u32 ip) { Place* p = here; return p && ip && ip == p->ip
 bool net_interrupted() { Place* p = here; return p && p->tunnel && tunnel_interrupted(p->tunnel); }
 static bool on_this_pc() { auto is = [](Place& p) { return p.tunnel || p.ip >> 24 == 127; }; if (Place* p = here) return is(*p); for (auto& p : places) if (!is(*p)) return false; return true; } // nothing outside is needed
 static bool allowed(u32 ip) { Place* p = here; return ip && !(p && p->tunnel) && (ip == server() || net_local(ip)); }
+static Place* add(const NetSettings& n, const std::string& id) {
+    const size_t at = places.size(); if (at == std::size(places.p)) return nullptr; auto q = std::make_unique<Place>(); q->s = n; q->id = id; if (n.host.empty() && n.told.empty() && (!sealed_only(*q) || net_local(n.server))) q->ip = n.server;
+    if (!n.tunnel.empty()) { std::string wrong; q->tunnel = tunnel_to(net_server_text(n), n.tunnel, wrong); if (!q->tunnel) kz_fatal(nullptr, "KZ_NET: %s", wrong.c_str()); q->ip = 0xC0000240 + (u32)at + 1; if (!n.player_key.empty() && !n.ca.empty()) tunnel_as(q->tunnel, n.player_key, server_id(n.ca)); }
+    Place* p = q.get(); places[at] = std::move(q); places.n = at + 1; std::thread([p] { address(*p); }).detach(); return p; }
 static void load() {
     const wchar_t* path = _wgetenv(L"KZ_NET"); if (!path || !*path) return;
-    if (const std::string wrong = net_settings_read(path, cfg); !wrong.empty()) kz_fatal(nullptr, "KZ_NET: %s", wrong.c_str());
-    WSADATA w; if (WSAStartup(MAKEWORD(2, 2), &w)) kz_fatal(nullptr, "KZ_NET: Windows sockets do not start"); on = true;
+    const std::string wrong = net_settings_read(path, cfg); WSADATA w; if (WSAStartup(MAKEWORD(2, 2), &w)) kz_fatal(nullptr, "KZ_NET: Windows sockets do not start"); on = true;
+    if (warzone_start(cfg)) return; // all servers: which one it is comes with WARZONE
+    if (!wrong.empty()) kz_fatal(nullptr, "KZ_NET: %s", wrong.c_str());
     kz_log("net: online play is on, server %s, name %s", cfg.servers.servers.empty() ? net_server_text(cfg).c_str() : (std::to_string(cfg.servers.servers.size()) + " in the list").c_str(), cfg.name.c_str());
-    auto add = [](const NetSettings& n, const std::string& id) { places.push_back(std::make_unique<Place>()); places.back()->s = n; places.back()->id = id; if (n.host.empty() && n.told.empty() && (!sealed_only(*places.back()) || net_local(n.server))) places.back()->ip = n.server;
-        if (!n.tunnel.empty()) { std::string wrong; places.back()->tunnel = tunnel_to(net_server_text(n), n.tunnel, wrong); if (!places.back()->tunnel) kz_fatal(nullptr, "KZ_NET: %s", wrong.c_str()); places.back()->ip = 0xC0000240 + (u32)places.size(); } };
     for (auto& e : cfg.servers.servers) if (cfg.servers.use.empty() || cfg.servers.use == e.id) add(net_settings_for(cfg, e), e.id);
     if (cfg.servers.servers.empty()) add(cfg, ""); if (places.size() == 1) here = places[0].get();
-    for (auto& p : places) std::thread([p = p.get()] { address(*p); }).detach();
 }
 static std::unordered_map<std::string, ImportFn>& table() { static std::unordered_map<std::string, ImportFn> t; return t; }
 struct NetReg { NetReg(const char* n, ImportFn f) { table()[n] = f; } };
@@ -375,8 +381,8 @@ static std::mutex np_lock; static u32 np_callback, np_arg; static std::vector<u8
 static void put_npid(u32 a, const char* name) { memset(P(a), 0, 36); memcpy(P(a), name, strnlen(name, 16)); st8(P(a + 28), 1); }
 NET(sceNpManagerRegisterCallback) { std::lock_guard g(np_lock); np_callback = A32(0); np_arg = A32(1); RET(OK); }
 NET(sceNpManagerUnregisterCallback) { std::lock_guard g(np_lock); np_callback = 0; RET(OK); }
-NET(sceNpManagerGetNpId) { put_npid(A32(0), cfg.name.c_str()); RET(OK); }
-NET(sceNpManagerGetOnlineName) { memset(P(A(0)), 0, 52); memcpy(P(A(0)), cfg.name.c_str(), cfg.name.size()); RET(OK); }
+NET(sceNpManagerGetNpId) { put_npid(A32(0), mine().name.c_str()); RET(OK); }
+NET(sceNpManagerGetOnlineName) { memset(P(A(0)), 0, 52); const std::string& name = mine().name; memcpy(P(A(0)), name.c_str(), name.size()); RET(OK); }
 NET(sceNpManagerGetAvatarUrl) { memset(P(A(0)), 0, 128); RET(OK); }
 NET(sceNpManagerGetAccountRegion) { memset(P(A(0)), 0, 4); memcpy(P(A(0)), cfg.region.c_str(), 2); if (A32(1)) st32(P(A(1)), 1); RET(OK); } // the language: English
 NET(sceNpManagerGetContentRatingFlag) { st32(P(A(0)), 0); st32(P(A(1)), 21); RET(OK); } // {restricted, age}
@@ -385,36 +391,36 @@ NET(sceNpManagerGetChatRestrictionFlag) { st32(P(A(0)), 0); RET(OK); }
 // knows that key. Without that and without a sign-in (settings: rpcn) this one names "TEST" as its signer: signed
 // with the tester's own key (settings: key), or not at all. A server that checks signatures refuses it without that key's public half;
 // MultiServer3 is built without the check. net_place_problem keeps it on the local network.
-bool net_refused(s32 status) { return status == -995 && !cfg.player_key.empty(); } // MediusLoginFailed, to an invitation
+bool net_refused(s32 status) { return status == -995 && !mine().player_key.empty(); } // MediusLoginFailed, to an invitation
 static std::vector<u8> own_ticket(u32 major, u32 minor, const std::string& service) {
-    const s64 now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); const bool invited = !cfg.player_key.empty();
-    std::vector<u8> t = ticket_make({ cfg.name, cfg.region, service, invited ? "K2MP" : "TEST", invited ? "" : "K2XPC-TEST", invited ? server_id(here ? here.load()->s.ca : places.empty() ? cfg.ca : places[0]->s.ca) : "", now - 60000, now + 900000, major, minor }, invited ? cfg.player_key : cfg.key);
+    const s64 now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count(); const NetSettings& me = mine(); const bool invited = !me.player_key.empty();
+    std::vector<u8> t = ticket_make({ me.name, me.region, service, invited ? "K2MP" : "TEST", invited ? "" : "K2XPC-TEST", invited ? server_id(here || places.empty() ? me.ca : places[0]->s.ca) : "", now - 60000, now + 900000, major, minor }, invited ? me.player_key : me.key);
     if (t.empty()) kz_log("net: the ticket could not be signed"); return t;
 }
 // The game asks for its ticket before it shows the servers, and a ticket is for one of them only: at the choice another takes its place in the game's memory, as long as the first
-static struct { u32 major, minor; std::string service; } asked;
+static struct { u32 major, minor; std::string service; Place* at; } asked; // at: the server it is for
 static void renew_ticket(u32 net) { // the part of the game that connects has a copy, {size, address, room} at +72
-    std::lock_guard g(np_lock); const u32 state = net ? ld32(P(net + 8)) : 0, maker = state ? ld32(P(state + 8)) : 0, n = (u32)ticket.size(); if (!maker || !n || !cfg.rpcn.host.empty()) return;
+    std::lock_guard g(np_lock); const u32 state = net ? ld32(P(net + 8)) : 0, maker = state ? ld32(P(state + 8)) : 0, n = (u32)ticket.size(); if (!maker || !n || !mine().rpcn.host.empty()) return;
     const u32 at = ld32(P(maker + 76)); if (ld32(P(maker + 72)) != n || !at || memcmp(P(at), ticket.data(), n)) { kz_log("net: the ticket is not where it was expected: this server may refuse it"); return; }
     std::vector<u8> t = own_ticket((u16)asked.major, (u16)asked.minor, asked.service); if (t.size() != n) return;
     // The menus have a copy of their own, which signs in at the pages (SVO): every copy in the game's heap is replaced
-    const std::vector<u8> old = ticket; ticket = t; memcpy(P(at), t.data(), n); u32 more = 0; MEMORY_BASIC_INFORMATION m{};
+    asked.at = here; const std::vector<u8> old = ticket; ticket = t; memcpy(P(at), t.data(), n); u32 more = 0; MEMORY_BASIC_INFORMATION m{};
     const u8* const end = P(0x30000000); for (u8* a = P(0x20000000); a < end && VirtualQuery(a, &m, sizeof m); a = (u8*)m.BaseAddress + m.RegionSize) {
         if (m.State != MEM_COMMIT || (m.Protect & (PAGE_NOACCESS | PAGE_GUARD))) continue; u8* const stop = std::min((u8*)m.BaseAddress + m.RegionSize, P(0x30000000));
         for (u8* q = a; stop - q >= (ptrdiff_t)n && (q = (u8*)memchr(q, old[0], stop - q - n + 1)); q += 4 - ((q - P(0)) & 3)) if (!((q - P(0)) & 3) && !memcmp(q, old.data(), n)) { memcpy(q, t.data(), n); more++; } }
     kz_log("net: another ticket, for this server; %u more copies", more); }
 NET(sceNpManagerRequestTicket2) { // (NP ID*, {u16 major, minor}*, service ID, cookie*, cookie size, entitlement, count)
     const std::string service((const char*)P(A(2)), strnlen((const char*)P(A(2)), 24)); const u32 v = A32(1); std::lock_guard g(np_lock);
-    if (!cfg.rpcn.host.empty()) { // the sign-in server is asked meanwhile; the callback tells when it has answered
+    if (!mine().rpcn.host.empty()) { // the sign-in server is asked meanwhile; the callback tells when it has answered
         if (ticket_busy) RET(OK); ticket_busy = true; ticket.clear(); const std::string cookie = A32(3) && A32(4) <= 1024 ? std::string((const char*)P(A(3)), A32(4)) : "";
         std::thread([service, cookie] {
-            std::string t; RpcnAccount a = cfg.rpcn; const std::string wrong = rpcn_ticket(a, service, cookie, t);
+            std::string t; RpcnAccount a = mine().rpcn; const std::string wrong = rpcn_ticket(a, service, cookie, t);
             if (wrong.empty()) kz_log("net: signed in at %s, ticket for %s, %u bytes", a.host.c_str(), service.c_str(), (u32)t.size()); else kz_log("net: no sign-in: %s", wrong.c_str());
             std::lock_guard g(np_lock); ticket.assign(t.begin(), t.end()); ticket_new = true; ticket_busy = false; }).detach();
         RET(OK); }
-    asked = { v ? ld16(P(v)) : 2u, v ? ld16(P(v + 2)) : 1u, service }; ticket = own_ticket((u16)asked.major, (u16)asked.minor, service);
+    asked = { v ? ld16(P(v)) : 2u, v ? ld16(P(v + 2)) : 1u, service, here }; ticket = own_ticket((u16)asked.major, (u16)asked.minor, service);
     ticket_new = true;
-    kz_log("net: ticket for %s, %u bytes, %s", service.c_str(), (u32)ticket.size(), !cfg.player_key.empty() ? "signed with the key of the invitation" : cfg.key.empty() ? "not signed" : "signed with the key of the settings"); RET(OK);
+    kz_log("net: ticket for %s, %u bytes, %s", service.c_str(), (u32)ticket.size(), !mine().player_key.empty() ? "signed with the key of the invitation" : mine().key.empty() ? "not signed" : "signed with the key of the settings"); RET(OK);
 }
 NET(sceNpManagerGetTicket) { // (buffer or 0, size*)
     std::lock_guard g(np_lock); if (ticket.empty()) RET(0x8002AA0A);
@@ -460,7 +466,7 @@ NET(sceNpBasicGetEvent) { // (event*, from*, data*, size*)
     std::lock_guard g(pals.lock); if (pals.events.empty()) RET(NP_NO_EVENT); st32(P(A(0)), pals.events.front()); pals.events.erase(pals.events.begin()); if (A32(1)) memset(P(A(1)), 0, 216); if (A32(3)) st32(P(A(3)), 0); RET(OK); }
 NET(sceNpBasicAddFriend) { const std::string name = npid_name(A32(0)); changed(ctx, "the game adds a friend", name, friends_add(fs_user_root(), name)); } // (NP ID*, text*, container)
 NET(sceNpBasicAddBlockListEntry) { const std::string name = npid_name(A32(0)); changed(ctx, "the game blocks", name, friends_block(fs_user_root(), name)); }
-static void met(u32 a, u32 count) { for (u32 i = 0; i < std::min(count, 64u); i++) { const std::string name = npid_name(a + i * 36); if (name.empty() || name == cfg.name) continue; const std::string wrong = friends_met(fs_user_root(), name); SAY("met %s %s", name.c_str(), wrong.c_str()); } }
+static void met(u32 a, u32 count) { for (u32 i = 0; i < std::min(count, 64u); i++) { const std::string name = npid_name(a + i * 36); if (name.empty() || name == mine().name) continue; const std::string wrong = friends_met(fs_user_root(), name); SAY("met %s %s", name.c_str(), wrong.c_str()); } }
 NET(sceNpBasicAddPlayersHistory) { met(A32(0), 1); RET(OK); }
 NET(sceNpBasicAddPlayersHistoryAsync) { met(A32(0), A32(1)); if (A32(3)) st32(P(A(3)), 0); RET(OK); } // request number: 0, nothing pending. The game (0x4D0550) stays online until an event ends any other
 // The game sends a list only when it differs from the one sent before (0x4D2E68). One that is empty at the sign-in is not sent, its sender stays at "not sent yet" (0 at +4),
@@ -539,24 +545,30 @@ PPU_FUNC(sub_004B0378); PPU_FUNC(sub_00060D78); PPU_FUNC(sub_004A6138); PPU_FUNC
 PPU_FUNC(sub_00025FE0); PPU_FUNC(sub_000274F0); PPU_FUNC(sub_00024E88); PPU_FUNC(sub_00011A88); PPU_FUNC(sub_0001CA50); PPU_FUNC(sub_00010BC8); // two kinds of text: made, set, let go
 template <class... T> static u32 game(void (*f)(PPUContext&, u8*), PPUContext& ctx, u8* base, T... a) { int i = 3; ((ctx.r[i++] = (u64)a), ...); f(ctx, base); return (u32)ctx.r[3]; }
 static const char kPlaceName[] = ".k2xpc.scee.com";
+struct Shown { std::string id, name; };
 PPU_FUNC(sub_004B1EC8) { // (network*, which kind of server)
-    const u32 net = (u32)ctx.r[3]; if (!on || cfg.servers.servers.empty() || !net || !ld32(P(net + 8))) { orig_004B1EC8(ctx, base); return; }
+    std::vector<Shown> list; if (warzone_on()) for (auto& [id, name] : warzone_list()) list.push_back({ id, name }); else if (!cfg.servers.servers.empty()) for (auto& p : places) list.push_back({ p->id, p->s.server_name });
+    const u32 net = (u32)ctx.r[3]; if (!on || list.empty() || !net || !ld32(P(net + 8))) { orig_004B1EC8(ctx, base); return; }
     const u32 state = ld32(P(net + 8)), maker = ld32(P(state + 8)); if (const u32 old = ld32(P(state + 12))) { guest_fn(ctx, ld32(P(ld32(P(maker)) + 40)), maker, old); st32(P(state + 12), 0); }
     game(sub_004B0378, ctx, base, net); const u32 l = game(sub_00060D78, ctx, base, 28u); if (!l) return; game(sub_004A6138, ctx, base, l, 0u);
     auto item = [&](u32 i) { return ld32(P(l + 12)) + i * 28; }; for (u32 i = 0, n = ld32(P(l + 8)); i < n; i++) { game(sub_00024E88, ctx, base, item(i)); for (u32 k = 4; k <= 16; k += 4) game(sub_00010BC8, ctx, base, item(i) + k); }
     if (ld32(P(l + 12))) game(sub_00010AC0, ctx, base, ld32(P(l + 12)), (s64)(s32)(ld32(P(l + 16)) * 28));
-    const u32 n = (u32)places.size(), all = game(sub_000112B0, ctx, base, 0u, 0u, std::max(n, 1u) * 28); static const u32 text = svc_alloc(256, 16); st32(P(l + 8), 0); st32(P(l + 12), all); st32(P(l + 16), all ? std::max(n, 1u) : 0);
+    const u32 n = (u32)list.size(), all = game(sub_000112B0, ctx, base, 0u, 0u, std::max(n, 1u) * 28); static const u32 text = svc_alloc(256, 16); st32(P(l + 8), 0); st32(P(l + 12), all); st32(P(l + 16), all ? std::max(n, 1u) : 0);
     auto put = [&](void (*set)(PPUContext&, u8*), u32 to, const std::string& s) { memcpy(P(text), s.c_str(), std::min<size_t>(s.size() + 1, 255)); game(set, ctx, base, to, text); };
     for (u32 i = 0; all && i < n; i++) {
         const u32 e = item(i); memset(P(e), 0, 28); game(sub_00025FE0, ctx, base, e); for (u32 k = 4; k <= 16; k += 4) game(sub_00011A88, ctx, base, e + k);
-        std::string name = places[i]->s.server_name; for (char& c : name) if (c == '<' || c == '>') c = ' '; // the page would read them as its own signs
-        const std::string host = "s" + places[i]->id + kPlaceName; put(sub_000274F0, e, name); put(sub_0001CA50, e + 4, host + ":10075"); put(sub_0001CA50, e + 8, "http://" + host + ":10060/KILLZONEPS3_SVML/start.jsp"); st32(P(e + 24), i); st32(P(l + 8), i + 1); }
+        std::string name = list[i].name; for (char& c : name) if (c == '<' || c == '>') c = ' '; // the page would read them as its own signs
+        const std::string host = "s" + list[i].id + kPlaceName; put(sub_000274F0, e, name); put(sub_0001CA50, e + 4, host + ":10075"); put(sub_0001CA50, e + 8, "http://" + host + ":10060/KILLZONEPS3_SVML/start.jsp"); st32(P(e + 24), i); st32(P(l + 8), i + 1); }
     st32(P(l + 4), 1); st32(P(state + 12), l); st32(P(maker + 24), l); kz_log("net: the list of servers has %u", n); // the maker keeps it at +24, and frees that one
     ctx.r[3] = l;
 }
+static void arrive(Place* p) { here = p; { std::lock_guard g(who_lock); led.clear(); spoken.clear(); } kz_log("net: the player goes to %s (%s)", p->s.server_name.c_str(), net_server_text(p->s).c_str()); }
+void net_go(const NetSettings& s, const std::string& id) {
+    for (auto& p : places) if (p->id == id && p->s.name == s.name && p->s.tunnel == s.tunnel && net_server_text(p->s) == net_server_text(s)) { arrive(p.get()); return; }
+    if (Place* p = add(s, id)) arrive(p); else kz_log("net: too many servers in one evening"); }
+std::string net_at() { Place* p = here; return p ? p->id : ""; }
 PPU_FUNC(sub_004B1FA0) { // (network*, address, name, password)
     const char* to = (const char*)P(A(1)); if (on) { const std::string url(to, strnlen(to, 255)); SAY("goes to %s", url.c_str());
-        for (auto& p : places) if (!p->id.empty() && url.starts_with("s" + p->id + kPlaceName) && here != p.get()) {
-            here = p.get(); renew_ticket(A(0)); { std::lock_guard g(who_lock); led.clear(); spoken.clear(); } kz_log("net: the player goes to %s (%s)", p->s.server_name.c_str(), net_server_text(p->s).c_str()); } }
+        if (!warzone_on()) for (auto& p : places) if (!p->id.empty() && url.starts_with("s" + p->id + kPlaceName) && here != p.get()) arrive(p.get()); if (here && !asked.service.empty() && asked.at != here) renew_ticket(A(0)); }
     orig_004B1FA0(ctx, base);
 }

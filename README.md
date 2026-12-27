@@ -32,6 +32,8 @@ Something does not work? See [the list of messages](docs/ONLINE-SETUP.md#if-it-d
 
 There is no public server yet. When there is one, K2XPC-MP finds it in [this file](online/server.txt) and shows it to you.
 
+You never have to pick one to play: in the game, JOIN GAME shows the matches of all servers, yours and the public ones, and takes you to the one you choose.
+
 Until then somebody in your group [hosts](#hosting) and sends a link. Copy it before you open K2XPC-MP, or press Ctrl+V in its window. Once is enough: K2XPC-MP keeps the server.
 
 ### Game files

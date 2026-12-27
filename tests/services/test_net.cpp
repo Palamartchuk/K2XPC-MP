@@ -299,6 +299,7 @@ void test_invite(std::atomic<int>&, std::atomic<int>&, const fs::path&);
 void test_strangers(std::atomic<int>&, std::atomic<int>&, const fs::path&);
 void test_servers(std::atomic<int>&, std::atomic<int>&, const fs::path&, const std::string&);
 std::string test_root();
+void test_browse(std::atomic<int>&, std::atomic<int>&, const fs::path&);
 void test_tunnel(std::atomic<int>&, std::atomic<int>&);
 void test_entry(std::atomic<int>&, std::atomic<int>&);
 void test_join(std::atomic<int>&, std::atomic<int>&, const fs::path&);
@@ -308,6 +309,7 @@ void test_join(std::atomic<int>&, std::atomic<int>&, const fs::path&);
     { "local_server", test_local_server }, \
     { "invite", [] { test_invite(checks, failures, fs_user_root()); } }, \
     { "servers", [] { test_servers(checks, failures, fs_user_root(), test_root()); } }, \
+    { "browse", [] { test_browse(checks, failures, fs_user_root()); } }, \
     { "tunnel", [] { test_tunnel(checks, failures); } }, \
     { "entry", [] { test_entry(checks, failures); } }, \
     { "join", [] { test_join(checks, failures, fs_user_root()); } }, \
