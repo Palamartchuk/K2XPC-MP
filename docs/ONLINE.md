@@ -94,6 +94,10 @@ for that time; points, matches and clan go along. If one server says no, the nam
 The certificate must be signed by the root the player has from the invitation, before anything is sent. The request has the name, the public key and the
 invitation's code, and is signed with the key over the server's id and the time, so it is of no use at another server. `POST /k2mp/account` is signed in the same way: `what` is `rename` or `delete`. Asked with an address only
 (`server_look`), the root comes from the server itself: whoever is in between then could give their own.
+Certificate and tunnel key of an entry have to belong together. Whoever makes a file with the certificate of one server and a tunnel of their own would stand
+between the two, read along and could sign in there as the player. So `server_join` first asks what the server's tunnel key is, with TLS that only that
+server can answer, and tells nothing when it is another one (`Join::astray`). The game does the same each time WARZONE goes to a server. One that is
+too old to say its key, or has no tunnel, is entered as before.
 
 The ticket the game signs in with names its server too: its serial begins with the server's id (the first 8 bytes of the SHA-256 of its root), and a server takes
 no others. Client and server have to be new enough together: the server refuses an older client.

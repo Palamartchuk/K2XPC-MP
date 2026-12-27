@@ -283,6 +283,7 @@ static const struct { const char* en, * pt; } table[] = {
     { "The server {1} gave an answer that cannot be read.", "O servidor {1} deu uma resposta que não dá para ler." },
     { "The server {1} is not the one this entry is for: its certificate is another one. Ask the host for a new invitation.", "O servidor {1} não é o que está na sua lista: o certificado é outro. Peça um convite novo a quem hospeda." },
     { "The server {1} is not the one this invitation is for: its certificate is another one. Ask the host for a new invitation.", "O servidor {1} não é o deste convite: o certificado é outro. Peça um convite novo a quem hospeda." },
+    { "The server {1} is not where this invitation leads. Nothing was told to anybody. Ask the host for a new invitation.", "Este convite não leva ao servidor {1}. Nada foi enviado a ninguém. Peça um convite novo a quem hospeda." },
     { "The server {1} is newer than this K2XPC-MP. Get the new version of K2XPC-MP.", "O servidor {1} é mais novo que este K2XPC-MP. Pegue a versão nova do K2XPC-MP." },
     { "The server {1} is older than this K2XPC-MP. Its host has to get the new version.", "O servidor {1} é mais antigo que este K2XPC-MP. Quem hospeda precisa pegar a versão nova." },
     { "The server {1} did not let you in.", "O servidor {1} não deixou você entrar." },
