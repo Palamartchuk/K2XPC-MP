@@ -22,7 +22,7 @@
 
 Next time it is only PLAY, then WARZONE.
 
-**Nobody there?** The public server is new and often empty. CREATE GAME, OPTIONS, ADD AI BOTS starts a match with bots; others see it in their list and can join.
+**Nobody there?** The public server is new and often empty. JOIN GAME then offers START WITH BOTS: you play at once, and others see your match in their list and can join. Or press WAIT FOR PLAYERS in the launcher: it calls you with a sound when somebody comes. It also says when the last player was there.
 
 **With a friend:** both choose WARZONE. One takes CREATE GAME, the other picks that match under JOIN GAME. Nobody needs an invitation for this. INVITE A FRIEND in the launcher copies a message that says it all.
 
@@ -52,7 +52,7 @@ If your updates are .pkg files, [RPCS3](https://rpcs3.net) can do both steps:
 
 It is in Miami, USA, and open to everybody. K2XPC-MP finds it in [this file](online/server.txt), which it reads from GitHub at every start. It is a test: it can be down, and points can be reset. JOIN GAME shows its matches together with those of your own servers, so there is nothing to choose.
 
-**What it keeps:** your player name, a key made by K2XPC-MP (no e-mail, no real name), your points, clan and matches with their times. Other players see your name, points and clan. Its log has your internet address, to find faults and stop abuse, and goes after 14 days. Whoever runs the server can see all of this, and match passwords: use none that you have elsewhere. To have your data deleted: ONLINE, MORE, MY ACCOUNT, DELETE MY ACCOUNT in the launcher.
+**What it keeps:** your player name, a key made by K2XPC-MP (no e-mail, no real name), your points, clan and matches with their times, and at which hours of the week somebody was online (no names). Other players see your name, points and clan. Its log has your internet address, to find faults and stop abuse, and goes after 14 days. Whoever runs the server can see all of this, and match passwords: use none that you have elsewhere. To have your data deleted: ONLINE, MORE, MY ACCOUNT, DELETE MY ACCOUNT in the launcher.
 
 **Your account has no password.** It is a key on your PC, and gone with it. Save it once: ONLINE, MORE, MY ACCOUNT, SAVE MY ACCOUNT. On a new PC choose I HAVE AN ACCOUNT when K2XPC-MP asks for your name. Whoever has that file (`.k2account`) plays as you, so send it to nobody.
 

@@ -19,6 +19,10 @@ void browse_ask(unsigned older = 2000);                // asks all of them again
 std::vector<ServerSeen> browse_seen();                 // this PC's, the player's own, the public ones as their list has them. A public server that has never answered is not in it
 bool browse_waits(bool any = false);                   // an answer is on its way that can come soon: not that of a server which did not answer the last time, unless any is wanted
 int browse_news();                                     // another number whenever something changed
+void browse_wait(bool on);                             // from now on each question also says that a player waits here for others (server_wait)
+// Who is there, on all of these servers together. waiting: launchers that wait, this one too if it does; from: the hour, UTC, at which the three hours begin that have most of the visits of the last week, -1: too few to say
+struct Company { int up = 0, people = 0, matches = 0, waiting = 0, from = -1; int64_t last = 0; };
+Company company(const std::vector<ServerSeen>& all);
 
 // The public servers: links in one file, the most important first, one in each line (online/server.txt). K2XPC-MP before 0.1.2 takes the first and passes over the rest
 constexpr size_t kPublicMax = 16;

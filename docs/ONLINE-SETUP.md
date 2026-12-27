@@ -13,7 +13,10 @@ Online play was tried with up to six copies of the game on one PC, with the serv
 On the public server nobody needs an invitation. INVITE A FRIEND on the launcher's first page copies a message for your friend: where to get K2XPC-MP, and what to choose. If you play on another server that is open to everybody, its link is in the message too; if only invited players get in there, its host has to make a link.
 
 ## When nobody is there
-CREATE GAME starts a match for you alone. OPTIONS, ADD AI BOTS gives it bots, and it stays in everybody's list while you play, so others can join at any time. The launcher's first page says how many players are online.
+
+- JOIN GAME offers START WITH BOTS. You play at once, and others can come in.
+- WAIT FOR PLAYERS on the launcher's first page calls you with a sound when somebody comes. Leave the window open and do something else.
+- The same page says when the last player was there and, once enough have come, at which hours most of them do.
 
 ## Joining a server
 K2XPC-MP asks GitHub at the start which public servers there are ([online/server.txt](../online/server.txt)). Without a server on your list it shows you one that answers.

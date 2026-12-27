@@ -161,6 +161,15 @@ std::function<void()> when_made; bool made_on = false; // something waits for th
 bool runs_elsewhere = false, reach_late = false; // the server on this PC, for another K2XPC; WHO CAN JOIN was changed, but another K2XPC keeps the server running as it was
 ULONGLONG second_at = 0; // when SECOND PLAYER was pressed: the page says for a while that it is coming
 void tell(const std::string& t, bool good = false) { message = wide(t); message_good = good; }
+// WAIT FOR PLAYERS: a player who comes and finds nobody leaves after a minute, and the next one does the same. The launcher stays open instead, says so to the servers, and calls when somebody is there
+bool waits = false, called = false; int rings = 0; ULONGLONG ring_at = 0;
+int others(const Company& c) { return c.people + std::max(c.waiting - (int)waits, 0); }
+void ring() { if (!rings || GetTickCount64() < ring_at) return; rings--; ring_at = GetTickCount64() + 8000; HWND w = (HWND)host.window; if (getenv("KZ_LAUNCHER_SHOTS") || (rings < 2 && GetForegroundWindow() == w)) return; FLASHWINFO f{ sizeof f, w, FLASHW_ALL | FLASHW_TIMERNOFG, 0, 0 }; FlashWindowEx(&f); MessageBeep(MB_ICONEXCLAMATION); }
+void wait_for_players() {
+    waits = !waits; called = false; rings = 0; message.clear(); browse_wait(waits); host.refresh(waits ? L"STOP WAITING" : L"WAIT FOR PLAYERS"); }
+void look_who_came() { if (!waits) return; if (!others(company(seen))) { called = false; return; } if (std::exchange(called, true)) return; rings = 3; ring_at = 0; kz_log("launcher: somebody is there"); tell("Somebody is there. Press PLAY, then choose WARZONE and JOIN GAME.", true); }
+std::wstring ago(int64_t t) { const int64_t m = std::max<int64_t>((int64_t)time(nullptr) - t, 0) / 60; return m < 2 ? L"last player a moment ago" : m < 120 ? L"last player " + std::to_wstring(m) + L" minutes ago" : m < 2880 ? L"last player " + std::to_wstring(m / 60) + L" hours ago" : L"last player " + std::to_wstring(m / 1440) + L" days ago"; }
+std::wstring clock_of(int64_t t) { const time_t v = (time_t)t; tm x{}; localtime_s(&x, &v); wchar_t s[8]; swprintf(s, 8, L"%02d:%02d", x.tm_hour, x.tm_min); return s; } // in this PC's own time
 bool told(const std::string& w) { if (!w.empty()) tell(w); return !w.empty(); }
 const Line* line() { return line_at < lines.size() ? &lines[line_at] : nullptr; }
 
@@ -391,7 +400,7 @@ void play() {
     server_wrong.clear(); if (online_on && where == Where::here) { local_server_start(root); starting = true; host.refresh(L""); } else start_game(online_on);
 }
 void main_buttons(const Add& add) { if (!server_wrong.empty()) add(L"PLAY OFFLINE", [] { start_game(false); }); if (launcher_player == 1) add(L"ONLINE", [] { message.clear(); go(Page::home); });
-    if (launcher_player == 1 && online_on && problem().empty() && !me.name.empty() && where != Where::address) add(L"INVITE A FRIEND", [] { invite_friend(); });
+    if (launcher_player == 1 && online_on && problem().empty() && !me.name.empty() && where != Where::address) { add(L"INVITE A FRIEND", [] { invite_friend(); }); add(waits ? L"STOP WAITING" : L"WAIT FOR PLAYERS", [] { wait_for_players(); }); }
     if (newer_out()) add(L"GET THE NEW VERSION", [] { if (!getenv("KZ_LAUNCHER_SHOTS")) ShellExecuteW(nullptr, L"open", L"https://github.com/Palamartchuk/K2XPC-MP/releases", nullptr, nullptr, SW_SHOWNORMAL); }); }
 int buttons(const Add& add, const std::wstring& keep) {
     if (page == Page::none && !starting && !entry::on()) return -1; int n = 0, focus = -1; static int pressed = 0; static Page of = Page::none; if (page != of) pressed = 0; of = page; // a button that changed its label keeps the focus by its place
@@ -474,7 +483,7 @@ void follow() {
         const bool ok = st == ServerState::on && server_made(); auto f = std::move(when_made); when_made = nullptr; if (!made_on || !ok) local_server_stop();
         if (ok) f(); else tell(why.empty() ? "The server did not make its certificate." : why); if (!entry::on()) go(page); }
     if (work && work->over) { const auto w = std::exchange(work, nullptr); w->then(); if (!entry::on()) host.refresh(L""); }
-    if (static ULONGLONG next = 0; page == Page::home && GetTickCount64() >= next) { next = GetTickCount64() + 15000; browse_ask(); } if (see() && page == Page::home) fill_lines();
+    if (static ULONGLONG at = 0; launcher_player == 1 && online_on && (page == Page::home || waits || (page == Page::none && host.ready())) && GetTickCount64() - at >= (page == Page::home ? 15000 : waits ? 20000 : 60000)) { at = GetTickCount64(); browse_ask(); } if (see()) { if (page == Page::home) fill_lines(); look_who_came(); } ring();
     if (static ULONGLONG next = 0; GetTickCount64() >= next) { next = GetTickCount64() + 500;
         const bool here = can_host && (where == Where::here || page == Page::here || page == Page::home), other = here && local_server_elsewhere(root); reach_late = here && st != ServerState::starting && local_server_older(root, reach_file());
         if (other != runs_elsewhere) { runs_elsewhere = other; if (open() && !entry::on()) { fill_lines(); host.refresh(L""); } } }
@@ -528,12 +537,15 @@ void main_texts(const Row& row, int stage) {
     const ServerEntry* e = chosen(); const std::wstring as = wide(launcher_player == 2 ? second_name() : where == Where::list && e ? name_at(e->id) : where == Where::address ? by_hand.name : me.name);
     if (launcher_player == 2) row(L"ONLINE", L"on: WARZONE leads to " + (where == Where::here ? L"this PC's server" : where == Where::list && e ? wide(e->name) : wide(net_server_text(by_hand))) + L", as " + as, WHITE);
     else row(L"ONLINE", where == Where::here ? L"You play as " + as + L". WARZONE begins at this PC's server and shows the matches of all servers." : L"You play as " + as + L". WARZONE shows the matches of all servers.", WHITE);
-    if (launcher_player == 1 && !seen.empty()) { int up = 0, people = 0, matches = 0; for (auto& s : seen) if (s.up()) { up++; people += std::max<int>(s.info.players, 0); matches += std::max<int>(s.info.matches, 0); }
-        if (people) row(L"NOW", std::to_wstring(people) + (people == 1 ? L" player online, " : L" players online, ") + std::to_wstring(matches) + (matches == 1 ? L" match open" : L" matches open"), GOOD);
-        else if (up) row(L"NOW", stage == 2 ? L"Nobody is online yet. In WARZONE, CREATE GAME starts a match and OPTIONS there adds bots. Others can join you at any time." : L"Nobody is online yet.", WHITE);
-        else if (!browse_waits()) row(L"NOW", L"No server answers. The campaign and Skirmish work without one.", WARN); }
-    if (const int64_t t = next_meeting(news(), time(nullptr))) { if (t <= time(nullptr)) row(L"MEETING", L"Everybody meets in WARZONE now.", GOOD); else { const time_t v = (time_t)t; tm x{}; localtime_s(&x, &v); static const wchar_t* const days[] = { L"Sunday", L"Monday", L"Tuesday", L"Wednesday", L"Thursday", L"Friday", L"Saturday" }; wchar_t at[8]; swprintf(at, 8, L"%02d:%02d", x.tm_hour, x.tm_min); // in this PC's own time
-        row(L"MEETING", L"Everybody meets in WARZONE on " + std::wstring(days[x.tm_wday]) + L" at " + at + L", your time.", WHITE); } }
+    if (launcher_player == 1 && !seen.empty()) { const Company c = company(seen); const int wait = std::max(c.waiting - (int)waits, 0); const std::wstring dot = L"   \x00B7   "; const auto n = [](int k) { return std::to_wstring(k); };
+        const std::wstring called_too = wait ? n(wait) + (wait == 1 ? L" player waits for others and is called when you play" : L" players wait for others and are called when you play") : L"";
+        if (c.people) row(L"NOW", n(c.people) + (c.people == 1 ? L" player online, " : L" players online, ") + n(c.matches) + (c.matches == 1 ? L" match open" : L" matches open") + (wait ? dot + called_too : L""), GOOD);
+        else if (wait) row(L"NOW", called_too, GOOD);
+        else if (c.up) { const int64_t day = (int64_t)time(nullptr) / 86400 * 86400 + c.from * 3600ll; row(L"NOW", L"Nobody is online now" + (c.last ? dot + ago(c.last) : L"") + (c.from >= 0 ? dot + L"most come from " + clock_of(day) + L" to " + clock_of(day + 3 * 3600) : L""), WHITE); }
+        else if (!browse_waits()) row(L"NOW", L"No server answers. The campaign and Skirmish work without one.", WARN);
+        if (c.up && !c.people && stage == 2) { if (waits && !wait) row(L"WAITING", L"This window calls you with a sound when somebody comes. Leave it open and do something else.", GOOD); else if (!wait) row(L"TIP", L"WARZONE, JOIN GAME, START WITH BOTS gives you a match at once, and others can join it. Or press WAIT FOR PLAYERS.", WHITE); } }
+    if (const int64_t t = next_meeting(news(), time(nullptr))) { if (t <= time(nullptr)) row(L"MEETING", L"Everybody meets in WARZONE now.", GOOD); else { const time_t v = (time_t)t; tm x{}; localtime_s(&x, &v); static const wchar_t* const days[] = { L"Sunday", L"Monday", L"Tuesday", L"Wednesday", L"Thursday", L"Friday", L"Saturday" }; 
+        row(L"MEETING", L"Everybody meets in WARZONE on " + std::wstring(days[x.tm_wday]) + L" at " + clock_of(t) + L", your time.", WHITE); } }
      if (where == Where::here || !server_wrong.empty()) { uint32_t c; const std::wstring w = server_words(c); row(L"SERVER", w, c); }
 }
 }

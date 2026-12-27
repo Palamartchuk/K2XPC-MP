@@ -9,7 +9,8 @@ COMEÇAR
 5. No jogo, escolha ZONA DE GUERRA e depois ACEITAR. JOIN GAME mostra quem está jogando, CREATE GAME cria uma partida.
 Da próxima vez é só JOGAR e ZONA DE GUERRA. A campanha e o Skirmish não precisam de servidor.
 
-Ninguém online? CREATE GAME, OPTIONS, ADD AI BOTS cria uma partida com bots. Os outros veem na lista e podem entrar.
+Ninguém online? JOIN GAME oferece INICIAR COM BOTS: você joga na hora, e os outros veem a partida na lista e podem entrar.
+Ou aperte ESPERAR JOGADORES no launcher: ele chama você com um som quando alguém chegar.
 Com um amigo: os dois escolhem ZONA DE GUERRA, um cria a partida em CREATE GAME e o outro escolhe ela em JOIN GAME.
 CONVIDAR AMIGO, na janela do K2XPC, copia uma mensagem que explica tudo.
 

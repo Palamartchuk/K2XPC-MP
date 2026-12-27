@@ -5,6 +5,8 @@
 #include "runtime.h"
 #include "tunnel.h"
 #include "updater.h"
+#include <windows.h>
+#include <bcrypt.h>
 #include <algorithm>
 #include <atomic>
 #include <fstream>
@@ -32,11 +34,11 @@ bool match_state_ok(const std::string& s) { const size_t n = std::min(s.find('='
 // ---- the servers. A public one is known by its link until it has said who it is
 namespace {
 struct Server { ServerSeen s; InviteLink link; bool busy = false, pub = false; ULONGLONG at = 0; };
-std::mutex lock; std::vector<std::shared_ptr<Server>> all; std::string own_key; fs::path keep; bool with_public = false, reading = false; ULONGLONG read_at = 0; std::atomic<int> news{ 0 };
+std::mutex lock; std::vector<std::shared_ptr<Server>> all; std::string own_key; fs::path keep; bool with_public = false, reading = false; ULONGLONG read_at = 0; std::atomic<int> news{ 0 }; std::string wait_id;
 }
 static bool same_way(const ServerEntry& a, const ServerEntry& b) { return a.address == b.address && a.tunnel == b.tunnel; }
 static void ask(std::shared_ptr<Server> v) { // on a thread of its own
-    ServerSeen s; InviteLink link; std::string key; { std::lock_guard g(lock); s = v->s; link = v->link; key = own_key; }
+    ServerSeen s; InviteLink link; std::string key, wait; { std::lock_guard g(lock); s = v->s; link = v->link; key = own_key; wait = wait_id; }
     s.wrong.clear(); s.matches.clear(); s.listed = false; const bool first = s.e.id.empty();
     if (first) { // which server is it? Only the one with the link's key gets an answer through
         ServerInfo i; s.wrong = server_look(link.address, s.e, i, tunnel_route(link.address, link.tunnel)); if (s.wrong.empty() && (s.e.tunnel != link.tunnel || !s.e.open)) { s.wrong = "This is not a public server."; s.e = {}; }
@@ -44,7 +46,8 @@ static void ask(std::shared_ptr<Server> v) { // on a thread of its own
     if (s.wrong.empty()) { // where only invited players see the matches, this player's key is the way to them; everywhere else a server is asked without saying who asks
         const bool sealed = !s.e.tunnel.empty(), invited = s.own && !s.e.open && sealed && !key.empty(); s.wrong = server_matches(s.e, s.info, s.matches, s.listed, !sealed ? ServerRoute() : invited ? tunnel_player_route(s.e.address, s.e.tunnel, key, s.e.id) : tunnel_route(s.e.address, s.e.tunnel));
         if (!s.wrong.empty() && invited) s.wrong = server_matches(s.e, s.info, s.matches, s.listed, tunnel_route(s.e.address, s.e.tunnel)); // no longer on its list: it is still there
-        if (!s.wrong.empty()) s.info = {}; else { if (!s.info.name.empty() && files_json::shown_name(s.info.name)) s.e.name = s.info.name; s.e.open = s.info.open; }
+        if (!s.wrong.empty()) s.info = {}; else { if (!s.info.name.empty() && files_json::shown_name(s.info.name)) s.e.name = s.info.name; s.e.open = s.info.open;
+            if (ServerInfo w; !wait.empty() && !s.here && server_wait(s.e, wait, w, sealed ? tunnel_route(s.e.address, s.e.tunnel) : ServerRoute()).empty()) s.info.waiting = w.waiting; }
     }
     std::lock_guard g(lock); v->busy = false; v->at = GetTickCount64(); s.asked = true; const bool changed = !same_way(v->s.e, s.e) && !first; if (changed) return; // it was given another address meanwhile
     if (s.wrong != v->s.wrong || !v->s.asked) kz_log("servers: %s: %s", s.e.name.empty() ? "a public one" : s.e.name.c_str(), s.wrong.empty() ? (std::to_string(s.info.players) + " online, " + std::to_string(s.info.matches) + " matches").c_str() : s.wrong.c_str()); s.own = v->s.own; s.here = v->s.here; v->s = s;
@@ -67,3 +70,7 @@ void browse_ask(unsigned older) { std::lock_guard g(lock); read_public(); for (a
 std::vector<ServerSeen> browse_seen() { std::lock_guard g(lock); std::vector<ServerSeen> r; for (auto& v : all) if (!v->s.e.id.empty()) r.push_back(v->s); return r; }
 bool browse_waits(bool any) { std::lock_guard g(lock); if (reading && !read_at && all.empty()) return true; for (auto& v : all) if (v->busy && (any || !v->s.asked || v->s.wrong.empty())) return true; return false; }
 int browse_news() { return news; }
+void browse_wait(bool on) { std::lock_guard g(lock); if (!on) { wait_id.clear(); return; } if (!wait_id.empty()) return; uint8_t r[16]; if (BCryptGenRandom(nullptr, r, sizeof r, BCRYPT_USE_SYSTEM_PREFERRED_RNG)) return; for (uint8_t b : r) { char h[3]; snprintf(h, 3, "%02x", b); wait_id += h; } for (auto& v : all) if (!v->at || v->s.wrong.empty()) ask_now(v); }
+Company company(const std::vector<ServerSeen>& all) { // a player is on one server, but waits at all of them
+    Company c; int hours[24] = {}, sum = 0, best = 0; for (auto& s : all) if (s.up()) { c.up++; c.people += std::max(s.info.players, 0); c.matches += std::max(s.info.matches, 0); c.waiting = std::max(c.waiting, s.info.waiting); c.last = std::max(c.last, s.info.last); for (int h = 0; h < 24; h++) hours[h] = std::max(hours[h], s.info.hours[h]); }
+    for (int h : hours) sum += h; for (int h = 0; h < 24; h++) if (const int n = hours[h] + hours[(h + 1) % 24] + hours[(h + 2) % 24]; n > best) { best = n; if (n >= 4 && n * 2 > sum) c.from = h; } return c; }

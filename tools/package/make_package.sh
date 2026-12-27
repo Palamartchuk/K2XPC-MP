@@ -150,7 +150,8 @@ START
 5. In the game choose WARZONE, then ACCEPT. JOIN GAME shows who is playing, CREATE GAME starts a match.
 Next time it is only PLAY, then WARZONE. The campaign and Skirmish need no server.
 
-Nobody there? CREATE GAME, OPTIONS, ADD AI BOTS starts a match with bots. Others see it in their list and can join.
+Nobody there? JOIN GAME then offers START WITH BOTS: you play at once, and others see your match in their list and can join.
+Or press WAIT FOR PLAYERS in the launcher: it calls you with a sound when somebody comes.
 With a friend: both choose WARZONE, one takes CREATE GAME, the other picks that match under JOIN GAME.
 INVITE A FRIEND in the launcher copies a message that says so.
 
