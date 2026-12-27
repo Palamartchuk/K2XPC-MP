@@ -409,52 +409,200 @@ static bool edit_region(std::string& s) {
 // RANKED MATCH now has ALL as well, in the words of the row above it, and begins with it; YES and NO stay what they were, for as long as the game runs (the profile only has room for those two). With ALL the
 // request goes out without that question: ceTrace("PORTj"), search_filters. QUICK JOIN looks for a ranked match first, as before, and when there is none, or none lets the player in, for an unranked one.
 // Where nothing is found the page says what to do. Update 1.28 brought a new page for its 13 languages (added_data_ps3.psarc); the others have the disc's, without the row and with a call the update's engine no longer has.
-// The matches of the other servers stand below those of the server the game is at, with the name of theirs; a press on one goes there (warzone.cpp). Their numbers are below -1. The page of 13 languages has 50 rows and
-// more pages, the disc's as many as its list holds
+// The matches of all servers stand in one list: where more people are first, then the shorter delay, full ones last (warzone.cpp, rank_of). A press on one of another server goes there. Their numbers are below -1,
+// those of the rows that are no match below -1000. The page of 13 languages has 50 rows and more pages, the disc's as many as its list holds. While the player looks at the list it is asked for again every 15 seconds,
+// without the box that says so, and the row chosen stays the one chosen.
+// With no match anywhere the list was empty, with nothing to press. Now it has rows that start one, on the game's own page for it (edit_create), and one that takes the player's choices back when only those hide what is there.
+static std::string lua(std::string s) { std::erase(s, '\r'); for (size_t i = 0; (i = s.find('\n', i)) != s.npos; i += nl.size()) s.replace(i, 1, nl); return s; }
+static std::string filled(std::string s, const std::string& what, const std::string& with) { for (size_t i = 0; (i = s.find(what, i)) != s.npos; i += with.size()) s.replace(i, what.size(), with); return s; }
 static bool edit_others(std::string& s, bool wide) {
-    const std::string show = wide ? "gGameList:Refresh()" + nl + "end" + nl + "function RenderGameItem(" : "UpdateLegend()" + nl + "gGameList:Refresh()" + nl + "UpdateGameInfo()" + nl, room = wide ? "gGameList:MaxItems()" : "gClientPageSize", render = "function RenderResults(filteredgamelist)" + nl, id = "local game_id = gGameList:GetSelectedItem():GetIntValue()" + nl;
-    const std::string rows = "function PortRows()" + nl + (wide ? "" : "if not IsMaxServerPageReached() then" + nl + "return" + nl + "end" + nl) + "local had = gGameList:Count()" + nl + "for i = 0, (ceTrace(\"PORTnn\") or 0) - 1 do" + nl + "if gGameList:Count() < " + room + " then" + nl + "local item = gGameList:AddItem()" + nl + "local server = ceTrace(\"PORTnv\"..i) or \" \"" + nl
-        + "RenderGameItem(item, had + i, -2 - i, ceTrace(\"PORTnt\"..i) or \" \", ceTrace(\"PORTnl\"..i) == \"1\", 0, 0, ceTrace(\"PORTnf\"..i) or \"\", 0)" + nl + (wide ? "item:GetItem(2):SetValue(server)" + nl + "if ceTrace(\"PORTnd\"..i) == nil then" + nl + "item:GetItem(3):SetValue(\"(\"..(ceTrace(\"PORTno\"..i) or \"\")..\")\")" + nl + "end" : "if ceTrace(\"PORTnd\"..i) == nil then" + nl + "item:GetItem(2):SetValue(ceTrace(\"PORTno\"..i) or \" \")" + nl + "item:GetItem(3):SetValue(\"-\")" + nl + "end") + nl + "end" + nl + "end" + nl
-        + "if gGameList:Count() > had then" + nl + "gSearchMsg:SetValue(\" \")" + nl + "gBrowser:GetTagByName(\"listContextMenu\"):GetItem(1):SetSelectable(true)" + nl + "if had == 0 then" + nl + "gGameList:SetSelectedIndex(0)" + nl + "end" + nl + "end" + nl + "end" + nl;
+    const std::string id = "local game_id = gGameList:GetSelectedItem():GetIntValue()" + nl, render = "function RenderResults(filteredgamelist)" + nl, clear = "gGameList:Clear()" + nl, refresh = "gGameList:Refresh()" + nl;
+    std::string rows = lua(R"lua(global gPortNext = 0
+global gPortUntil = 0
+global gPortQuiet = false
+global gPortKey = nil
+global gPortIx = 0
+function PortKey(id)
+if id < -1 and id > -1000 then
+return ceTrace("PORTnu"..(-2 - id))
+end
+return ""..id
+end
+function PortKeep()
+gPortKey = nil
+gPortIx = 0
+if gGameList:Count() > 0 and gGameList:GetSelectedIndex() ~= -1 then
+gPortIx = gGameList:GetSelectedIndex()
+gPortKey = PortKey(0 + gGameList:GetSelectedItem():GetIntValue())
+end
+end
+function PortOther(item, nr, i)
+RenderGameItem(item, nr, -2 - i, ceTrace("PORTnt"..i) or " ", ceTrace("PORTnl"..i) == "1", 0, 0, ceTrace("PORTnf"..i) or "", 0)
+@OTHER@end
+function PortStartRow(id, words)
+local item = gGameList:AddItem()
+@PLAIN@item:SetIntValue(id)
+item:GetItem(1):SetValue(words)
+end
+function PortRender(list)
+local own = list:Count()
+local first = 0
+local last = true
+@PAGE@if own > @ROOM@ then
+own = @ROOM@
+end
+local order = {}
+for i = 0, own - 1 do
+order[i + 1] = { id = first + i, own = true, key = 0 + (ceTrace("PORTnb-1,"..list:GetPlayerCount(first + i)..","..list:GetMaxPlayerCount(first + i)) or 0) }
+end
+if last then
+for i = 0, (ceTrace("PORTnn") or 0) - 1 do
+order[getn(order) + 1] = { id = i, own = false, key = 0 + (ceTrace("PORTnb"..i) or 0) }
+end
+end
+for i = 2, getn(order) do
+local row = order[i]
+local k = i - 1
+while k > 0 and order[k].key < row.key do
+order[k + 1] = order[k]
+k = k - 1
+end
+order[k + 1] = row
+end
+local chosen = -1
+for i = 1, getn(order) do
+if gGameList:Count() < @ROOM@ then
+local nr = gGameList:Count()
+local item = gGameList:AddItem()
+local k = order[i].id
+if order[i].own then
+RenderGameItem(item, nr, list:GetId(k), list:GetName(k), list:GetHasPassword(k), list:GetPlayerCount(k), list:GetMaxPlayerCount(k), list:GetGameState(k), list:GetLocationID(k))
+@OWN@else
+PortOther(item, nr, k)
+end
+if gPortKey ~= nil and PortKey(0 + item:GetIntValue()) == gPortKey then
+chosen = nr
+end
+end
+end
+gSearchMsg:SetValue(" ")
+if gGameList:Count() == 0 then
+local left = ceTrace("PORTny")
+local words = "@NOBODY@"
+if left then
+PortStartRow(-1003, "@ALL@")
+words = "@LEFT@"
+end
+PortStartRow(-1001, "@START@")
+PortStartRow(-1002, "@BOTS@")
+gSearchMsg:SetValue(words.."<br>@HERE@<br>"..(ceTrace("PORTne") or ""))
+for i = 0, gGameList:Count() - 1 do
+if PortKey(0 + gGameList:GetItem(i):GetIntValue()) == gPortKey then
+chosen = i
+end
+end
+gBrowser:GetTagByName("listContextMenu"):GetItem(1):SetSelectable(false)
+else
+gBrowser:GetTagByName("listContextMenu"):GetItem(1):SetSelectable(true)
+end
+if chosen < 0 then
+chosen = gPortIx
+if chosen > gGameList:Count() - 1 then
+chosen = gGameList:Count() - 1
+end
+end
+gGameList:SetSelectedIndex(chosen)
+gPortQuiet = false
+gPortNext = gBrowser:GetTime() + 15
+end
+function PortAgain()
+if gStatus == STATUS_SEARCHING and gPortQuiet and gBrowser:GetTime() > gPortUntil then
+gPortQuiet = false
+gStatus = STATUS_IDLE
+gPortNext = gBrowser:GetTime() + 15
+end
+if gStatus == STATUS_IDLE and gPortNext > 0 and gBrowser:GetTime() > gPortNext then
+gPortNext = gBrowser:GetTime() + 1
+if gGameList:IsSelected()@FIRST@ and not gBrowser:IsPopupOpened() and not gBrowser:GetTagByName("clippingPanelContextMenu"):IsSelected() then
+gPortQuiet = true
+gPortUntil = gBrowser:GetTime() + 10
+ceTrace("PORTna")
+SetSearchOptions()
+gStatus = STATUS_SEARCHING
+end
+end
+end
+function PortStart(id)
+gStatus = STATUS_IDLE
+gPortNext = 0
+gPortQuiet = false
+if id == -1003 then
+gBrowser:CallFunction("joinscript", "PortAll()")
+else
+DeInitGameList()
+gBrowserContext:SetApplicationValue("port.create", ""..id)
+gBrowser:OpenPage("file:///kin/menu/online/creategame/creategamepresetmenu.jsp")
+end
+end
+)lua");
+    auto fill = [&](const char* what, const std::string& with) { rows = filled(rows, what, with); }; auto L = [](const char* t) { return lua(t); };
+    fill("@ROOM@", wide ? "gGameList:MaxItems()" : "gClientPageSize"); fill("@PAGE@", wide ? "" : L("first = GetListIndex(0)\nown = own - first\nlast = IsMaxServerPageReached()\n")); fill("@FIRST@", wide ? "" : " and gPageNumber == 0"); // further pages stay as they are
+    fill("@OTHER@", wide ? L("item:GetItem(2):SetValue(ceTrace(\"PORTnV\"..i) or \" \")\nif ceTrace(\"PORTnd\"..i) == nil then\nitem:GetItem(3):SetValue(\"(\"..(ceTrace(\"PORTno\"..i) or \"\")..\")\")\nend\n") : L("if ceTrace(\"PORTnd\"..i) == nil then\nitem:GetItem(2):SetValue(ceTrace(\"PORTno\"..i) or \" \")\nitem:GetItem(3):SetValue(\"-\")\nend\n"));
+    fill("@OWN@", wide ? L("item:GetItem(2):SetValue(ceTrace(\"PORTnS\") or \" \")\n") : ""); fill("@PLAIN@", wide ? L("RenderSelectedMissionList(\"texture_mission\"..(gGameList:Count() - 1), {})\nitem:GetItem(2):SetValue(\" \")\nitem:GetItem(3):SetValue(\" \")\nitem:GetItem(5):SetValue(\"Transparent\")\nitem:GetItem(5):SetMarked(false)\n") : L("item:GetItem(2):SetValue(\" \")\nitem:GetItem(3):SetValue(\"-\")\nitem:GetItem(0):SetValue(\"Transparent\")\nitem:GetItem(0):SetMarked(false)\n"));
+    fill("@NOBODY@", T("Nobody has a match open now")); fill("@LEFT@", filled(T("Open matches your search leaves out: {N}"), "{N}", "\"..left..\"")); fill("@HERE@", T("Start one here: everybody sees it in this list and can join you")); fill("@ALL@", T("SHOW ALL MATCHES")); fill("@START@", T("START A MATCH")); fill("@BOTS@", T("START WITH BOTS"));
+    // The page's own rows are put in by PortRender as well
+    { const size_t f = s.find(render + clear), from = f == s.npos ? f : f + render.size() + clear.size(), to = s.find(refresh, from); if (to == s.npos) return false; const std::string end = "gGameList:SetSelectedIndex(0)" + nl; const size_t a = s.find(wide ? "if (filteredgamelist:Count()~=0) then" : "for i =0, count - 1" + nl, from), b = wide ? to : s.find(end, from) + end.size(); if (a >= b || b > to) return false;
+      s.insert(to, "PortRender(filteredgamelist)" + nl); s.erase(a, b - a); s.insert(from - clear.size(), "PortKeep()" + nl); }
     // A row says how many players are in it, 1/32: with six bots in the match that looks empty. Its settings have their number
     const std::string count = "gGameState:GetPlayerCount()..\"/\"..gGameState:GetMaxPlayerCount()", size = wide ? "item:GetItem(3):SetValue(\"(\".." + count + "..\")\")" + nl : "item:GetItem(2):SetValue(\"\".." + count + ")" + nl;
     if (!replace_once(s, size, size + "if gGameState:GetMaxBotCount() ~= 0 then" + nl + size.substr(0, size.size() - 3) + "..\"  " + T("BOTS") + ": \"..gGameState:GetMaxBotCount())" + nl + "end" + nl)) return false;
     auto all = [&](const std::string& from, const std::string& to) { int k = 0; for (size_t i = 0; (i = s.find(from, i)) != s.npos; k++) { s.replace(i, from.size(), to); i += to.size(); } return k == 50; }; // room for it in each row: from the name, which moves along when it is longer; on the disc's page from the place, where the server's name is
     if (!(wide ? all("_loc\" c=\"_MediumScrollX\" p=\"373,,290,\"", "_loc\" c=\"_SmallScrollX\" p=\"373,,120,\"") && all("_ply\" c=\"_Medium\" p=\"508,,135,\"", "_ply\" c=\"_Small\" p=\"495,,145,\"") : all("_nam\" c=\"_SmallScrollX\" p=\"35,,280,\"", "_nam\" c=\"_SmallScrollX\" p=\"35,,215,\"") && all("_ply\" c=\"_Small\" p=\"320,,100,\"", "_ply\" c=\"_Small\" p=\"255,,165,\""))) { kz_log("port menu: the rows of the search are not as expected"); return false; }
     // Beside the list the update's page has the place of a match, which is the same for all here: the server is told there. A server that does not tell its matches has no more to show
-    const std::string detail = "if( gGameList:GetSelectedIndex() ~= -1", ends = "ceTrace(\"UpdateGameInfo() end: \"", tell = "function PortServer()" + nl + "local server = \" \"" + nl + "if gGameList:GetSelectedIndex() ~= -1 then" + nl + "local at = 0 + gGameList:GetSelectedItem():GetIntValue()" + nl + "server = ceTrace(\"PORTns\")" + nl + "if at < -1 then" + nl + "server = ceTrace(\"PORTnv\"..(-2 - at))" + nl + "end" + nl + "end" + nl
+    const std::string detail = "if( gGameList:GetSelectedIndex() ~= -1", ends = "ceTrace(\"UpdateGameInfo() end: \"", tell = "function PortServer()" + nl + "local server = \" \"" + nl + "if gGameList:GetSelectedIndex() ~= -1 then" + nl + "local at = 0 + gGameList:GetSelectedItem():GetIntValue()" + nl + "server = ceTrace(\"PORTnS\")" + nl + "if at < -1 and at > -1000 then" + nl + "server = ceTrace(\"PORTnV\"..(-2 - at))" + nl + "end" + nl + "end" + nl
         + "if server then" + nl + "gBrowser:GetTagByName(\"textStatus\"):SetValue(\"" + T("SERVER") + "\")" + nl + "gBrowser:GetTagByName(\"text_region\"):SetValue(server)" + nl + "end" + nl + "end" + nl;
     if (!wide && !(replace_once(s, detail + ") then" + nl, detail + " and gGameList:GetSelectedItem():GetItem(3):GetValue() ~= \"-\") then" + nl) && replace_once(s, ends, "PortServer()" + nl + ends) && replace_once(s, "<_t name=\"text_region\" c=\"_Small\" p=\"14,37,120,24\"", "<_t name=\"text_region\" c=\"_Small\" p=\"14,37,240,24\"") && replace_once(s, "function UpdateGameInfo()" + nl, tell + "function UpdateGameInfo()" + nl))) return false;
     const std::string go = "function PortGo(how, i)" + nl + "if ceTrace(\"PORTn\"..how..i) then" + nl + "gStatus = STATUS_IDLE" + nl + "DeInitGameList()" + nl + "gBrowser:DisableNavigation()" + nl + "gBrowser:BackToPage(\"file:///kin/menu/mainmenu.jsp\")" + nl + "return true" + nl + "end" + nl + "end" + nl;
-    // Come here to a match on this server (PORTni): on into it, as a press on its row does. Or to the list, where it may have ended meanwhile
-    const std::string come = "function PortCome()" + nl + "local to = ceTrace(\"PORTni\")" + nl + "if to == \"l\" then" + nl + "gBrowser:CallFunction(\"joinscript\", \"SearchGame()\")" + nl + "elseif to then" + nl + "gBrowser:DisableNavigation()" + nl + "if strsub(to, 1, 1) == \"s\" then" + nl + "gBrowser:CallFunction(\"joingamefunctions\", \"JoinAsSpectator(\"..strsub(to, 2)..\")\")" + nl + "else" + nl + "gBrowser:CallFunction(\"joingamefunctions\", \"JoinAsPlayer(\"..strsub(to, 2)..\")\")" + nl + "end" + nl + "end" + nl + "end" + nl;
-    const std::string press = id + "if ( game_id ~= -1 ) then" + nl; for (const char* how : { "h", "g" }) { const size_t i = s.find(press); if (i == s.npos) return false; s.replace(i, press.size(), "local game_id = 0 + gGameList:GetSelectedItem():GetIntValue()" + nl + "if ( game_id < -1 ) then" + nl + "PortGo(\"" + how + "\", -2 - game_id)" + nl + "elseif ( game_id ~= -1 ) then" + nl); } // to watch comes first, then to play
+    // Come here to a match on this server (PORTni): on into it, as a press on its row does. Else to the list at once: what to search for was asked first, and is now one step back
+    const std::string come = "function PortCome()" + nl + "local to = ceTrace(\"PORTni\")" + nl + "if to == nil or to == \"l\" then" + nl + "gBrowser:CallFunction(\"joinscript\", \"SearchGame()\")" + nl + "elseif to then" + nl + "gBrowser:DisableNavigation()" + nl + "if strsub(to, 1, 1) == \"s\" then" + nl + "gBrowser:CallFunction(\"joingamefunctions\", \"JoinAsSpectator(\"..strsub(to, 2)..\")\")" + nl + "else" + nl + "gBrowser:CallFunction(\"joingamefunctions\", \"JoinAsPlayer(\"..strsub(to, 2)..\")\")" + nl + "end" + nl + "end" + nl + "end" + nl;
+    const std::string press = id + "if ( game_id ~= -1 ) then" + nl; for (const char* how : { "h", "g" }) { const size_t i = s.find(press); if (i == s.npos) return false; s.replace(i, press.size(), "local game_id = 0 + gGameList:GetSelectedItem():GetIntValue()" + nl + "gPortNext = 0" + nl + "gPortQuiet = false" + nl + "gStatus = STATUS_IDLE" + nl + "if ( game_id < -1000 ) then" + nl + (*how == 'g' ? "PortStart(game_id)" + nl : "") + "elseif ( game_id < -1 ) then" + nl + "PortGo(\"" + how + "\", -2 - game_id)" + nl + "elseif ( game_id ~= -1 ) then" + nl); } // to watch comes first, then to play
     const std::string update = "function OnUpdatePage()" + nl + "if (gStatus == STATUS_SEARCHING or gStatus == STATUS_SEARCHING_QUICKJOIN) then" + nl, last = "if( gQuickJoinGameIndex < gameinfo:Count() ) then" + nl, none = "if (list:Count() == 0) then" + nl + "gStatus = STATUS_IDLE" + nl;
-    for (const char* f : { "function SetSearchRequest()", "function SetQuickJoinSearchRequest()" }) if (!replace_once(s, f + nl, f + nl + "ceTrace(\"PORTna\")" + nl)) return false;
+    for (const char* f : { "function SetSearchRequest()", "function SetQuickJoinSearchRequest()" }) if (!replace_once(s, f + nl, f + nl + "gPortQuiet = false" + nl + "ceTrace(\"PORTna\")" + nl)) return false;
     size_t n = 0; for (size_t i = 0; (i = s.find("list:GetState() == INITIALIZED)", i)) != s.npos; n++) { const std::string to = "list:GetState() == INITIALIZED and ceTrace(\"PORTnw\") ~= \"1\")"; s.replace(i, 31, to); i += to.size(); } // the others' answers, for a moment
-    return n && replace_once(s, show, (wide ? "PortRows()" + nl + show : "PortRows()" + nl + show)) && replace_once(s, render, rows + go + come + render) && replace_once(s, update, "global gPortCome = false" + nl + "function OnUpdatePage()" + nl + "if not gPortCome then" + nl + "gPortCome = true" + nl + "PortCome()" + nl + "end" + nl + update.substr(update.find(nl) + 2))
+    if (wide) for (size_t i = 0; (i = s.find("if (list:GetState() == INITIALIZED", i)) != s.npos; i += 20) s.insert(i + 4, "list ~= nil and "); // the player may have gone back while it was asked for
+    const std::string closes = "gBrowser:ClosePopup()" + nl + "if (list:Count() == 0) then", fails = "else" + nl + "DisplayError( "; // a box that is open while the list is asked for quietly is not this page's
+    return n && replace_once(s, fails, "else" + nl + "PortRender(gameinfo)" + nl + fails.substr(4 + nl.size())) && replace_once(s, closes, "if not gPortQuiet then" + nl + "gBrowser:ClosePopup()" + nl + "end" + nl + closes.substr(closes.find(nl) + 2)) && replace_once(s, render, rows + go + come + render) && replace_once(s, "function ResetSearch()" + nl, lua("function PortAll()\ngPlayerProfile:ResetJoinGame()\nLoadJoinGameOptions()\nSearchGame()\nend\nfunction ResetSearch()\n"))
+        && replace_once(s, update, "global gPortCome = false" + nl + "function OnUpdatePage()" + nl + "if not gPortCome then" + nl + "gPortCome = true" + nl + "PortCome()" + nl + "end" + nl + "PortAgain()" + nl + update.substr(update.find(nl) + 2))
         && replace_once(s, last, "if gQuickJoinGameIndex >= gameinfo:Count() and PortGo(\"g\", ceTrace(\"PORTnq\") or \"-1\") then" + nl + "return" + nl + "end" + nl + last)
-        && (!wide || replace_once(s, none, "if (list:Count() == 0 and gStatus == STATUS_SEARCHING_QUICKJOIN and PortGo(\"g\", ceTrace(\"PORTnq\") or \"-1\")) then" + nl + "return" + nl + "elseif (list:Count() == 0 and (gStatus == STATUS_SEARCHING_QUICKJOIN or (ceTrace(\"PORTnn\") or \"0\") == \"0\")) then" + nl + "gStatus = STATUS_IDLE" + nl)); }
+        && (!wide || replace_once(s, none, "if (list:Count() == 0 and gStatus == STATUS_SEARCHING_QUICKJOIN and PortGo(\"g\", ceTrace(\"PORTnq\") or \"-1\")) then" + nl + "return" + nl + "elseif (list:Count() == 0 and gStatus == STATUS_SEARCHING_QUICKJOIN) then" + nl + "RenderResults(list)" + nl + "gStatus = STATUS_IDLE" + nl)); }
 // The game's page with the servers opens only for OPTIONS, CHANGE SERVER: with one entry it goes on by itself. What is chosen there is where the main menu signs in next
 static bool words(std::string& s, const std::string& name, const std::string& to) { const size_t a = s.find("<_t name=\"" + name + "\""), b = a == s.npos ? a : s.find('>', a), e = b == s.npos ? b : s.find("</_t>", b); if (e == s.npos) return false; s.replace(b + 1, e - b - 1, to); return true; }
 static bool edit_servers(std::string& s) { const std::string press = "if( ix >= 0 ) then" + nl + "OpenUniverse( ix )" + nl; return words(s, "pageTitle", T("SERVERS")) && words(s, "pageSubTitle", T("Choose the server you want to play on")) && replace_once(s, press, "if( ix >= 0 and ceTrace(\"PORTnx\"..ix) ) then" + nl + "Back()" + nl + "elseif( ix >= 0 ) then" + nl + "OpenUniverse( ix )" + nl); }
-// WARZONE's own menu says on which server the player is, and that a new match will be there
+// WARZONE's own menu says on which server the player is, that a new match will be there, and beside JOIN GAME what is going on everywhere, looked at again every five seconds
 static bool edit_online(std::string& s) {
     const std::string first = "global gIsFirstFrame = true" + nl, enter = "function OnEnterPage()" + nl + "if( gBrowser:IsPopupOpened() ) then" + nl, update = "function OnUpdatePage()" + nl + "if (gMenuSelectChange", make = "function CreateClan()" + nl;
-    return replace_once(s, first, first + "global gPortGone = false" + nl)
+    return replace_once(s, first, first + lua("global gPortGone = false\nglobal gPortLook = 0\nglobal gPortJoin = nil\nglobal gPortNow = nil\nfunction PortLook()\nif gBrowser:GetTime() < gPortLook then\nreturn\nend\ngPortLook = gBrowser:GetTime() + 5\nlocal now = ceTrace(\"PORTnz\")\nif now == gPortNow then\nreturn\nend\ngPortNow = now\nif gPortJoin == nil then\ngPortJoin = gMenu[1].links[1].description\nend\ngMenu[1].links[1].description = gPortJoin\nif now ~= nil then\ngMenu[1].links[1].description = gPortJoin..\"  -  \"..now\nend\nif gDescription ~= nil then\nRenderDescription()\nend\nend\n"))
         && replace_once(s, enter, "function OnEnterPage()" + nl + "local server = ceTrace(\"PORTns\")" + nl + "if server then" + nl + "gBrowser:GetTagByName(\"pageSubTitle\"):SetValue(\"" + T("SERVER") + ": \"..server)" + nl + "gMenu[1].links[2].description = \"" + T("Your match will be on this server") + ": \"..server" + nl + "end" + nl
             + "if ceTrace(\"PORTnm\") then" + nl + "local at = 3" + nl + "if gPlayerProfile:ShowBuildInfo() then" + nl + "at = 4" + nl + "end" + nl + "gMenu[5].links[at] = { title = \"" + T("CHANGE SERVER") + "\", link = \"static://script.menuscript.PortServers\", description = \"" + T("Choose the server you want to play on") + "\" }" + nl + "end" + nl + enter.substr(enter.find(nl) + 2))
-        && replace_once(s, update, "function OnUpdatePage()" + nl + "if not gPortGone and ceTrace(\"PORTnj\") then" + nl + "gPortGone = true" + nl + "gBrowser:OpenPage(\"file:///kin/menu/online/joingame/joinsearch.jsp\")" + nl + "end" + nl + update.substr(update.find(nl) + 2))
+        && replace_once(s, update, "function OnUpdatePage()" + nl + "if not gPortGone and ceTrace(\"PORTnj\") then" + nl + "gPortGone = true" + nl + "gBrowser:OpenPage(\"file:///kin/menu/online/joingame/joinsearch.jsp\")" + nl + "end" + nl + "PortLook()" + nl + update.substr(update.find(nl) + 2))
         && replace_once(s, make, "function PortServers()" + nl + "ceTrace(\"PORTnc\")" + nl + "gBrowser:BackToPage(\"file:///kin/menu/mainmenu.jsp\")" + nl + "end" + nl + make); }
+// CREATE GAME: the first of its matches a second time, with bots for the places that nobody has taken: a match of one is no match. It is never a ranked one. JOIN GAME leads here when nobody plays (PortStart)
+constexpr int kBots = 11; // six against six with the one who starts it
+static bool edit_create(std::string& s) {
+    const std::string menu = "global gMenu = {" + nl; const size_t m = s.find(menu), a = m == s.npos ? m : s.find("title = \"", m), b = a == s.npos ? a : s.find('"', a + 9), end = b == s.npos ? b : s.find("}," + nl, b); if (end == s.npos || end - b > 20) return false; const std::string title = s.substr(a + 9, b - a - 9);
+    s.insert(end + 2 + nl.size(), lua("{\nprefab_id = 21,\nname = \"" + title + "\",\ntitle = \"" + title + "  +  " + T("BOTS") + "\"\n},\n"));
+    return replace_once(s, "if( inNumber == 1 ) then" + nl, lua("if( inNumber == 21 ) then\nPrefabWarzone( inGameState )\ninGameState:SetMaxBotCount(" + std::to_string(kBots) + ")\ninGameState:SetRankedMatch(false)\nelseif( inNumber == 1 ) then\n"))
+        && replace_once(s, "CreateGame(gBrowser:DecodeRichText(gMenu[preset_index].title)", "CreateGame(gBrowser:DecodeRichText(gMenu[preset_index].name or gMenu[preset_index].title)")
+        && replace_once(s, "gPanel:SetMarked(true)" + nl + "gList:SetOnClick(SQUARE_BUTTON", lua("gPanel:SetMarked(true)\nif gBrowserContext:GetApplicationValue(\"port.create\") == \"-1002\" then\ngList:SetSelectedIndex(1)\nend\ngBrowserContext:SetApplicationValue(\"port.create\", \"\")\ngList:SetOnClick(SQUARE_BUTTON")); }
 // Every server has a licence page of its own, with its rules, and the game remembers only the last one that was accepted: each change of server would ask again (edit_license)
 static bool edit_accepted(std::string& s) { const std::string differs = "gPlayerProfile:GetPolicyHash( ) ~= gNet:GetUniverse():GetPolicyHash()"; return replace_once(s, "if ( " + differs + " ) then", "if not ( " + differs + " ) then" + nl + "ceTrace(\"PORTnK\"..gNet:GetUniverse():GetPolicy())" + nl + "end" + nl + "if ( " + differs + " and ceTrace(\"PORTnk\"..gNet:GetUniverse():GetPolicy()) ~= \"1\" ) then"); }
 static bool edit_search(std::string& s) {
     const std::string how = "<br><br>" + T("To start one yourself, go back to WARZONE and choose CREATE GAME. Others can then join you"); int said = 0;
-    for (const char* say : { "gSearchMsg:SetValue(\"", "DisplayError( \"" }) for (size_t i = 0; (i = s.find(say, i)) != s.npos;) { i += strlen(say); const size_t e = s.find('"', i); if (e == s.npos) return false; if (e - i > 1) { s.insert(e, *say == 'g' ? how + "\"..(ceTrace(\"PORTne\") or \"\")..\"" : how); said++; } }
+    for (const char* say : { "gSearchMsg:SetValue(\"", "DisplayError( \"" }) for (size_t i = 0; (i = s.find(say, i)) != s.npos;) { i += strlen(say); const size_t e = s.find('"', i); if (e == s.npos) return false; if (e - i > 1) { if (*say == 'g') s.replace(i, e - i, " "); else s.insert(e, how); said++; } } // what the list says is PortRender's matter
     if (said < 2 || s.find("<_i name=\"itemGameEmptyList\"") == s.npos) { kz_log("port menu: the search does not say where it should that nothing was found"); return false; }
     auto within = [&](const std::string& from, const std::string& a, const std::string& b) { const size_t i = s.find(from), e = i == s.npos ? i : s.find(" />", i), k = e == s.npos ? e : s.find(a, i); if (k >= e) return false; s.replace(k, a.size(), b); return true; };
-    const std::string row = "<_l name=\"options_ranked_only\"", call = "gNet:InitFilteredGameList("; const size_t at = s.find(row); const bool wide = at == s.npos; // one line became several: beside what a match has, or in the disc's page over the empty table
-    if (!within("<_i name=\"itemGameEmptyList\"", ",42,,42\"", wide ? ",42,800,300\"" : ",42,400,300\"") || !within("<_t name=\"textGameEmpty\"", "av=\"middle\"", "av=\"top\"") || !within("<_t name=\"textGameEmpty\"", wide ? ",,-25,\"" : ",,-10,\"", wide ? ",,740,\"" : ",,375,\"")) return false;
+    const std::string row = "<_l name=\"options_ranked_only\"", call = "gNet:InitFilteredGameList("; const size_t at = s.find(row); const bool wide = at == s.npos; // below the rows that start a match
+    if (!within("<_i name=\"itemGameEmptyList\"", ",42,,42\"", wide ? ",180,800,240\"" : ",176,420,250\"") || !within("<_t name=\"textGameEmpty\"", "c=\"_Medium\"", "c=\"_Small\"") || !within("<_t name=\"textGameEmpty\"", "av=\"middle\"", "av=\"top\"") || !within("<_t name=\"textGameEmpty\"", wide ? ",,-25,\"" : ",,-10,\"", wide ? ",,740,\"" : ",,400,\"")) return false;
     if (wide) { // the disc's page: how many, and whether only maps that are there, are new in the update; ranked or not is the last
         const std::string old = "mission_type_id, mission_only, map_id, map_only, min_players, max_players, worldwide, rank, secured)", now = "50, mission_type_id, mission_only, map_id, false, min_players, max_players, worldwide, rank, secured, true)";
         int n = 0; for (size_t i = 0; (i = s.find(call + old, i)) != s.npos; n++) { const std::string to = "ceTrace(\"PORTj\")" + nl + call + now; s.replace(i, call.size() + old.size(), to); i += to.size(); } return n == 2 && edit_others(s, true);
@@ -475,7 +623,7 @@ static bool edit_search(std::string& s) {
         && replace_once(s, "local ranked = true" + nl, "local ranked = not gPortUnranked" + nl)
         && replace_once(s, "if (list ~= nil and list:GetState() == INITIALIZED) then" + nl + "gBrowser:ClosePopup()" + nl, "if (gStatus == STATUS_SEARCHING_QUICKJOIN and not gPortUnranked and list ~= nil and list:GetState() == INITIALIZED and gQuickJoinGameIndex >= list:Count()) then" + nl + "gPortUnranked = true" + nl + "gQuickJoinGameIndex = 0" + nl + "SetQuickJoinSearchOptions()" + nl + "elseif (list ~= nil and list:GetState() == INITIALIZED) then" + nl + "gBrowser:ClosePopup()" + nl) && edit_others(s, false);
 }
-static const Page match_pages[] = { { "(no package)", "/kin/index.jsp", "", edit_first }, { "(no package)", "/kin/menu/online/connect/regionselect.jsp", "", edit_region }, { "(no package)", "/kin/menu/online/joingame/joinsearch.jsp", "", edit_search }, { "(no package)", "/kin/menu/online/connect/universeselect.jsp", "", edit_servers }, { "(no package)", "/kin/menu/online/menu.jsp", "", edit_online }, { "(no package)", "/kin/menu/online/connect/authorizationsuccess.jsp", "", edit_accepted } };
+static const Page match_pages[] = { { "(no package)", "/kin/index.jsp", "", edit_first }, { "(no package)", "/kin/menu/online/connect/regionselect.jsp", "", edit_region }, { "(no package)", "/kin/menu/online/joingame/joinsearch.jsp", "", edit_search }, { "(no package)", "/kin/menu/online/connect/universeselect.jsp", "", edit_servers }, { "(no package)", "/kin/menu/online/creategame/creategamepresetmenu.jsp", "", edit_create }, { "(no package)", "/kin/menu/online/menu.jsp", "", edit_online }, { "(no package)", "/kin/menu/online/connect/authorizationsuccess.jsp", "", edit_accepted } };
 // 0x269C58 makes the list of what the server has to compare: {how many, address, room}, the fourth of its arguments on the stack, then sixteen bytes each, {field, mask, comparison, value}. Field 12 is ranked or
 // not. Field 5 is MY RANK ONLY, the player's own group of ranks. Online everybody is in one, 0 (net.cpp), and every match says so, but this list asks for the group the points give: from 200 points on nobody found any match
 static std::atomic<bool> any_rank{ false }; static PPUFunc* filters_orig;
