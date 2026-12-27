@@ -18,7 +18,7 @@ Mouse and keyboard, 24 December 2026: one of the two players used only these, fr
 
 With RPCN accounts, 24 December 2026: both players signed in at an RPCN server on the same PC, the game server checked their tickets, and they met in one match.
 
-**It is not proven for players.** There is no voice and no text chat in a match, and clans and messages do not work. It was only tried with a modified game server and an RPCN server of our own, on one PC, and with the server on a second PC at home; never over the internet.
+**It is not proven for players.** There is no voice and no text chat in a match, and of the messages only invitations to clans work. It was only tried with a modified game server and an RPCN server of our own: on one PC, with the server on a second PC at home, and with the server on a rented machine in Miami. Never with players in two homes.
 
 ## Settings
 The launcher's ONLINE page (`launcher_online.cpp`) lists the servers the player has added, this PC first if it hosts. PLAY uses the marked one. The other
@@ -39,7 +39,7 @@ In the game WARZONE then says the same; chosen again within half a minute it end
 
 ### A server that comes with the package
 `INVITATION=file` in `make_package.sh` puts an invitation of an open server into the package as `invitations/K2XPC-MP.k2invite`, without a code or a last day (`invitation.py`; anything else is refused).
-It is offered like any other, after a friend's. No K2XPC-MP server for everybody exists, so there is none by default. The link in `online/server.txt` does the same without a new package.
+It is offered like any other, after a friend's. There is none by default. The link in `online/server.txt` does the same without a new package.
 A newer package that is copied over the old one can bring a new address: when a player's list has the same server (the same certificate) it takes over what the file says. Other servers are not touched.
 A server with another certificate is another server: players who have a list already get it only through ONLINE, OPEN INVITATION, where the file is listed. One in `online/server.txt` is there for them too (see "All servers at once").
 
@@ -325,6 +325,6 @@ These three also apply with online play off:
 ## Missing
 - The consent of the people who run public servers, and a try with one (see "Sign-in").
 - The changes to the server, published where its players can use them.
-- A try with players on two PCs, and one over the internet.
-- Voice, clans, messages, and text chat in a match.
+- A try with players on two PCs, in two homes.
+- Voice, messages other than invitations to clans, clan matches, and text chat in a match.
 - Statistics are there, but each server has its own: points and rank do not go along to another one. Those of the campaign are not sent anywhere.

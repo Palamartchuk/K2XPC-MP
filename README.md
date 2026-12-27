@@ -6,7 +6,7 @@
 
 **The PC port is the work of [dodoflump](https://github.com/dodoflump), author of [K2XPC](https://github.com/dodoflump/K2XPC).** K2XPC turns the game's PS3 code into a native Windows program on your own PC; it is not an emulator. This fork adds online play, with a server based on [MultiServer3](https://github.com/GitHubProUser67/MultiServer3) by GitHubProUser67 and others.
 
-> **Before you start:** online play was tried with up to six copies of the game on one PC, which is what the pictures show. Never between two PCs, never over the internet, and the game was not tested on Linux.
+> **Before you start:** online play was tried with up to six copies of the game on one PC, which is what the pictures show. Over the internet it was tried with one player so far, on the public server and against bots. The game was not tested on Linux.
 
 | The server comes up: PLAY | WARZONE: find a match | Wait for the others, or add bots |
 |---|---|---|
@@ -19,7 +19,7 @@
 1. Unzip `K2XPC-MP-0.1.2.zip` into a folder you can write to, not Program Files.
 2. Put [your game and its two updates](#game-files) into the folder `UPDATE AND GAME DATA HERE`.
 3. Start `K2XPC.exe` and press **BUILD GAME CODE**. This takes a few minutes, once.
-4. Copy the link of [a server](#which-server): it shows up in K2XPC-MP. Press **PLAY** and choose a name.
+4. Press **PLAY** and choose a name. K2XPC-MP finds [the public server](#which-server) by itself.
 5. In the game choose **WARZONE**, then **ACCEPT**. One player takes CREATE GAME, the others JOIN GAME.
 
 Next time it is only PLAY, then WARZONE.
@@ -30,11 +30,13 @@ Something does not work? See [the list of messages](docs/ONLINE-SETUP.md#if-it-d
 
 ### Which server?
 
-There is no public server yet. When there is one, K2XPC-MP finds it in [this file](online/server.txt) and shows it to you.
+You never have to pick one: in the game, JOIN GAME shows the matches of all servers, yours and the public ones, and takes you to the one you choose.
 
-You never have to pick one to play: in the game, JOIN GAME shows the matches of all servers, yours and the public ones, and takes you to the one you choose.
+The public server is in Miami, USA, and open to everybody. K2XPC-MP finds it in [this file](online/server.txt), which it reads from GitHub at every start. It is a test: it can be down, and points can be reset.
 
-Until then somebody in your group [hosts](#hosting) and sends a link. Copy it before you open K2XPC-MP, or press Ctrl+V in its window. Once is enough: K2XPC-MP keeps the server.
+**What it keeps:** your player name, a key made by K2XPC-MP (no e-mail, no real name), your points, clan and matches with their times. Other players see your name, points and clan. Its log has your internet address, to find faults and stop abuse, and goes after 14 days. Whoever runs the server can see all of this, and match passwords. To have your data deleted, [open an issue](https://github.com/Palamartchuk/K2XPC-MP/issues) with your player name. Issues are public, so write nothing private there.
+
+Rather play among friends? One of you [hosts](#hosting) and sends a link. Copy it before you open K2XPC-MP, or press Ctrl+V in its window. Once is enough: K2XPC-MP keeps the server.
 
 ### Game files
 
@@ -59,11 +61,12 @@ Either way you get a link to send to your friends. Players outside your home nee
 
 ## What to expect
 
-- **Works:** creating, finding and finishing matches, passwords, friends, bots, points and ranks (kept by each server), removing and banning players. The campaign and Skirmish work as in K2XPC 1.1.2.
-- **Missing:** voice, clans, messages, text chat in a match.
+- **Works:** creating, finding and finishing matches, passwords, friends, bots, points, ranks, clans and rankings (kept by each server), removing and banning players. The campaign and Skirmish work as in K2XPC 1.1.2.
+- **Missing:** voice, messages, clan matches, text chat in a match.
 - **Everybody needs the same version** of K2XPC-MP. Online play was tried with the European game only.
 - **Not tested on Linux:** the download is for Windows, and nobody has tried it with Wine or Proton yet. The source has K2XPC's Linux and Steam Deck version too, but without online play. Only the [server](docs/HOSTING.md#on-linux) was tried on Linux, on Ubuntu 22.04 and Fedora 45.
-- **Play only with people you trust.** Nobody outside the project has tested its security. Whoever hosts sees the players' internet addresses, names and match passwords; the players learn the host's address.
+- **Delay:** everything goes through the server. Far from it, or from the player who made the match, shots land later.
+- **Security:** nobody outside the project has tested it. Whoever runs a server sees the players' internet addresses, names and match passwords, so use no password you have elsewhere. On the public server you meet strangers.
 - Logs and `userdata\bug_reports` hold names and addresses. Look through them before you share them.
 
 More: [playing online](docs/ONLINE-SETUP.md) · [what was tried](docs/ONLINE-SETUP.md#what-was-tried) · [how it works](docs/ONLINE.md) · [graphics, controls and tested PCs](https://github.com/dodoflump/K2XPC#readme)
@@ -72,7 +75,7 @@ Only want the campaign? Get [the original K2XPC](https://github.com/dodoflump/K2
 
 ## Contributing
 
-Pull requests are welcome, from anybody. Bug reports too: [open an issue](https://github.com/Palamartchuk/K2XPC-MP/issues) and say what you saw. What helps most now is playing between two PCs, over the internet and on Linux.
+Pull requests are welcome, from anybody. Bug reports too: [open an issue](https://github.com/Palamartchuk/K2XPC-MP/issues) and say what you saw. What helps most now is playing with others over the internet, and trying it on Linux.
 
 Using AI is fine, but you have to know what your change does: write in the pull request what it changes, why, and how you tested it. If you cannot explain it, it does not go in.
 

@@ -2,7 +2,7 @@
 
 You need your own copy of Killzone 2 with updates 1.28 and 1.29, set up as in the [README](../README.md#how-to-play).
 
-Online play was tried with up to six copies of the game on one PC, with the server on that PC or on a second one at home. Never with players on two PCs, never over the internet. Join only people you trust. There is no voice, no clans, no messages and no text chat in a match.
+Online play was tried with up to six copies of the game on one PC, with the server on that PC, on a second one at home, or on a rented one in Miami. Never yet with players in two homes. On a server open to everybody you meet strangers. There is no voice, no text chat in a match, and of the messages only invitations to clans.
 
 Online play is off until you have a server. The first time K2XPC asks for your name, which the other players see.
 
@@ -77,11 +77,12 @@ Up to 27 December 2026: two copies of the game on one PC, with the server on the
 Six copies in one match, without bots: all six in the lobby and the scores, one rejoined the running match, and the copy at 2560x1440 kept 60 pictures a second. The six did not fight each other.
 0.1.0 and 0.1.1 in one match, and 0.1.1 and 0.1.2: joining, playing, and the change of rounds.
 The players used mouse and keyboard or a simulated controller. With an artificial ping of 200 ms and 8 % packet loss the other player still moved smoothly. One server carried 32 simulated players.
+Over the internet, 27 December 2026: the server on a rented machine in Miami, two copies and six bots in one match, then one player with mouse and keyboard. No data was lost; one way from player to player took 127 ms, and shots landed noticeably late.
 The Linux installer ran on Ubuntu 22.04 (in WSL) and in a Fedora 45 virtual machine. SECOND PLAYER was last tried on 24 December, on an earlier build.
 
 A break of about 15 seconds in the connection is survived. After a longer one the game goes back to its menus, and you can join again.
 
-Never tried: two PCs against each other, a connection over the internet, the USA and Asian versions online.
+Never tried: two PCs against each other, players in two homes, the USA and Asian versions online.
 
 ## Building it
 You need what [BUILD.md](BUILD.md) lists: Visual Studio's tools, Python, the Vulkan SDK, `gpg`, your paths in `env.sh`, and the decrypted EBOOT of your own copy of the game.
