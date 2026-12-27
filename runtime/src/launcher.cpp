@@ -221,7 +221,7 @@ struct Ui {
             if (ps3_left > 0) { buttons.push_back({ ps3_busy ? L"SETTING UP\x2026" : L"SET UP PS3 CONTROLLER", [this] { ps3_start_setup(hwnd); } }); buttons.back().top = buttons.back().ps3 = true; } }
         if (kFork) std::erase_if(buttons, [](const Button& b) { return b.top && !b.ps3; }); // no CHECK FOR UPDATES
         if (s == Status::ready && !tools) { buttons[0].act = online::play; size_t at = 1; online::main_buttons([&](const std::wstring& l, std::function<void()> f) { buttons.insert(buttons.begin() + at++, { l, std::move(f) }); }); }
-        focus = s == Status::building ? -1 : 0; (void)keep;           // a new state: its main action first. While it builds none, so that ENTER or the space bar does not throw minutes of work away
+        focus = s == Status::building || s == Status::combining || s == Status::checking ? -1 : 0; (void)keep; // a new state: its main action first. While it works none, so that ENTER or the space bar does not end it
     }
     void online_attach() {
         online::attach({ hwnd, [this](const wchar_t* choose) { Status s; { std::lock_guard g(info_lock); s = info.status; } rebuild_buttons(s); for (size_t k = 0; k < buttons.size(); k++) if (buttons[k].label == choose) focus = (int)k; },
