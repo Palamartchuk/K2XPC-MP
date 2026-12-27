@@ -88,5 +88,5 @@ static void warzone(const fs::path& server, const std::string& l1, const std::st
 }
 void test_browse(std::atomic<int>& c, std::atomic<int>& f, const fs::path& folder) {
     checks = &c; failures = &f; WSADATA wd; WSAStartup(MAKEWORD(2, 2), &wd); fs::create_directories(folder); links(folder); filters();
-    if (const char* e = getenv("KZ_TEST_BROWSE")) { std::istringstream s(e); std::string server, a, b; s >> server >> a >> b; CHECK(!b.empty(), "KZ_TEST_BROWSE: a folder and two links"); if (!b.empty()) { against(fs::u8path(server), a, b, folder); warzone(fs::u8path(server), a, b, folder); } } else printf("browse: not against servers (KZ_TEST_BROWSE)\n"); _wputenv_s(L"KZ_ONLINE_PUBLIC", L"");
+    if (const char* e = getenv("KZ_TEST_BROWSE")) { std::istringstream s(e); std::string server, a, b; s >> server >> a >> b; CHECK(!b.empty(), "KZ_TEST_BROWSE: a folder and two links"); if (!b.empty()) { against(fs::u8path(server), a, b, folder); warzone(fs::u8path(server), a, b, folder); } } else printf("browse: not against servers (KZ_TEST_BROWSE)\n"); _wputenv_s(L"KZ_ONLINE_PUBLIC", (folder / "no-public.txt").c_str());
 }

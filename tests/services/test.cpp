@@ -342,7 +342,8 @@ static PPU_FUNC(everything) {
 }
 int main(int argc, char** argv) {
     if (const int r = net_main(argc, argv); r >= 0) return r;
-    if (argc < 3) return 2; setvbuf(stdout, nullptr, _IONBF, 0); only = argc > 3 ? argv[3] : nullptr; mem_init(); fs::create_directories(argv[2]); fs_init(argv[1], argv[2]); mem_commit(0xE0000000, 0x40000);
+    if (argc < 3) return 2; if (!_wgetenv(L"KZ_ONLINE_PUBLIC")) _wputenv_s(L"KZ_ONLINE_PUBLIC", (fs::absolute(argv[2]) / "no-public.txt").c_str()); // no test signs up at the public servers
+    setvbuf(stdout, nullptr, _IONBF, 0); only = argc > 3 ? argv[3] : nullptr; mem_init(); fs::create_directories(argv[2]); fs_init(argv[1], argv[2]); mem_commit(0xE0000000, 0x40000);
     std::vector<u8> elf; if (!read_file(argv[1], elf)) return 2; u64 ph = ld64(&elf[32]); // the engine's data, for the tests that run its code
     for (u32 i = 0, n = ld16(&elf[56]); i < n; i++) { u8* p = &elf[ph + i * 56]; u32 va = (u32)ld64(p + 16), msz = (u32)ld64(p + 40); if (ld32(p) == 1 && msz) { mem_commit(va, msz); memcpy(P(va), &elf[ld64(p + 8)], (u32)ld64(p + 32)); } }
     if (const char* e = kz_game_attach(nullptr)) { printf("%s\n", e); return 2; } // the game code is linked in
