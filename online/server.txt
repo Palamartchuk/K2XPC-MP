@@ -1,3 +1,4 @@
 # The public servers of K2XPC-MP: a link on a line of its own for each, the most important first (16 at most). K2XPC-MP reads this file at every start and shows
-# the matches of all of them. Versions before 0.1.2 take the first link, and only for a player who has no server yet.
-https://github.com/Palamartchuk/K2XPC-MP#join=45.32.173.184/279fe569f121b6ac76f097acdcb89e8421aa4ae6964d7f850aceb2a58a89ae1b
+# the matches of all of them. Versions before 0.1.2 take the first link, and only for a player who has no server yet. The word main after a link: this project's own server.
+# How a server gets in and out: docs/PUBLIC-SERVERS.md
+https://github.com/Palamartchuk/K2XPC-MP#join=45.32.173.184/279fe569f121b6ac76f097acdcb89e8421aa4ae6964d7f850aceb2a58a89ae1b main

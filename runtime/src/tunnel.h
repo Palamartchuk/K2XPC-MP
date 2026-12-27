@@ -15,6 +15,7 @@ constexpr uint16_t kTunnelPort = 10443;
 bool tunnel_text(const std::string& text, std::string& hash, uint16_t& port);                      // "<64 hex>" or "<64 hex>:<port>", as in a server entry and in `tunnel =` of the settings
 Tunnel* tunnel_to(const std::string& address, const std::string& text, std::string& wrong);        // the tunnel to that server; connects to nothing yet. Null: `wrong` says why
 void tunnel_as(Tunnel* t, const std::string& key, const std::string& server);                      // who plays there: the player's whole key (player_key.h) and the server's id. Without this it is the player of the settings the game runs with (KZ_NET)
+int tunnel_delay(const std::string& address, const std::string& text);                            // milliseconds to that server and back: how long its port took to answer, the shortest of the last four times. -1: not known
 std::string tunnel_error(Tunnel* t);                                                               // why the last connection did not come about, a sentence for the player; empty: it did
 
 // For the launcher and for join.h: a connected socket to a port of the server; ~0 and a sentence when it fails. Waits up to 15 seconds
