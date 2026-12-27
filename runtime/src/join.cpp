@@ -36,6 +36,7 @@ static bool said(const Json& j, const char* k, std::string& to, size_t most) { c
 static bool info_of(const Json& j, ServerInfo& i) {
     int64_t n; const Json* v = j.at("server_version"), * e = j.at("entry"); if (!v || !json_whole(*v, n) || n < 1 || n > 1000000) return false; i.version = (int)n;
     if (!said(j, "name", i.name, 40) || !said(j, "operator", i.who, 40) || !said(j, "rules", i.rules, 300) || !e || e->kind != Json::text) return false; i.open = e->s == "open";
+    if (const Json* t = j.at("tunnel")) { if (t->kind != Json::text || t->s.size() > 80) return false; i.tunnel = lower(t->s); }
     for (auto [k, to] : { std::pair{ "players", &i.players }, std::pair{ "matches", &i.matches } }) if (const Json* x = j.at(k)) { if (!json_whole(*x, n) || n > 1000000) return false; *to = (int)n; } return true;
 }
 static std::string version_problem(const std::string& who, int theirs) {
@@ -72,7 +73,10 @@ std::string server_look(const std::string& address, ServerEntry& e, ServerInfo& 
 
 std::string server_join(const ServerEntry& e, const std::string& code, const std::string& name, const std::string& key, JoinAnswer* a, const ServerRoute& route) {
     JoinAnswer none; JoinAnswer& r = a ? *a : none; r = {}; if (std::string w = net_name_problem(name); !w.empty()) { r.why = Join::bad_name; return w; } if (!player_key_valid(key)) return "This player's key is damaged.";
-    if (std::string w = server_entry_check(e); !w.empty()) return w; const std::string who = called(e), time = std::to_string(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count()), open = player_key_public(key);
+    if (std::string w = server_entry_check(e); !w.empty()) return w;
+    if (!e.tunnel.empty()) { ServerInfo i; if (std::string w = server_info(e, i, route); !w.empty()) { if (i.version) r.why = Join::version; return w; }
+        if (!i.tunnel.empty() && i.tunnel.substr(0, 64) != e.tunnel.substr(0, 64)) { r.why = Join::astray; return called(e) + "is not where this invitation leads. Nothing was told to anybody. Ask the host for a new invitation."; } }
+    const std::string who = called(e), time = std::to_string(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count()), open = player_key_public(key);
     const std::string sig = player_key_sign(key, "k2mp-join|" + code + "|" + name + "|" + open + "|" + time + "|" + e.id); if (sig.empty()) return "Windows could not sign for this player.";
     Json q; q.kind = Json::object; q.set("version", json_number(kServerVersion)); q.set("code", json_text(code)); q.set("name", json_text(name)); q.set("key", json_text(open)); q.set("time", json_number(std::stoll(time))); q.set("sig", json_text(sig)); std::string body, b; print(body, q);
     if (std::string w = ask(who, e.address, route, get("/k2mp/join", body), b, [&](PCCERT_CONTEXT c) { return signed_by(c, e.root) ? std::string() : who + "is not the one this invitation is for: its certificate is another one. Ask the host for a new invitation."; }); !w.empty()) return w;
