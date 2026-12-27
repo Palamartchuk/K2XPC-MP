@@ -383,6 +383,8 @@ static const struct { const char* en, * pt; } table[] = {
     { "The account {1} cannot be opened: the file is damaged, or is none.", "A conta {1} não abre: o arquivo está danificado ou não é uma conta." },
     { "The old key cannot be put aside: another program uses it.", "A chave antiga não pôde ser guardada: outro programa está usando o arquivo." },
     { "You got another name there not long ago. That is possible once in 30 days.", "Você mudou de nome lá há pouco tempo. Só dá para mudar uma vez a cada 30 dias." },
+    { "official ranks", "patentes oficiais" },
+    { "own ranks", "patentes próprias" },
 };
 static std::wstring wide(const char* s) { std::wstring w((size_t)MultiByteToWideChar(CP_UTF8, 0, s, -1, nullptr, 0), 0); MultiByteToWideChar(CP_UTF8, 0, s, -1, w.data(), (int)w.size()); w.pop_back(); return w; }
 struct Part { std::wstring text; int hole = 0; bool number = false; }; // hole: which one follows the text; 0: none

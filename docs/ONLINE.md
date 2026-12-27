@@ -144,6 +144,9 @@ Nobody has to point their copy at a server. WARZONE is over the player's own ser
 - Each server has a licence page with its rules. The game remembers one; the port remembers all that were accepted (`userdata/servers_accepted.txt`), so each is shown once.
 - **CREATE GAME** makes the match on the server the player is at. The WARZONE menu names it, and CREATE GAME says it again. OPTIONS, CHANGE SERVER opens the game's page with the servers (`universeselect.jsp`), each with its players or NO ANSWER.
 - Friends, clans and statistics are the server's: they are those of the one the player is at.
+- **Points on several servers** (`ranks.cpp`). The word `official` behind a link in `online/server.txt` marks a server whose points are the official ones. Only servers that share one progress may have it; today that is one. The
+  list alone says so, never a server about itself. The pages show OFFICIAL RANKS or OWN RANKS beside a server, and a notice comes when the player signs in at a server with other points than the last one (`userdata/ranks_last.txt`). Without
+  the list nothing is claimed. Versions up to 0.1.2 do not see the word: they end a link at the first space.
 - Text from servers is checked before it is used, all of a match or nothing of it (`match_of` in `join.cpp`), and `<`, `>` and `&` of a server's name do not reach the page.
 
 `KZ_TEST_BROWSE="<server folder> <link> <link>"` lets the test `browse` ask two running servers that are open to everybody.
