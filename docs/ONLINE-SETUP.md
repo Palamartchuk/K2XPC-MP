@@ -69,7 +69,7 @@ Logs and `userdata/bug_reports` hold names and internet addresses: look through 
 ## What was tried
 Up to 27 December 2026: two copies of the game on one PC, with the server on the same PC and on a second one at home. Full matches, kills both ways, the change of maps, statistics, passwords, joining a friend, bots, leaving and coming back.
 Six copies in one match, without bots: all six in the lobby and the scores, one rejoined the running match, and the copy at 2560x1440 kept 60 pictures a second. The six did not fight each other.
-0.1.0 and 0.1.1 in one match: joining, playing, and the change of rounds.
+0.1.0 and 0.1.1 in one match, and 0.1.1 and 0.1.2: joining, playing, and the change of rounds.
 The players used mouse and keyboard or a simulated controller. With an artificial ping of 200 ms and 8 % packet loss the other player still moved smoothly. One server carried 32 simulated players.
 The Linux installer ran on Ubuntu 22.04 (in WSL) and in a Fedora 45 virtual machine. SECOND PLAYER was last tried on 24 December, on an earlier build.
 
