@@ -19,7 +19,7 @@ This is a fork of [K2XPC](https://github.com/dodoflump/K2XPC) by dodoflump, whic
 1. Unzip `K2XPC-MP-0.1.0.zip` into a folder you can write to, not Program Files.
 2. Put [your game and its two updates](#game-files) into the folder `UPDATE AND GAME DATA HERE`.
 3. Start `K2XPC.exe` and press **BUILD GAME CODE**. This takes a few minutes, once.
-4. Press **PLAY** and choose a name. The [server](#which-server) comes up by itself.
+4. Copy the link of [a server](#which-server): it shows up in K2XPC-MP. Press **PLAY** and choose a name.
 5. In the game choose **WARZONE**, then **ACCEPT**. One player takes CREATE GAME, the others JOIN GAME.
 
 Next time it is only PLAY, then WARZONE.
@@ -32,7 +32,7 @@ Something does not work? See [the list of messages](docs/ONLINE-SETUP.md#if-it-d
 
 There is no public server yet. When there is one, K2XPC-MP finds it in [this file](online/server.txt) and shows it to you.
 
-Until then somebody in your group [hosts](#hosting) and sends a link. Copy the link, open K2XPC-MP, and the server is there. If K2XPC-MP is already open, press Ctrl+V in its window.
+Until then somebody in your group [hosts](#hosting) and sends a link. Copy it before you open K2XPC-MP, or press Ctrl+V in its window. Once is enough: K2XPC-MP keeps the server.
 
 ### Game files
 
@@ -51,7 +51,7 @@ K2XPC-MP contains no game files and decrypts nothing. The folders can have any n
 | Where | What you get | How |
 |---|---|---|
 | On your PC, while you play | It is in the [download](https://github.com/Palamartchuk/K2XPC-MP/releases) | [Four steps in the launcher](docs/HOSTING.md#on-your-pc) |
-| On a Linux machine, always on | `K2XPC-MP-server-linux-x64` from the [release page](https://github.com/Palamartchuk/K2XPC-MP/releases) | [One command](docs/HOSTING.md#on-linux) |
+| On a Linux machine, always on | `K2XPC-MP-server-linux-x64` from the [release page](https://github.com/Palamartchuk/K2XPC-MP/releases) | [The installer](docs/HOSTING.md#on-linux) |
 
 Either way you get a link to send to your friends. Players outside your home need [port 10443](docs/HOSTING.md#so-that-others-reach-you) open. The server can also be [for everybody](docs/HOSTING.md#a-server-for-everybody).
 

@@ -13,7 +13,7 @@ It is an experiment, and nobody outside the project has tested its security. Inv
 1. In the launcher: **ONLINE**, **HOST ON THIS PC**, **HOST HERE**.
 2. **WHO CAN JOIN**, **PLAYERS I INVITE**, then the address your friends use to reach your PC: in your home the one it suggests; over the internet your public address.
 3. **INVITE**, **MAKE THE LINK**. The link is copied: paste it into a message.
-4. **BACK**, and **PLAY**. The server stops when you close the game.
+4. Go **BACK** until you see **PLAY**, and press it. The server stops when you close the game.
 
 ## On Linux
 Any 64-bit Intel or AMD machine with systemd, 1 GB of memory and root. Tried on Ubuntu 22.04 and Fedora 45.
