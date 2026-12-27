@@ -47,7 +47,7 @@ Microsoft's `longjmp` unwinds to and without "returns twice" (tried: the game st
    The 300 MB of sources and objects are deleted afterwards (`KZ_KEEP_BUILD=1` keeps them).
 
 ### ONLINE
-Beside PLAY: the settings of online play: server, sign-in, name, certificate (experimental, off by default; ONLINE.md).
+Beside PLAY: the settings of online play: server, sign-in, name, certificate (off by default; ONLINE.md).
 
 ### THREADS
 The launcher counts the PC's threads and shows a THREADS button where the build is started: AUTO, all, then two fewer at a time down
@@ -99,7 +99,7 @@ the install. That build is the same program as development's `kz2.exe`, except:
 Both carry `runtime/res/k2xpc.rc`: K2XPC's icon, also on the launcher's and the game's windows, and version details.
 
 ### Version
-K2XPC-MP has a version of its own, 0.1.0 (experimental), which says nothing about the original's: it is based on K2XPC 1.1.0. The launcher shows both. The program is still called
+K2XPC-MP has a version of its own, 0.1.0, which says nothing about the original's: it is based on K2XPC 1.1.0. The launcher shows both. The program is still called
 K2XPC.exe, and `userdata`, `game` and `k2xpc.cfg` keep their names, so saves and settings made with K2XPC stay where they are.
 K2XPC-MP does not look for updates (`kFork` in `updater.h`): what "UPDATE" below says is about the original.
 

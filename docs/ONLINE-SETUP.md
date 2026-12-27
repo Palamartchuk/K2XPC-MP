@@ -2,7 +2,7 @@
 
 You need your own copy of Killzone 2 with updates 1.28 and 1.29, set up as in the [README](../README.md#how-to-play).
 
-**This is an experiment.** It was tried with up to six copies of the game on one PC, with the server on that PC or on a second one at home. Never with players on two PCs, never over the internet. Join only people you trust. There is no voice, no clans, no messages and no text chat in a match.
+Online play was tried with up to six copies of the game on one PC, with the server on that PC or on a second one at home. Never with players on two PCs, never over the internet. Join only people you trust. There is no voice, no clans, no messages and no text chat in a match.
 
 Online play is off until you have a server. The first time K2XPC asks for your name, which the other players see.
 

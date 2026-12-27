@@ -18,11 +18,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "K2XPC-MP"
             VALUE "FileDescription", "K2XPC-MP - runs your own copy of the game on this PC, with online play"
-            VALUE "FileVersion", "0.1.0 experimental"
+            VALUE "FileVersion", "0.1.0"
             VALUE "InternalName", "K2XPC"
             VALUE "OriginalFilename", "K2XPC.exe"
             VALUE "ProductName", "K2XPC-MP"
-            VALUE "ProductVersion", "0.1.0 experimental"
+            VALUE "ProductVersion", "0.1.0"
             VALUE "Comments", "Based on K2XPC 1.1.0 by dodoflump. Killzone is a trademark of Sony Interactive Entertainment, which has nothing to do with this program."
         END
     END

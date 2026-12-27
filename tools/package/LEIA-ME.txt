@@ -1,4 +1,4 @@
-K2XPC-MP 0.1.0 (experimental) - Killzone 2 no PC com jogo online
+K2XPC-MP 0.1.0 - Killzone 2 no PC com jogo online
 Feito a partir do K2XPC 1.1.0, de dodoflump. Você precisa da sua própria cópia do jogo.
 
 LEIA ANTES

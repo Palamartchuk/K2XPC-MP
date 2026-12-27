@@ -7,7 +7,7 @@ Two ways. Both give you a link; whoever opens it is on your server.
 | Runs | while you play | always |
 | Get | nothing more: it is in [K2XPC-MP](https://github.com/Palamartchuk/K2XPC-MP/releases/tag/v0.1.0) | `K2XPC-MP-server-linux-x64-….tar.gz` from [the same page](https://github.com/Palamartchuk/K2XPC-MP/releases/tag/v0.1.0) |
 
-It is an experiment, and nobody outside the project has tested its security. Invite people you trust, and use no machine with something important on it. You see the players' internet addresses, names and match passwords; they see your address.
+Nobody outside the project has tested its security. Invite people you trust, and use no machine with something important on it. You see the players' internet addresses, names and match passwords; they see your address.
 
 ## On your PC
 1. In the launcher: **ONLINE**, **HOST ON THIS PC**, **HOST HERE**.

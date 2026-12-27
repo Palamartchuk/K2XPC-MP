@@ -44,7 +44,7 @@ cp runtime/game/shaders/pipelines.k2x "$O/sdk/shaders/"     # render states and 
 cp tools/shaders/prepare.py tools/shaders/extract.py tools/shaders/sho.py "$O/tools/shaders/"; cp tools/psarc/psarc.py "$O/tools/psarc/"; cp tools/versions/pspatch.py "$O/tools/versions/"
 if [ -n "$SERVER" ]; then "$TC/python/python" -B tools/package/server/server_release.py lay "$SERVER" "$O/server" || exit 1
   sed 's/$/\r/' > "$O/HOSTING.txt" <<'EOT'
-Hosting for other people with K2XPC-MP 0.1.0 (experimental)
+Hosting for other people with K2XPC-MP 0.1.0
 
 Read this first. It was tried with up to six copies of the game on one PC, never with players on two PCs or over the internet. You open a program on your PC to
 others: invite only people you trust, and close it again when you no longer need it.
@@ -132,11 +132,11 @@ K2XPC, by dodoflump, which K2XPC-MP is based on: https://github.com/dodoflump/K2
 K2XPC contains nothing of the game: no data, no code. You need your own copy.
 EOT
 cat > "$O/README.txt" <<'EOT'
-K2XPC-MP 0.1.0 (experimental) - Killzone 2 on PC with online play, from your own copy
+K2XPC-MP 0.1.0 - Killzone 2 on PC with online play, from your own copy
 Based on K2XPC 1.1.0 by dodoflump. Em portugues: LEIA-ME.txt
 
 READ THIS FIRST
-  - This is an experiment. Online play was tried with up to six copies of the game on one PC, never with players on two PCs or over the internet. Expect errors.
+  - Online play was tried with up to six copies of the game on one PC, never with players on two PCs or over the internet. Expect errors.
   - Join only people you trust. Whoever runs a server sees your internet address, your name and what you do in the game.
   - There is no voice, no clans, no messages and no text chat in a match. Points and ranks are kept by each server for itself.
   - The logs and the folder userdata/bug_reports hold names and internet addresses. Look through them before you share them.

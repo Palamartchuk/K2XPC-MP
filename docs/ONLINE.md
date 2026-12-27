@@ -1,4 +1,4 @@
-# Online play (experimental, off by default)
+# Online play (off by default)
 
 To try it: [ONLINE-SETUP.md](ONLINE-SETUP.md).
 

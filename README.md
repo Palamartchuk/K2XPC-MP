@@ -6,7 +6,7 @@
 
 **The PC port is the work of [dodoflump](https://github.com/dodoflump), author of [K2XPC](https://github.com/dodoflump/K2XPC).** K2XPC turns the game's PS3 code into a native Windows program on your own PC; it is not an emulator. This fork adds online play, with a server based on [MultiServer3](https://github.com/GitHubProUser67/MultiServer3) by GitHubProUser67 and others.
 
-> **Version 0.1.0 is an experiment.** Online play was tried with up to six copies of the game on one PC, which is what the pictures show. Never between two PCs, never over the internet, and the game was not tested on Linux.
+> **Before you start:** online play was tried with up to six copies of the game on one PC, which is what the pictures show. Never between two PCs, never over the internet, and the game was not tested on Linux.
 
 | The server comes up: PLAY | WARZONE: find a match | Wait for the others, or add bots |
 |---|---|---|
