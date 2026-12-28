@@ -6,11 +6,13 @@
 
 **The PC port is the work of [dodoflump](https://github.com/dodoflump), author of [K2XPC](https://github.com/dodoflump/K2XPC).** K2XPC turns the game's PS3 code into a native Windows program on your own PC; it is not an emulator. This fork adds online play, with a server based on [MultiServer3](https://github.com/GitHubProUser67/MultiServer3) by GitHubProUser67 and others.
 
-> **Before you start:** online play was tried with up to six copies of the game on one PC, which is what the pictures show. Over the internet it was tried with one player so far, on the public server and against bots. The game was not tested on Linux.
+> **Before you start:** online play was tried with up to six copies of the game on one PC, and the pictures are from such tests. Over the internet it was tried with few players so far. The game was not tested on Linux.
 
-| The launcher, ready to play | WARZONE: find a match | Wait for the others, or add bots |
-|---|---|---|
-| ![The launcher with PLAY](assets/online-invitation.jpg) | ![List of matches](assets/online-join.jpg) | ![Lobby with five players](assets/online-lobby.jpg) |
+| The launcher says who is online | JOIN GAME: the matches of all servers |
+|---|---|
+| ![The launcher with PLAY](assets/online-invitation.jpg) | ![List of matches](assets/online-join.jpg) |
+| **The lobby says whether points count** | **Nobody there? START WITH BOTS** |
+| ![Lobby of a ranked match with two players](assets/online-lobby.jpg) | ![JOIN GAME without a match](assets/online-empty.jpg) |
 
 ## How to play
 
@@ -50,11 +52,13 @@ If your updates are .pkg files, [RPCS3](https://rpcs3.net) can do both steps:
 
 ### The public server
 
-It is in Miami, USA, and open to everybody. K2XPC-MP finds it in [this file](online/server.txt), which it reads from GitHub at every start. It is a test: it can be down, and points can be reset. JOIN GAME shows its matches together with those of your own servers, so there is nothing to choose.
+It is in Miami, USA, and open to everybody. K2XPC-MP finds it in [this file](online/server.txt), which it reads from GitHub at every start. It is a test: it is not always on, and points can be reset. While it is off, WARZONE says NO SERVER ANSWERS NOW; the campaign, Skirmish and [your own server](#your-own-server) work without it. JOIN GAME shows its matches together with those of your own servers, so there is nothing to choose.
 
 **What it keeps:** your player name, a key made by K2XPC-MP (no e-mail, no real name), your points, clan and matches with their times, and at which hours of the week somebody was online (no names). Other players see your name, points and clan. Its log has your internet address, to find faults and stop abuse, and goes after 14 days. Whoever runs the server can see all of this, and match passwords: use none that you have elsewhere. To have your data deleted: ONLINE, MORE, MY ACCOUNT, DELETE MY ACCOUNT in the launcher.
 
 **Your account has no password.** It is a key on your PC, and gone with it. Save it once: ONLINE, MORE, MY ACCOUNT, SAVE MY ACCOUNT. On a new PC choose I HAVE AN ACCOUNT when K2XPC-MP asks for your name. Whoever has that file (`.k2account`) plays as you, so send it to nobody.
+
+<img src="assets/online-account.jpg" width="600" alt="MY ACCOUNT in the launcher">
 
 ### Your own server
 

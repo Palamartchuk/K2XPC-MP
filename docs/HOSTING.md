@@ -27,6 +27,8 @@ It asks for a name, the address and who may enter, and ends with the link. After
 
 **From your Windows PC:** the folder `panel` in that file has a window with buttons for the same: who plays, kick, ban, notices, backup, update, and a warning when something is wrong. Copy the folder to your PC and start `panel.cmd`. It uses SSH with your key and opens no port.
 
+![The panel, here with made-up players](../assets/server-panel.png)
+
 ## So that others reach you
 - **Port 10443, TCP and UDP**, is all it needs. For players outside your home, pass it on to the server in your router ("port forwarding" or "virtual server"; [how, by router](https://portforward.com/router.htm)). At a hosting company, open it in the control panel.
 - **Windows** may ask whether SVO.exe may use the network. Without a yes nobody else gets in.
